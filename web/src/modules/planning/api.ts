@@ -44,6 +44,9 @@ export interface Machine {
   status: MachineStatus;
   statusChangedAt: string;
   devices: { id: string; name: string | null }[];
+  /** Processes of the category / of them with a speed set (scheduling). */
+  processCount: number;
+  rateCount: number;
 }
 export interface Device {
   id: string;
@@ -153,6 +156,8 @@ export interface WoProcess {
   completedAt: string | null;
   completionNote: string | null;
   pendingMachineChange: { id: string; toMachineId: string } | null;
+  /** Stopped (or to be stopped) for this urgent Job Order. */
+  cutQueue: { urgentWoNo: string; status: "REQUESTED" | "WAITING" } | null;
   quantities: Quantities;
 }
 export interface WoView {

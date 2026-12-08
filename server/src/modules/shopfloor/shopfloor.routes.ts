@@ -8,6 +8,8 @@ import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { workOrderView } from "../planning/orders.routes";
+import { machinePlan } from "../planning/schedule.service";
+import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import * as svc from "./session.service";
 import { processQuantities, WORKABLE_WO } from "./state";
 
@@ -99,6 +101,8 @@ export function shopfloorRoutes(deps: Deps) {
       db.machineBreakdown.findFirst({ where: { machineId: id, status: { not: "RESOLVED" } }, orderBy: { reportedAt: "desc" } }),
       svc.machineBlockers(db, machine, user),
     ]);
+    const cutQueue = await machineCutQueue(db, id, session?.id ?? null);
+    const cutBy = new Map((await openInterruptions(db, { woProcessId: { in: paused.map((p) => p.id) } })).map((i) => [i.woProcessId, i.urgentWoProcess.workOrder.woNo]));
     let current = null;
     if (session) {
       const wo = await workOrderView(db, session.workOrderId);
@@ -123,8 +127,9 @@ export function shopfloorRoutes(deps: Deps) {
         machine: { id: machine.id, code: machine.code, name: machine.name, status: machine.status, statusChangedAt: machine.statusChangedAt, isActive: machine.isActive, category: machine.category },
         blockers,
         current,
+        cutQueue,
         today: { good: q(todayOut._sum.goodQty), reject: q(todayOut._sum.rejectQty) },
-        pausedWork: paused.map((p) => ({ woProcessId: p.id, workOrderId: p.workOrder.id, woNo: p.workOrder.woNo, woStatus: p.workOrder.status, process: p.process.name, good: q(p.goodQty) })),
+        pausedWork: paused.map((p) => ({ woProcessId: p.id, workOrderId: p.workOrder.id, woNo: p.workOrder.woNo, woStatus: p.workOrder.status, process: p.process.name, good: q(p.goodQty), cutQueueBy: cutBy.get(p.id) ?? null })),
         openBreakdown: openBreakdown ? { id: openBreakdown.id, breakdownNo: openBreakdown.breakdownNo, reason: openBreakdown.reason, status: openBreakdown.status, reportedAt: openBreakdown.reportedAt } : null,
       }),
     );
@@ -137,12 +142,19 @@ export function shopfloorRoutes(deps: Deps) {
     const machine = await db.machine.findUnique({ where: { id } });
     if (!machine) throw errors.notFound("Machine");
     const supported = (await db.machineCategoryProcess.findMany({ where: { categoryId: machine.categoryId } })).map((c) => c.processId);
-    const candidates = await db.workOrder.findMany({
-      where: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, processes: { some: { status: { not: "COMPLETED" }, processId: { in: supported } } } },
+    // The applied production schedule decides the queue on this machine;
+    // Job Orders not planned here follow by priority and planned date.
+    const plan = await machinePlan(db, id);
+    const include = { pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, revisionNo: true } } } } } as const;
+    const open = { status: { in: ["RELEASED" as const, "IN_PROGRESS" as const, "PARTIALLY_COMPLETED" as const] }, processes: { some: { status: { not: "COMPLETED" as const }, processId: { in: supported } } } };
+    const planned = plan.size ? await db.workOrder.findMany({ where: { ...open, id: { in: [...plan.keys()] } }, include }) : [];
+    const others = await db.workOrder.findMany({
+      where: { ...open, id: { notIn: [...plan.keys()] } },
       orderBy: [{ priority: "desc" }, { plannedDate: "asc" }, { woNo: "asc" }],
       take: 60,
-      include: { pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, revisionNo: true } } } } },
+      include,
     });
+    const candidates = [...planned.sort((a, b) => plan.get(a.id)!.seq - plan.get(b.id)!.seq), ...others];
     const out = [];
     for (const wo of candidates) {
       const e = await svc.workOrderEligibility(db, wo, machine, user);
@@ -161,6 +173,8 @@ export function shopfloorRoutes(deps: Deps) {
         available: q(qty.available),
         outstanding: q(qty.outstanding),
         uom: wo.uom,
+        /** Position in the applied schedule on this machine (null = not planned here). */
+        plan: plan.get(wo.id) ?? null,
       });
       if (out.length >= 30) break;
     }

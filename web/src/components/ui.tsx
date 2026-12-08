@@ -1,6 +1,7 @@
 import { Loader2, X } from "lucide-react";
 import {
   forwardRef,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -11,6 +12,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { cn } from "@/lib/utils";
+import { InlineDialog } from "./embed";
 
 /* ---------- Button ---------- */
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -173,10 +175,11 @@ export function Dialog({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
 }) {
+  const inline = useContext(InlineDialog);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
+    if (!d || inline) return;
     if (open && !d.open) {
       d.showModal();
       // showModal() focuses the first focusable element (the Close button);
@@ -189,7 +192,20 @@ export function Dialog({
       });
     }
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, inline]);
+  if (inline)
+    return open ? (
+      <section className="min-w-0 rounded-lg border border-line bg-surface">
+        <header className="border-b border-line px-5 py-4">
+          <h2 className="text-base font-semibold">{title}</h2>
+          {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
+        </header>
+        <InlineDialog.Provider value={false}>
+          <div className="px-5 py-4">{children}</div>
+          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3 max-sm:[&>*]:flex-1">{footer}</footer>}
+        </InlineDialog.Provider>
+      </section>
+    ) : null;
   return (
     <dialog
       ref={ref}

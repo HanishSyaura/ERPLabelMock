@@ -114,6 +114,10 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   }
   for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
   const updated = await tx.productionJobOrder.update({ where: { id }, data: { ...data, updatedById: a.user.id } });
+  // Job Orders that still carry the order's old priority follow the change.
+  if (input.priority && input.priority !== pjo.priority) {
+    await tx.workOrder.updateMany({ where: { pjoId: id, status: "PLANNED", priority: pjo.priority }, data: { priority: input.priority, updatedById: a.user.id } });
+  }
   await audit(tx, a, "production_job_order", id, pjo.pjoNo, "PJO_UPDATED", { next: { ...data, orderQty: data.orderQty ? q(data.orderQty as never) : undefined } });
   return updated;
 }
@@ -242,6 +246,16 @@ export async function createWorkOrder(tx: Tx, a: Actor, input: WoInput, now: Dat
   });
   await audit(tx, a, "work_order", wo.id, woNo, "JOB_ORDER_CREATED", { next: { pjoNo: pjo.pjoNo, quantity: q(input.quantity), uom: pjo.uom, route: processIds.length } });
   return wo;
+}
+
+/** Priority of an open Job Order (scheduling order), audited with the reason. */
+export async function setWorkOrderPriority(tx: Tx, a: Actor, id: string, priority: Priority, reason: string) {
+  const wo = await lockWo(tx, id);
+  if (wo.status === "COMPLETED" || wo.status === "CANCELLED") throw errors.rule("WO_CLOSED", "The Job Order is completed or cancelled.");
+  if (wo.priority === priority) return wo;
+  const updated = await tx.workOrder.update({ where: { id }, data: { priority, updatedById: a.user.id } });
+  await audit(tx, a, "work_order", id, wo.woNo, "JO_PRIORITY_CHANGED", { previous: { priority: wo.priority }, next: { priority, reason } });
+  return updated;
 }
 
 export async function updateWorkOrder(tx: Tx, a: Actor, id: string, input: Partial<Omit<WoInput, "pjoId">>) {

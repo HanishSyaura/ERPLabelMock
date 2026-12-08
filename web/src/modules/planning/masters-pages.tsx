@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Barcode as BarcodeIcon, Plus, Users } from "lucide-react";
+import { Barcode as BarcodeIcon, Gauge, Plus, Users } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { Barcode, BarcodePrintDialog } from "@/components/barcode";
-import { DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DataTable, PageHeader, SearchInput, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Button, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
@@ -11,6 +11,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { MachineRatesDialog } from "./capacity-pages";
 import { useDevices, useMachineCategories, useMachines, usePlanningMutation, useProcesses, type Device, type Machine, type MachineCategory, type Process } from "./api";
 
 // ---------------------------------------------------------------------------
@@ -265,22 +266,25 @@ function OperatorsDialog({ category, editable, onClose }: { category: MachineCat
 // ---------------------------------------------------------------------------
 
 export function MachinePage() {
-  const { can } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "devices" ? "devices" : "machines";
+  const [params] = useSearchParams();
+  if (params.get("tab") === "devices") return <Navigate to="/master-data/handheld-device" replace />;
   return (
     <>
       <PageHeader
         title="Machine"
-        description="Each machine has a unique code printed as its barcode. Operators scan it on shared handhelds; a handheld can also be pinned to one machine."
+        description="Each machine has a unique code printed as its barcode. Operators scan it on shared handhelds."
         crumbs={[{ label: "Master Data" }, { label: "Machine" }]}
       />
-      <Tabs
-        value={tab}
-        onChange={(t) => setParams(t === "machines" ? {} : { tab: t })}
-        tabs={[{ id: "machines", label: "Machines" }, ...(can("shopfloor.device.manage") || can("planning.master.view") ? [{ id: "devices" as const, label: "Handheld devices" }] : [])]}
-      />
-      {tab === "machines" ? <MachineList /> : <DeviceList />}
+      <MachineList />
+    </>
+  );
+}
+
+export function HandheldDevicePage() {
+  return (
+    <>
+      <PageHeader title="Handheld Device" description="Handhelds that have signed in. Pin one to a machine so it opens there directly." crumbs={[{ label: "Master Data" }, { label: "Handheld Device" }]} />
+      <DeviceList />
     </>
   );
 }
@@ -293,12 +297,22 @@ function MachineList() {
   const list = useMachines({ q, status });
   const [editing, setEditing] = useState<Machine | "new" | null>(null);
   const [label, setLabel] = useState<Machine | null>(null);
+  const [rates, setRates] = useState<Machine | null>(null);
   const columns: Column<Machine>[] = [
     { key: "code", header: "Machine Code", cell: (m) => <span className="font-medium">{m.code}</span> },
     { key: "name", header: "Machine Name", cell: (m) => m.name },
     { key: "cat", header: "Machine Category", cell: (m) => m.category.name },
     { key: "loc", header: "Location", hideOnMobile: true, cell: (m) => m.location ?? <span className="text-muted">—</span> },
     { key: "state", header: "Machine Status", cell: (m) => (m.isActive ? <StatusBadge kind="machine" value={m.status} /> : <StatusBadge kind="record" value="INACTIVE" />) },
+    {
+      key: "speeds",
+      header: "Speeds",
+      cell: (m) => (
+        <Button size="sm" variant="ghost" icon={<Gauge className="size-4" />} onClick={(e) => (e.stopPropagation(), setRates(m))}>
+          {m.processCount ? `${m.rateCount} / ${m.processCount}` : "—"}
+        </Button>
+      ),
+    },
     { key: "dev", header: "Handheld", hideOnMobile: true, cell: (m) => (m.devices.length ? m.devices.map((d) => d.name ?? d.id.slice(0, 8)).join(", ") : <span className="text-muted">Shared</span>) },
     {
       key: "act",
@@ -340,6 +354,7 @@ function MachineList() {
         empty={<Empty text="No machines yet." />}
       />
       {editing && <MachineDialog machine={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {rates && <MachineRatesDialog machine={rates} onClose={() => setRates(null)} />}
       {label && (
         <BarcodePrintDialog title={`Machine barcode – ${label.code}`} onClose={() => setLabel(null)}>
           <div className="flex flex-col items-center gap-2 text-center">

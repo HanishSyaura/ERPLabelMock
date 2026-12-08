@@ -72,7 +72,7 @@ export function IssueMaterialJourney() {
 
   return (
     <>
-      <PageHeader title="Issue material" description="Hand material to production against a Material Requisition Sheet, line by line, by lot." crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: "Issue" }]} />
+      <PageHeader title="Issue material" description="Hand material to production against a Material Requisition Sheet, line by line, by lot." crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: "Issue" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" ? undefined : (s) => (s === "mrs" || mrsId) && setStep(s)} />
       </Card>
@@ -169,7 +169,7 @@ export function IssueMaterialJourney() {
           </Card>
           <NextJourney
             items={[
-              { label: "Run the Job Order", detail: "Operators Check In on the handheld by scanning the Job Order barcode.", action: <Link to="/planning/daily-job-information" className="text-xs text-primary hover:underline">Daily Job Info</Link> },
+              { label: "Run the Job Order", detail: "Operators Check In on the handheld by scanning the Job Order barcode.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "Returns, rejects and scrap", detail: "Unused, damaged or scrapped material goes back through Material Movement.", action: <Link to="/planning/material-movement" className="text-xs text-primary hover:underline">Material Movement</Link> },
             ]}
           />

@@ -230,7 +230,8 @@ function IqcCheckInDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function OqcCheckInDialog({ onClose }: { onClose: () => void }) {
+/** `onCreated` (connected flows) replaces opening the new inspection's page. */
+export function OqcCheckInDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (id: string) => void }) {
   const toast = useToast();
   const navigate = useNavigate();
   const { field, handle } = useFormError();
@@ -243,7 +244,7 @@ function OqcCheckInDialog({ onClose }: { onClose: () => void }) {
   const save = useQcMutation(() => api.post<{ id: string; inspNo: string }>("/qc/oqc", { ...form, templateId: form.templateId || null, sampleSize: form.sampleSize || null }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${r.inspNo} checked in.`), onClose(), navigate(`${PATH.OQC}/${r.id}`)), onError: handle });
+    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${r.inspNo} checked in.`), onCreated ? onCreated(r.id) : (onClose(), navigate(`${PATH.OQC}/${r.id}`))), onError: handle });
   };
   return (
     <Dialog
@@ -500,7 +501,7 @@ function ResultsCard({ i }: { i: InspectionDetail }) {
   );
 }
 
-function CheckOutCard({ i }: { i: InspectionDetail }) {
+export function CheckOutCard({ i }: { i: InspectionDetail }) {
   const toast = useToast();
   const { field, handle } = useFormError();
   const defects = useDefects({ status: "ACTIVE", type: i.type });
@@ -605,7 +606,7 @@ function CheckOutCard({ i }: { i: InspectionDetail }) {
   );
 }
 
-function DispositionDialog({ i, onClose }: { i: InspectionDetail; onClose: () => void }) {
+export function DispositionDialog({ i, onClose }: { i: InspectionDetail; onClose: () => void }) {
   const toast = useToast();
   const { field, handle } = useFormError();
   const [disposition, setDisposition] = useState<Disposition | "">("");

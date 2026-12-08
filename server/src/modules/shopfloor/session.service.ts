@@ -5,6 +5,7 @@ import type { Db, DbOrTx, Tx } from "../../lib/prisma";
 import { D, q, ZERO, type Qty } from "../../lib/qty";
 import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
+import { closeRequested, cutQueueBlocker, markResumed, markStopped, openInterruptions, retarget } from "./cut-queue.service";
 import { BLOCKED_MACHINE, checkAddition, processQuantities, recomputeMachine, recomputeProcess, recomputeWorkOrder, setMachineStatus, WORKABLE_WO } from "./state";
 
 /**
@@ -178,6 +179,11 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
       stepReasons.push({ code: "ASSIGNED_ELSEWHERE", message: `${name} is assigned to machine ${assigned?.code}. Use Change Machine to move it here.` });
       continue;
     }
+    const cut = await cutQueueBlocker(db, s.id, machine.id);
+    if (cut) {
+      stepReasons.push({ code: "CUT_QUEUE_WAIT", message: cut });
+      continue;
+    }
     chosen = s;
     break;
   }
@@ -228,6 +234,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
     where: { id: step.id },
     data: { assignedMachineId: step.allowSplit ? (step.assignedMachineId ?? machine.id) : machine.id, startedAt: step.startedAt ?? now },
   });
+  await markResumed(tx, step.id, now);
   await recomputeProcess(tx, step.id);
   await recomputeWorkOrder(tx, wo.id);
   await setMachineStatus(tx, machine, "RUNNING", now);
@@ -342,6 +349,9 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   }
   if (input.type === "MACHINE_BREAKDOWN" && !input.breakdownReason) throw errors.validation([{ path: "breakdownReason", message: "Choose the breakdown reason" }]);
 
+  // Read while the session still runs: is a cut queue asking for this stop?
+  const cut = (await openInterruptions(tx, { sessionId: session.id })).find((i) => i.status === "REQUESTED");
+
   await addOutput(tx, a, { session, step }, input.type === "MACHINE_BREAKDOWN" ? "BREAKDOWN" : "CHECKOUT", addGood, addReject, input.rejectReason ?? null, now);
   const closed = await tx.productionSession.update({
     where: { id: session.id },
@@ -364,6 +374,16 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   if (input.type === "MACHINE_CHANGE") {
     change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: input.toMachineId!, reason: input.changeReason!, fromSessionId: session.id }, now);
   }
+  if (cut && input.type !== "COMPLETED" && input.type !== "MACHINE_CHANGE") {
+    // The rest of the step now waits to continue, here or on the machine the planner chose.
+    const move = cut.action === "MOVE" && (await canMoveTo(tx, step.id, cut.resumeMachineId));
+    await markStopped(tx, cut.id, move ? cut.resumeMachineId : machine.id, now);
+    if (move) {
+      const reason = `Cut queue by ${cut.urgentWoProcess.workOrder.woNo}${cut.reason ? `: ${cut.reason}` : ""}`.slice(0, 500);
+      change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: cut.resumeMachineId, reason, fromSessionId: session.id, approvedById: cut.moveApproved ? cut.requestedById : null }, now);
+    }
+  }
+  await closeRequested(tx, session.id, now);
   await recomputeWorkOrder(tx, wo.id);
 
   const after = processQuantities(wo, await route(tx, wo.id), await tx.workOrderProcess.findUniqueOrThrow({ where: { id: step.id } }));
@@ -379,6 +399,7 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
       outstanding: q(after.outstanding),
       ...(breakdownNo ? { breakdownNo } : {}),
       ...(change ? { machineChange: change.status } : {}),
+      ...(cut ? { cutQueueBy: cut.urgentWoProcess.workOrder.woNo } : {}),
     },
     remarks: input.remarks ?? null,
   });
@@ -555,7 +576,21 @@ export async function alternativeMachines(db: DbOrTx, woProcessId: string) {
     });
 }
 
-async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; fromSessionId: string | null }, now: Date) {
+/** The target of a cut-queue move may have broken down meanwhile; the Check Out must still work. */
+async function canMoveTo(tx: Tx, woProcessId: string, toMachineId: string) {
+  const step = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: woProcessId } });
+  const to = await tx.machine.findUniqueOrThrow({ where: { id: toMachineId } });
+  return (
+    to.isActive &&
+    !BLOCKED_MACHINE.has(to.status) &&
+    to.id !== step.assignedMachineId &&
+    (await tx.machineCategoryProcess.count({ where: { categoryId: to.categoryId, processId: step.processId } })) > 0 &&
+    (await tx.machineChange.count({ where: { woProcessId, status: "PENDING" } })) === 0
+  );
+}
+
+/** approvedById: an authorised person approved the move already (by applying the cut queue). */
+async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; fromSessionId: string | null; approvedById?: string | null }, now: Date) {
   const step = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: input.woProcessId }, include: { workOrder: true, process: true } });
   const to = await tx.machine.findUnique({ where: { id: input.toMachineId } });
   if (!to || !to.isActive) throw errors.validation([{ path: "toMachineId", message: "Choose an active machine" }]);
@@ -570,7 +605,8 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
     ? await tx.productionOutput.aggregate({ where: { woProcessId: step.id, machineId: from }, _sum: { goodQty: true, rejectQty: true } })
     : { _sum: { goodQty: null, rejectQty: null } };
   const qty = processQuantities(step.workOrder, await route(tx, step.workOrderId), step);
-  const approve = a.user.permissions.has("shopfloor.machine.change.approve");
+  const approver = input.approvedById ?? (a.user.permissions.has("shopfloor.machine.change.approve") ? a.user.id : null);
+  const approve = approver !== null;
   const change = await tx.machineChange.create({
     data: {
       workOrderId: step.workOrderId,
@@ -585,7 +621,7 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
       status: approve ? "APPROVED" : "PENDING",
       requestedById: a.user.id,
       requestedAt: now,
-      ...(approve ? { decidedById: a.user.id, decidedAt: now, decisionNote: "Applied by an authorised requester" } : {}),
+      ...(approve ? { decidedById: approver, decidedAt: now, decisionNote: input.approvedById ? "Approved with the cut queue" : "Applied by an authorised requester" } : {}),
     },
   });
   if (approve) await applyMachineChange(tx, step.id, from, to.id, now);
@@ -600,6 +636,7 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
 
 async function applyMachineChange(tx: Tx, woProcessId: string, fromMachineId: string | null, toMachineId: string, now: Date) {
   await tx.workOrderProcess.update({ where: { id: woProcessId }, data: { assignedMachineId: toMachineId } });
+  await retarget(tx, woProcessId, toMachineId);
   if (fromMachineId) await recomputeMachine(tx, fromMachineId, now);
   await recomputeMachine(tx, toMachineId, now);
 }
@@ -626,6 +663,8 @@ export async function decideMachineChange(tx: Tx, a: Actor, changeId: string, in
     const to = await tx.machine.findUniqueOrThrow({ where: { id: c.toMachineId } });
     if (!to.isActive || BLOCKED_MACHINE.has(to.status)) throw errors.rule("MACHINE_BLOCKED", `Machine ${to.code} is not available now (${to.status.toLowerCase()}). Reject this request and choose another machine.`);
     await applyMachineChange(tx, step.id, step.assignedMachineId, to.id, now);
+  } else if (step.assignedMachineId) {
+    await retarget(tx, step.id, step.assignedMachineId);
   }
   await tx.machineChange.update({ where: { id: c.id }, data: { status: input.approve ? "APPROVED" : "REJECTED", decidedById: a.user.id, decidedAt: now, decisionNote: input.note } });
   const wo = await tx.workOrder.findUniqueOrThrow({ where: { id: c.workOrderId } });

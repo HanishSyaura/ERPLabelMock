@@ -1,6 +1,7 @@
 import { Check, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { JourneyEnd } from "./embed";
 
 export interface JourneyStep<T extends string = string> {
   id: T;
@@ -49,7 +50,7 @@ export function Journey<T extends string>({ steps, current, onSelect, locked }: 
                 <span className={cn("text-xs leading-tight font-semibold", on ? "text-text" : "text-muted")}>{s.label}</span>
                 {s.hint && <span className="hidden text-[11px] leading-tight text-muted sm:block">{s.hint}</span>}
               </button>
-              {i < steps.length - 1 && <span className={cn("mt-[18px] h-0.5 w-6 shrink-0 sm:w-10", i < idx ? "bg-success" : "bg-line")} aria-hidden />}
+              {i < steps.length - 1 && <span className={cn("mt-[18px] h-0.5 w-6 shrink-0 sm:w-10", i < idx || (idx < 0 && done) ? "bg-success" : "bg-line")} aria-hidden />}
             </li>
           );
         })}
@@ -60,6 +61,7 @@ export function Journey<T extends string>({ steps, current, onSelect, locked }: 
 
 /** "What happens next" after a flow: the following steps on the floor, each with a link. */
 export function NextJourney({ title = "What happens next", items }: { title?: string; items: { label: string; detail: string; action?: ReactNode }[] }) {
+  const end = useContext(JourneyEnd);
   return (
     <div className="rounded-lg border border-line p-4">
       <p className="mb-3 text-sm font-semibold">{title}</p>
@@ -75,6 +77,7 @@ export function NextJourney({ title = "What happens next", items }: { title?: st
           </li>
         ))}
       </ol>
+      {end && <div className="mt-4 border-t border-line pt-4">{end}</div>}
     </div>
   );
 }

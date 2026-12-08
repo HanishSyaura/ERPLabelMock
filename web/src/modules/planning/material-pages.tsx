@@ -65,7 +65,8 @@ function allowed(type: MovementType, l: MrsLineView, open: boolean) {
 // Movement dialog: pick MRS -> line -> quantity (+ lot, reason, machine/process)
 // ---------------------------------------------------------------------------
 
-function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose }: { type: MovementType; mrsId?: string; lineId?: string; onClose: () => void }) {
+/** `onDone` (optional) is called instead of `onClose` after a save. */
+export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose, onDone }: { type: MovementType; mrsId?: string; lineId?: string; onClose: () => void; onDone?: (txnNo: string) => void }) {
   const toast = useToast();
   const [mrsId, setMrsId] = useState<string | null>(initialMrs ?? null);
   const [lineId, setLineId] = useState<string | null>(initialLine ?? null);
@@ -94,7 +95,7 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`), onClose()), onError: handle });
+    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`), onDone ? onDone(r.txnNo) : onClose()), onError: handle });
   };
   const limit = line ? (type === "ISSUE" ? line.remainingToIssue : type === "ADDITIONAL_ISSUE" ? null : line.onHand) : null;
 
@@ -448,7 +449,7 @@ export function MrsListPage() {
       <PageHeader
         title="Material Requisition Sheet"
         description="Material requested for a Job Order from its frozen BOM, and issued against that request."
-        crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet" }]}
+        crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet" }]}
         actions={can("planning.mrs.issue") && <Link to="/planning/material-requisition-sheet/issue"><Button>Issue material</Button></Link>}
       />
       <DataTable
@@ -511,7 +512,7 @@ export function MrsDetailPage() {
       <PageHeader
         title={m.mrsNo}
         description={`${m.workOrder.woNo} · ${m.pjo.fatherCode} · ${m.pjo.labelDescription}`}
-        crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: m.mrsNo }]}
+        crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: m.mrsNo }]}
         actions={
           <>
             <PrintDocumentButton type="MRS" id={m.id} />
@@ -790,7 +791,7 @@ const REGISTER_TABS: { type: Exclude<MovementType, "ISSUE">; label: string; perm
 ];
 
 /**
- * Planning › Material Movement: one register for MRS Additional Issued, MRS
+ * Material › Material Movement: one register for MRS Additional Issued, MRS
  * Return, MRS Reject and Scrap Bad Material (tabs, ?type=), plus All
  * movements. Each person sees the tabs their permissions allow.
  */
@@ -858,7 +859,7 @@ export function MaterialMovementPage() {
       <PageHeader
         title="Material Movement"
         description="Material moved after the MRS issue: additional issue (beyond the request, with a reason), return to the store, reject (damaged / defective) and scrap during production."
-        crumbs={[{ label: "Planning" }, { label: "Material Movement" }]}
+        crumbs={[{ label: "Material" }, { label: "Material Movement" }]}
       />
       <Tabs tabs={tabs} value={all ? "ALL" : type} onChange={(id) => set({ type: id, view: "" })} />
       {tab === "reasons" && category ? (

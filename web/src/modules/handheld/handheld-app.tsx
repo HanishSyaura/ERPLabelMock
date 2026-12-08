@@ -3,13 +3,14 @@ import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardList, LogOut, Pause, Pl
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, Outlet, useNavigate, useParams } from "react-router";
 import { checkoutLabel, CHECKOUT_TYPES, StatusBadge } from "@/components/status";
-import { Button, Spinner } from "@/components/ui";
+import { Badge, Button, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { ArtworkThumb } from "@/modules/bom/artwork";
 import type { MachineStatus, Quantities, WoView } from "@/modules/planning/api";
+import type { Interruption } from "@/modules/planning/schedule-api";
 import { ModuleBand } from "./handheld-home";
 import { ScanBox } from "./scan-box";
 
@@ -38,7 +39,7 @@ interface Blocker {
   code: string;
   message: string;
 }
-interface Dashboard {
+export interface Dashboard {
   machine: { id: string; code: string; name: string; status: MachineStatus; statusChangedAt: string; isActive: boolean; category: { code: string; name: string } };
   blockers: Blocker[];
   current: {
@@ -52,8 +53,10 @@ interface Dashboard {
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
     process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; allowSplit: boolean };
   } | null;
+  /** Cut queue instructions for this machine. */
+  cutQueue: { stop: Interruption | null; next: Interruption | null; resume: (Interruption & { approvalPending: boolean })[] };
   today: { good: string; reject: string };
-  pausedWork: { woProcessId: string; workOrderId: string; woNo: string; woStatus: string; process: string; good: string }[];
+  pausedWork: { woProcessId: string; workOrderId: string; woNo: string; woStatus: string; process: string; good: string; cutQueueBy: string | null }[];
   openBreakdown: { id: string; breakdownNo: string; reason: string; status: string; reportedAt: string } | null;
 }
 
@@ -164,6 +167,57 @@ function HandheldLogin() {
 
 type Panel = { kind: "output" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[] } | null;
 
+/** Cut queue: stop this job, start the urgent one, continue the stopped one. */
+export function CutQueueNotice({ d, onStop, onStart }: { d: Dashboard; onStop?: () => void; onStart?: (woNo: string, workOrderId: string) => void }) {
+  const { stop, next, resume } = d.cutQueue;
+  const ready = !d.current && d.machine.isActive && !["BREAKDOWN", "MAINTENANCE", "OFFLINE"].includes(d.machine.status) && d.blockers.length === 0;
+  return (
+    <>
+      {stop && (
+        <Alert tone="danger">
+          <p className="text-lg font-bold">
+            Stop {stop.woNo}, make way for {stop.urgentWoNo}
+          </p>
+          <p>
+            {stop.reason ? `${stop.reason}. ` : ""}Count the real output and check out. {stop.woNo} continues {stop.action === "MOVE" ? `on ${stop.resumeMachine.code}` : `here after ${stop.urgentWoNo}`}.
+          </p>
+          {onStop && (
+            <Button size="xl" variant="danger" className="mt-2 w-full" icon={<Square className="size-6" />} onClick={onStop}>
+              Stop and check out
+            </Button>
+          )}
+        </Alert>
+      )}
+      {next && !d.current && (
+        <Alert tone="danger">
+          <p className="text-lg font-bold">Next: {next.urgentWoNo} (cut queue)</p>
+          <p>{next.held ? `${next.woNo} continues here when it is done.` : `${next.woNo} continues on ${next.resumeMachine.code}.`}</p>
+          {ready && onStart && (
+            <Button size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={() => onStart(next.urgentWoNo, next.urgentWorkOrderId)}>
+              Start {next.urgentWoNo}
+            </Button>
+          )}
+        </Alert>
+      )}
+      {resume.map((r) => (
+        <Alert key={r.id} tone="info">
+          <p className="text-lg font-bold">
+            Continue {r.woNo}: {r.remaining} {r.uom} left
+          </p>
+          <p>
+            Stopped on {r.machine.code} for {r.urgentWoNo}.{r.approvalPending ? " The move to this machine waits for a supervisor." : d.current ? " Start it after the job running now." : ""}
+          </p>
+          {ready && !r.approvalPending && onStart && (
+            <Button size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={() => onStart(r.woNo, r.workOrderId)}>
+              Continue {r.woNo}
+            </Button>
+          )}
+        </Alert>
+      ))}
+    </>
+  );
+}
+
 export function HandheldMachine() {
   const { machineId = "" } = useParams();
   const { can } = useAuth();
@@ -186,7 +240,7 @@ export function HandheldMachine() {
     return <ResultPanel ok={panel.ok} title={panel.title} lines={panel.lines} onDone={() => (setPanel(null), void refresh())} />;
   }
   if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Output saved", lines })} />;
-  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
+  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} cut={d.cutQueue.stop} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -217,6 +271,7 @@ export function HandheldMachine() {
           {d.openBreakdown.breakdownNo}: {d.openBreakdown.reason.replace(/_/g, " ").toLowerCase()} – {d.openBreakdown.status === "UNDER_MAINTENANCE" ? "under maintenance" : "waiting for maintenance"}. No production until a supervisor releases the machine.
         </Alert>
       )}
+      <CutQueueNotice d={d} onStop={canWork ? () => setPanel({ kind: "checkout" }) : undefined} onStart={scanWo} />
       {!cur && d.blockers.filter((b) => b.code !== "MACHINE_BLOCKED").map((b) => <Alert key={b.code} tone="danger">{b.message}</Alert>)}
 
       {cur ? (
@@ -271,8 +326,9 @@ export function HandheldMachine() {
                 <p className="text-sm text-muted">
                   {p.process} · {p.good} good so far {p.woStatus === "ON_HOLD" ? "· ON HOLD" : ""}
                 </p>
+                {p.cutQueueBy && <p className="text-sm text-danger">Paused – cut queue by {p.cutQueueBy}</p>}
               </div>
-              {!cur && m.status !== "BREAKDOWN" && m.status !== "MAINTENANCE" && p.woStatus !== "ON_HOLD" && (
+              {!cur && !p.cutQueueBy && m.status !== "BREAKDOWN" && m.status !== "MAINTENANCE" && p.woStatus !== "ON_HOLD" && (
                 <Button size="lg" variant="primary" icon={<Play className="size-5" />} onClick={() => scanWo(p.woNo)}>
                   Resume
                 </Button>
@@ -305,21 +361,29 @@ export function HandheldMachine() {
   );
 }
 
-function EligibleList({ machineId, onPick }: { machineId: string; onPick: (woNo: string) => void }) {
+export function EligibleList({ machineId, onPick }: { machineId: string; onPick: (woNo: string, workOrderId: string) => void }) {
   const list = useQuery({
     queryKey: ["hh", "eligible", machineId],
-    queryFn: () => api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string }[]>(`/shopfloor/machines/${machineId}/eligible-work-orders`),
+    queryFn: () =>
+      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null }[]>(
+        `/shopfloor/machines/${machineId}/eligible-work-orders`,
+      ),
   });
   if (list.isPending) return <Spinner />;
   if (list.error) return <Alert tone="danger">{(list.error as Error).message}</Alert>;
   if (!list.data.length) return <Alert tone="info">No released Job Order can start on this machine now.</Alert>;
+  const firstPlanned = list.data.find((w) => w.plan);
   return (
     <div className="space-y-2">
+      {firstPlanned && <p className="text-sm text-muted">In the order of the production schedule for this machine. Planned jobs come first.</p>}
       {list.data.map((w) => (
-        <button key={w.id} onClick={() => onPick(w.woNo)} className="block w-full rounded-xl border border-line bg-surface p-3 text-left active:bg-primary-soft">
+        <button key={w.id} onClick={() => onPick(w.woNo, w.id)} className={`block w-full rounded-xl border bg-surface p-3 text-left active:bg-primary-soft ${w === firstPlanned ? "border-primary" : "border-line"}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-lg font-semibold">{w.woNo}</span>
-            <StatusBadge kind="priority" value={w.priority} />
+            <span className="flex items-center gap-1">
+              {w.plan ? <Badge tone={w === firstPlanned ? "primary" : "neutral"}>{w === firstPlanned ? "Next · " : ""}Plan #{w.plan.seq}</Badge> : firstPlanned && <Badge tone="warning">Not planned here</Badge>}
+              <StatusBadge kind="priority" value={w.priority} />
+            </span>
           </div>
           <p className="text-sm">
             {w.fatherCode} · {w.process}
@@ -412,9 +476,9 @@ export function HandheldWorkOrder() {
 // Step 5 – output, Step 6 – CHECK OUT, breakdown
 // ---------------------------------------------------------------------------
 
-type Session = NonNullable<Dashboard["current"]>;
+export type Session = NonNullable<Dashboard["current"]>;
 
-function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[]) => void }) {
+export function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[]) => void }) {
   const [good, setGood] = useState("");
   const [reject, setReject] = useState("");
   const [reason, setReason] = useState("");
@@ -447,12 +511,12 @@ interface AltMachine {
   note: string | null;
 }
 
-function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[]) => void }) {
+export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Session; cut?: Interruption | null; onCancel: () => void; onDone: (title: string, lines: string[], type: string | null) => void }) {
   const { can } = useAuth();
-  const [type, setType] = useState<(typeof CHECKOUT_TYPES)[number]["value"] | null>(null);
+  const [type, setType] = useState<(typeof CHECKOUT_TYPES)[number]["value"] | null>(cut ? "PARTIAL" : null);
   const [good, setGood] = useState(session.machineGood);
   const [reject, setReject] = useState(session.machineReject);
-  const [remarks, setRemarks] = useState("");
+  const [remarks, setRemarks] = useState(cut ? `Cut queue by ${cut.urgentWoNo}` : "");
   const [toMachineId, setTo] = useState("");
   const [changeReason, setChangeReason] = useState("");
   const [breakdownReason, setBreakdownReason] = useState("");
@@ -478,11 +542,17 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
           `Process total: ${r.processGood} · outstanding ${r.outstanding}`,
           ...(r.breakdownNo ? [`Breakdown ${r.breakdownNo} recorded. Machine blocked until released.`] : []),
           ...(r.machineChange ? [r.machineChange.status === "APPROVED" ? "Machine change applied. Check In on the new machine." : "Machine change waiting for supervisor approval."] : []),
-        ]),
+          ...(cut ? [`Next on this machine: ${cut.urgentWoNo} (cut queue)`] : []),
+        ], type),
     );
 
   return (
     <FormScreen title="Check Out – end work" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
+      {cut && (
+        <Alert tone="danger">
+          Stopping for {cut.urgentWoNo}. Key in the real count; the rest continues {cut.action === "MOVE" ? `on ${cut.resumeMachine.code}` : "here afterwards"}.
+        </Alert>
+      )}
       <QtyInput label="Total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
       <QtyInput label="Total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
       <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject (totals can't be lower).</p>
@@ -528,7 +598,7 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
   );
 }
 
-function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashboard["machine"]; session: Session | null; onCancel: () => void; onDone: (lines: string[]) => void }) {
+export function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashboard["machine"]; session: Session | null; onCancel: () => void; onDone: (lines: string[]) => void }) {
   const reasons = useReference();
   const [reason, setReason] = useState("");
   const [remarks, setRemarks] = useState("");

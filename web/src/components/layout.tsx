@@ -1,9 +1,10 @@
 import { ChevronDown, KeyRound, LogOut, Menu, Moon, ScanLine, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { DASHBOARD, NAV_MODULES, canSeePage, type NavModule, locateNav } from "@/config/navigation";
+import { DASHBOARD, JOURNEYS, NAV_MODULES, canSeePage, type NavModule, locateNav } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
+import { GlobalSearch } from "./global-search";
 import { Badge } from "./ui";
 
 /** Modules and pages the signed-in user may see. */
@@ -36,6 +37,9 @@ function useTheme() {
   return { isDark, toggle: () => setTheme(isDark ? "light" : "dark") };
 }
 
+/** The handheld link sits with Shopfloor, before these modules. */
+const AFTER_HANDHELD = new Set(["qc"]);
+
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const modules = useVisibleModules();
   const { can } = useAuth();
@@ -44,8 +48,9 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const business = modules.filter((m) => !m.supporting);
   const supporting = modules.filter((m) => m.supporting);
 
-  // Only the most specific menu item is active (e.g. /bom/master-card highlights Master Card, not Bill of Material too).
-  const activeId = locateNav(pathname)?.page.id;
+  // Only the most specific menu item is active (e.g. /planning/job-order/123 highlights Job Order only).
+  const active = locateNav(pathname)?.page;
+  const activeId = active?.id;
   const isOpen = (m: NavModule) => open[m.id] ?? m.pages.some((p) => pathname === p.path || pathname.startsWith(p.path + "/"));
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(
@@ -53,7 +58,18 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       isActive ? "bg-nav-active font-medium text-on-primary" : "text-nav-text hover:bg-nav-hover",
     );
 
-  const group = (m: NavModule) => (
+  const group = (m: NavModule) =>
+    m.single && m.pages[0] ? (
+      <NavLink
+        key={m.id}
+        to={m.pages[0].path}
+        className={() => cn("flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold transition-colors", m.pages[0]!.id === activeId ? "bg-nav-active text-on-primary" : "text-nav-text hover:bg-nav-hover")}
+        onClick={onNavigate}
+      >
+        <m.icon className="size-4 shrink-0" />
+        <span className="flex-1 text-left">{m.pages[0].label}</span>
+      </NavLink>
+    ) : (
     <div key={m.id}>
       <button
         onClick={() => setOpen((o) => ({ ...o, [m.id]: !isOpen(m) }))}
@@ -66,9 +82,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </button>
       {isOpen(m) && (
         <div className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l border-nav-hover pl-2">
-          {m.pages.map((p) => (
-            <NavLink key={p.id} to={p.path} className={() => linkClass({ isActive: p.id === activeId })} onClick={onNavigate}>
-              <span className="min-w-0 flex-1 truncate">{p.label}</span>
+          {/* Grouped pages are one item: it opens the first one the user may see. */}
+          {m.pages.filter((p, i, all) => !p.group || all.findIndex((x) => x.group === p.group) === i).map((p) => (
+            <NavLink key={p.id} to={p.path} className={() => linkClass({ isActive: p.id === activeId || (!!p.group && p.group === active?.group) })} onClick={onNavigate}>
+              <span className="min-w-0 flex-1 truncate">{p.group ?? p.label}</span>
               {!p.built && <span className="text-[10px] text-nav-muted">P{p.phase}</span>}
             </NavLink>
           ))}
@@ -90,12 +107,18 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavLink to={DASHBOARD.path} end className={linkClass} onClick={onNavigate}>
           <DASHBOARD.icon className="size-4" /> {DASHBOARD.label}
         </NavLink>
-        {can("shopfloor.handheld") && (
-          <a href="/hh" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-nav-text hover:bg-nav-hover">
-            <ScanLine className="size-4" /> Handheld app
-          </a>
-        )}
-        <div className="pt-2">{business.map(group)}</div>
+        <NavLink to={JOURNEYS.path} className={linkClass} onClick={onNavigate}>
+          <JOURNEYS.icon className="size-4" /> {JOURNEYS.label}
+        </NavLink>
+        <div className="pt-2">
+          {business.filter((m) => !AFTER_HANDHELD.has(m.id)).map(group)}
+          {can("shopfloor.handheld") && (
+            <a href="/hh" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-nav-text hover:bg-nav-hover">
+              <ScanLine className="size-4 shrink-0" /> Handheld app
+            </a>
+          )}
+          {business.filter((m) => AFTER_HANDHELD.has(m.id)).map(group)}
+        </div>
         {supporting.length > 0 && <div className="mt-3 border-t border-nav-hover pt-3">{supporting.map(group)}</div>}
       </div>
     </nav>
@@ -172,7 +195,9 @@ export function AppShell() {
           <button className="rounded-md p-2 hover:bg-neutral-soft lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu">
             <Menu className="size-5" />
           </button>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold lg:invisible">{locateNav(pathname)?.page.label ?? "Dashboard"}</span>
+          <div className="min-w-0 flex-1">
+            <GlobalSearch />
+          </div>
           <button onClick={theme.toggle} className="rounded-md p-2 text-muted hover:bg-neutral-soft hover:text-text" aria-label="Toggle dark mode">
             {theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>

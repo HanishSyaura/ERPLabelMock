@@ -1,12 +1,56 @@
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Inbox, Search } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useContext, useEffect, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
+import { groupTabs } from "@/config/navigation";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/stores/auth";
+import { EmbeddedPage } from "./embed";
 import { Button, Dialog, Input, Spinner } from "./ui";
 
 /* ---------- Page header (every page) ---------- */
-export function PageHeader({
+export function PageHeader(props: { title: string; description?: string; actions?: ReactNode; crumbs?: { label: string; to?: string }[] }) {
+  if (useContext(EmbeddedPage))
+    return (
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">{props.title}</h2>
+          {props.description && <p className="text-sm text-muted">{props.description}</p>}
+        </div>
+        {props.actions && <div className="flex flex-wrap gap-2">{props.actions}</div>}
+      </div>
+    );
+  return (
+    <>
+      <FullPageHeader {...props} />
+      <GroupTabs />
+    </>
+  );
+}
+
+/** Pages that share one sidebar item (e.g. Parts, Groups, Categories). */
+function GroupTabs() {
+  const { pathname } = useLocation();
+  const { can } = useAuth();
+  const pages = groupTabs(pathname, can);
+  if (pages.length < 2) return null;
+  return (
+    <nav aria-label={pages[0]!.group} className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-surface-2 p-1">
+      {pages.map((p) => (
+        <Link
+          key={p.id}
+          to={p.path}
+          aria-current={p.path === pathname ? "page" : undefined}
+          className={cn("shrink-0 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors", p.path === pathname ? "bg-surface text-primary shadow-sm" : "text-muted hover:text-text")}
+        >
+          {p.tab ?? p.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function FullPageHeader({
   title,
   description,
   actions,

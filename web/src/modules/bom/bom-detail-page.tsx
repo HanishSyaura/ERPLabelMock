@@ -45,7 +45,7 @@ function Detail({ bom }: { bom: BomDetail }) {
       <PageHeader
         title={bom.fatherCode}
         description={bom.labelDescription}
-        crumbs={[{ label: "BOM" }, { label: "Bill of Material", to: "/bom" }, { label: bom.fatherCode }]}
+        crumbs={[{ label: "Master Card", to: "/bom" }, { label: bom.fatherCode }]}
         actions={
           <>
             {can("bom.status") && (
@@ -155,7 +155,7 @@ function Detail({ bom }: { bom: BomDetail }) {
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-sm">
                 <p className="font-medium">Finished-good part {bom.finishedPart.code}</p>
-                <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} The card is maintained under BOM › Master Card.</p>
+                <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} Open it to edit, revise or release the card.</p>
               </div>
               <Link to={`/bom/master-card/${bom.finishedPart.productId}`}>
                 <Button variant="primary">Open Master Card</Button>

@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DataTable, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Input } from "@/components/ui";
 import { formatDate, formatDateTime } from "@/lib/utils";
@@ -138,7 +138,12 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
   ];
 }
 
-export function DailyJobInformationPage() {
+/**
+ * Daily jobs (Job Order › Daily jobs tab): Job Orders pulled straight from
+ * released Production Job Orders – waiting to start, in production, and
+ * completed on the day.
+ */
+export function DailyJobsTab() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const date = params.get("date") ?? localDay();
@@ -162,23 +167,17 @@ export function DailyJobInformationPage() {
 
   return (
     <>
-      <PageHeader
-        title="Daily Job Information"
-        description="Job Orders pulled straight from released Production Job Orders: waiting to start, in production, and completed on the day."
-        crumbs={[{ label: "Planning" }, { label: "Daily Job Information" }]}
-        actions={
-          <div className="flex w-full items-center gap-1 sm:w-auto">
-            <Button size="sm" icon={<ChevronLeft className="size-4" />} onClick={() => set({ date: shiftDay(date, -1) })} aria-label="Previous day" />
-            <Input type="date" value={date} onChange={(e) => e.target.value && set({ date: e.target.value })} className="w-auto flex-1 sm:w-40 sm:flex-none" aria-label="Day" />
-            <Button size="sm" icon={<ChevronRight className="size-4" />} onClick={() => set({ date: shiftDay(date, 1) })} aria-label="Next day" />
-            {date !== today && (
-              <Button size="sm" onClick={() => set({ date: "" })}>
-                Today
-              </Button>
-            )}
-          </div>
-        }
-      />
+      <div className="mb-3 flex w-full items-center gap-1 sm:w-auto">
+        <Button size="sm" icon={<ChevronLeft className="size-4" />} onClick={() => set({ date: shiftDay(date, -1) })} aria-label="Previous day" />
+        <Input type="date" value={date} onChange={(e) => e.target.value && set({ date: e.target.value })} className="w-auto flex-1 sm:w-40 sm:flex-none" aria-label="Day" />
+        <Button size="sm" icon={<ChevronRight className="size-4" />} onClick={() => set({ date: shiftDay(date, 1) })} aria-label="Next day" />
+        {date !== today && (
+          <Button size="sm" onClick={() => set({ date: "" })}>
+            Today
+          </Button>
+        )}
+        <span className="ml-2 hidden text-sm text-muted sm:inline">{dayLabel(date)}</span>
+      </div>
       {sum && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(

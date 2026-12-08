@@ -212,3 +212,8 @@ body {
   outline: 2px solid var(--c-focus);
   outline-offset: 2px;
 }
+
+/* Machine schedule: a cut-queue (urgent insert) bar is striped so it stands out from the normal plan. */
+.cut-queue-stripes {
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--c-danger) 18%, transparent) 6px 12px);
+}

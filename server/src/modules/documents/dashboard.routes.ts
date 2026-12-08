@@ -121,6 +121,11 @@ export function dashboardRoutes(deps: Deps) {
         db.workOrder.findMany({ where: { status: "COMPLETED", completedAt: periodRange }, select: { quantity: true, uom: true, processes: { orderBy: { seq: "desc" }, take: 1, select: { goodQty: true } } } }),
       ]);
       const byStatus = Object.fromEntries(groups.map((g) => [g.status, g._count._all]));
+      // Planned finish of each Job Order in the applied production schedule.
+      const applied = await db.scheduleRun.findFirst({ where: { status: "APPLIED" }, orderBy: { decidedAt: "desc" }, select: { id: true } });
+      const planEnds = new Map(
+        applied ? (await db.scheduleOperation.groupBy({ by: ["workOrderId"], where: { runId: applied.id }, _max: { plannedEnd: true } })).map((g) => [g.workOrderId, g._max.plannedEnd!]) : [],
+      );
       const weekCol = dateColumn(addDays(todayKey, 7));
       const soonCol = dateColumn(addDays(todayKey, 2));
       const rows = open.map((w) => {
@@ -134,7 +139,8 @@ export function dashboardRoutes(deps: Deps) {
           fatherCode: w.pjo.bom.fatherCode, labelDescription: w.pjo.artworkRevision.labelDescription, uom: w.uom,
           planned: q(w.quantity), output: q(output), remaining: q(maxQ(D(w.quantity).minus(output), ZERO)),
           requiredDate: req ? dateColumnKey(req) : null, plannedDate: w.plannedDate ? dateColumnKey(w.plannedDate) : null, due,
-          scheduled: !!w.plannedDate || w._count.scheduleEntries > 0,
+          scheduled: !!w.plannedDate || planEnds.has(w.id) || w._count.scheduleEntries > 0,
+          plannedEnd: planEnds.get(w.id) ?? null,
           currentProcess: current ? `${current.seq}/${w.processes.length} ${current.process.name}` : "All steps done",
           allStepsDone: w.processes.length > 0 && w.processes.every((p) => p.status === "COMPLETED"),
           _req: req,
@@ -182,6 +188,8 @@ export function dashboardRoutes(deps: Deps) {
           alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${x.remaining} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
         else if (x.status === "RELEASED" && x._req && x._req <= soonCol)
           alerts.push({ key: `wo-notstarted-${x.id}`, severity: "medium", type: "Not started, due soon", record: x.woNo, reason: `Required ${x.requiredDate}; no Check In yet.`, at: null, role: "Production Supervisor", action: "Check In on a machine", path });
+        else if (x.plannedEnd && x.requiredDate && x.plannedEnd > dayRange(x.requiredDate).end)
+          alerts.push({ key: `wo-planlate-${x.id}`, severity: "medium", type: "Schedule finishes late", record: x.woNo, reason: `Required ${x.requiredDate}; the applied schedule finishes it ${dayKey(x.plannedEnd)}.`, at: null, role: "Production Planner", action: "Reschedule, insert as urgent or agree a new date", path: "/planning/machine-schedule" });
         if (x.allStepsDone && x.status !== "ON_HOLD")
           alerts.push({ key: `wo-confirm-${x.id}`, severity: "low", type: "Awaiting completion", record: x.woNo, reason: "Every route step is completed; the Job Order is not confirmed complete.", at: null, role: "Production Planner", action: "Confirm completion", path });
       }
@@ -274,7 +282,7 @@ export function dashboardRoutes(deps: Deps) {
         alerts.push({ key: `mc-${c.id}`, severity: "medium", type: "Machine change waiting", record: "Machine change", reason: c.reason, at: c.requestedAt, role: "Production Supervisor", action: "Approve or reject the change", path: "/shopfloor/machine-output-control?tab=changes" });
       const startOfToday = dayRange(todayKey).start;
       for (const s of sessions.filter((x) => x.checkInAt < startOfToday))
-        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/wip-check-in-out?status=RUNNING" });
+        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/machine-output-control?tab=history&status=RUNNING" });
     }
 
     // ----- Operator: my running sessions ----------------------------------------

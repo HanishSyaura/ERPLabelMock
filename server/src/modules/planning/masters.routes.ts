@@ -193,9 +193,20 @@ export function planningMasterRoutes(deps: Deps) {
         ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }, { location: { contains: q.q } }] } : {}),
       },
       orderBy: { code: "asc" },
-      include: { category: { select: { id: true, code: true, name: true } }, devices: { select: { id: true, name: true } } },
+      include: {
+        category: { select: { id: true, code: true, name: true, processes: { select: { processId: true } } } },
+        devices: { select: { id: true, name: true } },
+        processRates: { select: { processId: true } },
+      },
     });
-    res.json(ok(rows));
+    res.json(
+      ok(
+        rows.map(({ processRates, category: { processes, ...category }, ...m }) => {
+          const ids = new Set(processes.map((p) => p.processId));
+          return { ...m, category, processCount: ids.size, rateCount: processRates.filter((x) => ids.has(x.processId)).length };
+        }),
+      ),
+    );
   });
   r.post("/machines", MANAGE, async (req, res) => {
     const user = requireUser(req);
@@ -222,6 +233,9 @@ export function planningMasterRoutes(deps: Deps) {
         await activeCategory(tx, input.categoryId);
         const running = await tx.productionSession.count({ where: { machineId: id, status: "RUNNING" } });
         if (running) throw errors.rule("MACHINE_BUSY", "Check out the running session before changing the machine category.");
+        // Speeds of processes the new category doesn't do no longer apply.
+        const keep = (await tx.machineCategoryProcess.findMany({ where: { categoryId: input.categoryId } })).map((p) => p.processId);
+        await tx.machineProcessRate.deleteMany({ where: { machineId: id, processId: { notIn: keep } } });
       }
       const m = await tx.machine.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "MACHINE_UPDATED", entityType: "machine", entityId: id, recordRef: m.code, previous: change.previous, next: change.next });

@@ -1,7 +1,7 @@
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { Barcode, BarcodePrintDialog } from "@/components/barcode";
 import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge } from "@/components/status";
@@ -14,6 +14,8 @@ import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
 import { PjoCompletionCard } from "./completion-pages";
 import { AuthorizeDialog, ChangeMachineDialog, JobOrderDialog } from "./order-dialogs";
+import { DailyJobsTab } from "./daily-page";
+import { PriorityDialog } from "./schedule-page";
 
 function useListParams() {
   const [params, setParams] = useSearchParams();
@@ -291,7 +293,40 @@ export function PjoDetailPage() {
 // Job Order (Work Order)
 // ---------------------------------------------------------------------------
 
+type JoTab = "list" | "daily";
+
+/**
+ * Planning › Job Order: all Job Orders and the day's jobs (planned / in
+ * progress / completed on a date), tabs by permission.
+ */
 export function JobOrderListPage() {
+  const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const allowed = (
+    [
+      ["list", "All Job Orders", can("planning.jo.view")],
+      ["daily", "Daily jobs", can("planning.daily.view")],
+    ] as const
+  ).filter(([, , ok]) => ok);
+  const raw = params.get("tab");
+  const tab: JoTab = allowed.find(([id]) => id === raw)?.[0] ?? allowed[0]?.[0] ?? "list";
+  const description =
+    tab === "daily"
+      ? "Job Orders waiting to start, in production, and completed on the chosen day."
+      : "Job Orders (Work Orders) are the shopfloor's production reference: one barcode, one quantity, one process route.";
+  // Old link: the schedule is its own page now.
+  if (raw === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
+  return (
+    <>
+      <PageHeader title="Job Order" description={description} crumbs={[{ label: "Planning" }, { label: "Job Order" }]} />
+      {allowed.length > 1 && <Tabs value={tab} onChange={(t) => setParams(t === allowed[0]![0] ? {} : { tab: t })} tabs={allowed.map(([id, label]) => ({ id, label }))} />}
+      {tab === "list" && <JobOrderList />}
+      {tab === "daily" && <DailyJobsTab />}
+    </>
+  );
+}
+
+function JobOrderList() {
   const navigate = useNavigate();
   const { page, q, status, due, completedFrom, set } = useListParams();
   const list = useWorkOrders({ page, q, status, due: due || undefined, completedFrom: completedFrom || undefined });
@@ -337,7 +372,6 @@ export function JobOrderListPage() {
   ];
   return (
     <>
-      <PageHeader title="Job Order" description="Job Orders (Work Orders) are the shopfloor's production reference: one barcode, one quantity, one process route." crumbs={[{ label: "Planning" }, { label: "Job Order" }]} />
       <DataTable
         columns={columns}
         rows={list.data?.data}
@@ -382,7 +416,7 @@ export function JobOrderListPage() {
   );
 }
 
-type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess };
+type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "priority" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess };
 
 export function JobOrderDetailPage() {
   const { id = "" } = useParams();
@@ -420,6 +454,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
             )}
             {wo.status !== "COMPLETED" && wo.status !== "CANCELLED" && can("planning.jo.release") && (
               <>
+                {wo.status !== "PLANNED" && <Button onClick={() => setDialog({ kind: "priority" })}>Priority</Button>}
                 {workable && <Button onClick={() => setDialog({ kind: "hold" })}>Put on hold</Button>}
                 {wo.status === "ON_HOLD" && <Button onClick={() => setDialog({ kind: "unhold" })}>Release hold</Button>}
                 {(wo.status === "PLANNED" || wo.status === "RELEASED") && <Button onClick={() => setDialog({ kind: "cancel" })}>Cancel</Button>}
@@ -501,6 +536,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
       )}
 
       {dialog?.kind === "edit" && <JobOrderDialog wo={wo} onClose={close} />}
+      {dialog?.kind === "priority" && <PriorityDialog wo={wo} onClose={close} />}
       {dialog?.kind === "authorize" && <AuthorizeDialog step={dialog.step} onClose={close} />}
       {dialog?.kind === "change" && <ChangeMachineDialog step={dialog.step} canApprove={can("shopfloor.machine.change.approve")} onClose={close} />}
       {dialog?.kind === "barcode" && (
@@ -566,6 +602,7 @@ function RouteStep({ step, uom, current, onAuthorize, onChange }: { step: WoProc
         {step.allowSplit && <Badge tone="info">Split allowed</Badge>}
         {Number(step.extraAllowedQty) > 0 && <Badge tone="warning">+{step.extraAllowedQty} authorised</Badge>}
         {step.pendingMachineChange && <Badge tone="warning">Machine change waiting approval</Badge>}
+        {step.cutQueue && <Badge tone="danger">{step.cutQueue.status === "WAITING" ? "Paused – cut queue by" : "To be stopped for"} {step.cutQueue.urgentWoNo}</Badge>}
         <span className="flex-1" />
         <span className="text-xs text-muted">Machine: {step.assignedMachine ? `${step.assignedMachine.code}` : "—"}</span>
         {onChange && (

@@ -280,7 +280,8 @@ interface AltMachine {
 }
 
 /** Change Machine for a paused / broken-down route step. */
-export function ChangeMachineDialog({ step, canApprove, onClose }: { step: WoProcess; canApprove: boolean; onClose: () => void }) {
+/** `onDone` (optional) is called instead of `onClose` after a save. */
+export function ChangeMachineDialog({ step, canApprove, onClose, onDone }: { step: WoProcess; canApprove: boolean; onClose: () => void; onDone?: (status: string) => void }) {
   const toast = useToast();
   const alts = useQuery({ queryKey: ["shopfloor", "alts", step.id], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${step.id}/alternative-machines`) });
   const [to, setTo] = useState("");
@@ -291,7 +292,7 @@ export function ChangeMachineDialog({ step, canApprove, onClose }: { step: WoPro
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, {
-      onSuccess: (r) => (toast.success(r.status === "APPROVED" ? "Machine changed. The operator can Check In on the new machine." : "Machine change requested. A supervisor must approve it."), onClose()),
+      onSuccess: (r) => (toast.success(r.status === "APPROVED" ? "Machine changed. The operator can Check In on the new machine." : "Machine change requested. A supervisor must approve it."), onDone ? onDone(r.status) : onClose()),
       onError: handle,
     });
   };

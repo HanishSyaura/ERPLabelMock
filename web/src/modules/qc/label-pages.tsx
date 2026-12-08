@@ -1,6 +1,6 @@
 import { Plus, Printer } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { Barcode } from "@/components/barcode";
 import { ConfirmDialog, DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
@@ -12,12 +12,12 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { LABEL_FIELDS, labelFieldName, useLabels, useLabelTemplates, useQcMutation, useReadyLots, type LabelData, type LabelField, type LabelTemplate, type ReadyLot, type ShippingLabelRow } from "./api";
 
-type Tab = "ready" | "labels" | "templates";
+type Tab = "ready" | "labels";
 
 /**
  * Shipping Label: label released OQC lots carton by carton, print through the
- * browser (PDF / any printer), reprint with a reason, void, and maintain the
- * label templates. Printer language (ZPL / TSPL) is still an open question.
+ * browser (PDF / any printer), reprint with a reason and void.
+ * Templates are under System › Templates. Printer language (ZPL / TSPL) is still an open question.
  */
 export function ShippingLabelPage() {
   const { can } = useAuth();
@@ -26,8 +26,8 @@ export function ShippingLabelPage() {
   const tabs: { id: Tab; label: string }[] = [
     ...(can("qc.label.generate") ? [{ id: "ready" as const, label: "Ready to label" }] : []),
     { id: "labels", label: "Labels" },
-    { id: "templates", label: "Label templates" },
   ];
+  if (params.get("tab") === "templates") return <Navigate to="/system/label-templates" replace />;
   const raw = params.get("tab") as Tab | null;
   const tab: Tab = raw && tabs.some((t) => t.id === raw) ? raw : tabs[0]!.id;
   return (
@@ -38,7 +38,7 @@ export function ShippingLabelPage() {
         crumbs={[{ label: "QC" }, { label: "Shipping Label" }]}
       />
       <Tabs tabs={tabs} value={tab} onChange={(id) => setParams(id === tabs[0]!.id ? {} : { tab: id })} />
-      {tab === "ready" ? <ReadyTab preselect={lot} /> : tab === "labels" ? <LabelsTab /> : <TemplatesTab />}
+      {tab === "ready" ? <ReadyTab preselect={lot} /> : <LabelsTab />}
     </>
   );
 }
@@ -123,7 +123,7 @@ function ReadyTab({ preselect }: { preselect: string | null }) {
   );
 }
 
-function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClose: () => void; onDone: (ids: string[]) => void }) {
+export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClose: () => void; onDone: (ids: string[]) => void }) {
   const toast = useToast();
   const templates = useLabelTemplates("ACTIVE");
   const { field, handle } = useFormError();
@@ -308,7 +308,7 @@ function ShipLabel({ d }: { d: LabelData }) {
   );
 }
 
-function PrintDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
+export function PrintDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const { can } = useAuth();
   const toast = useToast();
   const labels = useLabels({ page: 1, ids: ids.join(","), pageSize: 500 });
@@ -394,7 +394,16 @@ function VoidDialog({ label, onClose }: { label: ShippingLabelRow; onClose: () =
 // Label templates
 // ---------------------------------------------------------------------------
 
-function TemplatesTab() {
+export function LabelTemplatesPage() {
+  return (
+    <>
+      <PageHeader title="Label Templates" description="Shipping label layouts: size, fields and barcode. Labels already generated keep what they printed." crumbs={[{ label: "System" }, { label: "Label Templates" }]} />
+      <TemplateList />
+    </>
+  );
+}
+
+function TemplateList() {
   const { can } = useAuth();
   const manage = can("qc.label.template.manage");
   const list = useLabelTemplates();

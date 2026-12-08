@@ -12,7 +12,7 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useMachines, usePlanningMutation, type MachineStatus } from "@/modules/planning/api";
 
-interface BoardMachine {
+export interface BoardMachine {
   id: string;
   code: string;
   name: string;
@@ -22,7 +22,7 @@ interface BoardMachine {
   openBreakdown: { id: string; breakdownNo: string; reason: string; status: string; reportedAt: string } | null;
   session: { id: string; sessionNo: string; woNo: string; workOrderId: string; process: string; operator: string | null; checkInAt: string; machineGood: string; machineReject: string; processGood: string; target: string; uom: string } | null;
 }
-interface Breakdown {
+export interface Breakdown {
   id: string;
   breakdownNo: string;
   machine: { id: string; code: string; name: string };
@@ -40,7 +40,7 @@ interface Breakdown {
   resolutionNote: string | null;
   downtimeMinutes: number;
 }
-interface Change {
+export interface Change {
   id: string;
   workOrderId: string;
   woNo: string;
@@ -63,13 +63,19 @@ const minutes = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h $
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
-type Tab = "board" | "output" | "utilization" | "breakdowns" | "changes";
+type Tab = "board" | "output" | "utilization" | "breakdowns" | "changes" | "history";
 
 /** Shopfloor › Machine Output Control: consolidated monitoring for supervisors and planners. */
 export function MachineOutputControlPage() {
+  const { can } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) || "board";
+  // WIP Check In/Check Out history is a tab here (merged 2026-12-04); some roles only see that tab.
+  const monitor = can("shopfloor.output.view");
+  const history = can("shopfloor.wip.view");
+  const asked = (params.get("tab") as Tab) || "board";
+  const tab: Tab = !monitor ? "history" : asked === "history" && !history ? "board" : asked;
   const summary = useQuery({
+    enabled: monitor,
     queryKey: ["shopfloor", "summary"],
     queryFn: () => api.get<{ machinesByStatus: Record<string, number>; runningSessions: number; pendingMachineChanges: number; openBreakdowns: number; activeWorkOrders: number }>("/shopfloor/summary"),
     refetchInterval: 30_000,
@@ -80,7 +86,7 @@ export function MachineOutputControlPage() {
       <PageHeader
         title="Machine Output Control"
         description="Live machine status, machine-wise and Job Order-wise output, utilisation, breakdowns and machine changes. All figures come from Check In / Check Out records."
-        crumbs={[{ label: "Shopfloor" }, { label: "Machine Output Control" }]}
+        crumbs={[{ label: "Machine Output Control" }]}
       />
       {s && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -105,11 +111,16 @@ export function MachineOutputControlPage() {
         value={tab}
         onChange={(t) => setParams(t === "board" ? {} : { tab: t })}
         tabs={[
-          { id: "board", label: "Machines" },
-          { id: "output", label: "Output" },
-          { id: "utilization", label: "Utilisation & downtime" },
-          { id: "breakdowns", label: `Breakdowns${s?.openBreakdowns ? ` (${s.openBreakdowns} open)` : ""}` },
-          { id: "changes", label: `Machine changes${s?.pendingMachineChanges ? ` (${s.pendingMachineChanges})` : ""}` },
+          ...(monitor
+            ? [
+                { id: "board" as const, label: "Machines" },
+                { id: "output" as const, label: "Output" },
+                { id: "utilization" as const, label: "Utilisation & downtime" },
+                { id: "breakdowns" as const, label: `Breakdowns${s?.openBreakdowns ? ` (${s.openBreakdowns} open)` : ""}` },
+                { id: "changes" as const, label: `Machine changes${s?.pendingMachineChanges ? ` (${s.pendingMachineChanges})` : ""}` },
+              ]
+            : []),
+          ...(history ? [{ id: "history" as const, label: "WIP Check In/Check Out" }] : []),
         ]}
       />
       {tab === "board" && <MachineBoard />}
@@ -117,6 +128,7 @@ export function MachineOutputControlPage() {
       {tab === "utilization" && <Utilization />}
       {tab === "breakdowns" && <Breakdowns />}
       {tab === "changes" && <MachineChanges />}
+      {tab === "history" && <CheckInOutHistory />}
     </>
   );
 }
@@ -127,7 +139,7 @@ function MachineBoard() {
   const [statusFor, setStatusFor] = useState<BoardMachine | null>(null);
   if (board.isPending) return <LoadingState />;
   if (board.error) return <ErrorState error={board.error} onRetry={() => void board.refetch()} />;
-  if (!board.data.length) return <p className="py-10 text-center text-sm text-muted">No active machines. Add machines under Planning › Machine.</p>;
+  if (!board.data.length) return <p className="py-10 text-center text-sm text-muted">No active machines. Add machines under Master Data › Machine.</p>;
   return (
     <>
       <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted">
@@ -192,7 +204,7 @@ function MachineBoard() {
   );
 }
 
-function MachineStatusDialog({ machine, onClose }: { machine: BoardMachine; onClose: () => void }) {
+export function MachineStatusDialog({ machine, onClose }: { machine: BoardMachine; onClose: () => void }) {
   const toast = useToast();
   const [status, setStatus] = useState<"OFFLINE" | "MAINTENANCE" | "AVAILABLE">(machine.status === "AVAILABLE" || machine.status === "IDLE" ? "MAINTENANCE" : "AVAILABLE");
   const [note, setNote] = useState("");
@@ -262,7 +274,7 @@ function useRange() {
   return { iso, controls };
 }
 
-function OutputSummary() {
+export function OutputSummary() {
   const { iso, controls } = useRange();
   const [groupBy, setGroupBy] = useState<"machine" | "workOrder" | "process" | "operator">("machine");
   const rows = useQuery({
@@ -454,7 +466,7 @@ function Breakdowns() {
   );
 }
 
-function BreakdownActionDialog({ b, kind, onClose }: { b: Breakdown; kind: "maintenance" | "release"; onClose: () => void }) {
+export function BreakdownActionDialog({ b, kind, onClose }: { b: Breakdown; kind: "maintenance" | "release"; onClose: () => void }) {
   const toast = useToast();
   const [note, setNote] = useState("");
   const [safety, setSafety] = useState(false);
@@ -596,7 +608,8 @@ interface SessionRow {
 }
 
 /** Shopfloor › WIP Check In/Check Out: every production session (Check In = start, Check Out = end). */
-export function CheckInOutHistoryPage() {
+/** Check In / Check Out history (Machine Output Control › WIP Check In/Check Out tab). */
+function CheckInOutHistory() {
   const [params, setParams] = useSearchParams();
   const page = Number(params.get("page") ?? 1);
   const q = params.get("q") ?? "";
@@ -669,16 +682,12 @@ export function CheckInOutHistoryPage() {
   ];
   return (
     <>
-      <PageHeader
-        title="WIP Check In/Check Out"
-        description="Every production session: Check In starts work on a Job Order at a machine, Check Out ends it with the output. Recorded from the handheld."
-        crumbs={[{ label: "Shopfloor" }, { label: "WIP Check In/Check Out" }]}
-        actions={
-          <a href="/hh" target="_blank" rel="noreferrer">
-            <Button>Open handheld app</Button>
-          </a>
-        }
-      />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted">Every production session: Check In starts work on a Job Order at a machine, Check Out ends it with the output. Recorded from the handheld.</p>
+        <a href="/hh" target="_blank" rel="noreferrer">
+          <Button>Open handheld app</Button>
+        </a>
+      </div>
       <DataTable
         columns={columns}
         rows={list.data?.data}

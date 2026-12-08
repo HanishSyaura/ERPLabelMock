@@ -23,8 +23,10 @@ import { useCompletion } from "./ops-api";
 type StepId = "jobs" | "oqc" | "labels" | "close";
 const msg = (e: unknown) => (e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : String(e));
 
-export function FinishOrderJourney() {
-  const { id = "" } = useParams();
+/** `pjoId` when embedded in a connected flow; otherwise the route id. */
+export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
+  const params = useParams();
+  const id = pjoId ?? params.id ?? "";
   const { can } = useAuth();
   const qc = useQueryClient();
   const check = useCompletion(id);

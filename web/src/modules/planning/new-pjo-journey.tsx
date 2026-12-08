@@ -407,7 +407,7 @@ export function NewPjoJourneyPage() {
           <NextJourney
             items={[
               { label: "Issue material", detail: "The store issues the MRS lines (by lot when the part needs IQC).", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
-              { label: "Run the Job Orders", detail: "Operators scan the Job Order barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/daily-job-information" className="text-xs text-primary hover:underline">Daily Job Info</Link> },
+              { label: "Run the Job Orders", detail: "Operators scan the Job Order barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "Complete the Job Orders", detail: "When the last process is done, confirm the Job Order complete." },
               { label: "OQC", detail: "Offer the finished labels to QC; a passed lot is released.", action: <Link to="/qc/oqc-check-in-out" className="text-xs text-primary hover:underline">OQC</Link> },
               { label: "Shipping labels", detail: "Print carton labels for the released quantity.", action: <Link to="/qc/shipping-label" className="text-xs text-primary hover:underline">Labels</Link> },
@@ -489,8 +489,8 @@ function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: P
       {mode === "card" && cards.data && !cards.data.data.length && (
         <p className="mt-3 text-sm text-muted">
           No finished-good part with a released Master Card{q ? " matches" : ""}. Release one under{" "}
-          <Link to="/bom/master-card" className="text-primary hover:underline">
-            BOM › Master Card
+          <Link to="/bom" className="text-primary hover:underline">
+            Master Card
           </Link>
           .
         </p>

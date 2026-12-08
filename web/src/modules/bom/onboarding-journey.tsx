@@ -264,7 +264,7 @@ export function ProductOnboardingPage() {
 
   return (
     <>
-      <PageHeader title="New product" description="Set up a new label product from artwork to a Master Card ready for production orders. Every record gets the data it needs." crumbs={[{ label: "BOM" }, { label: "Master Card", to: "/bom/master-card" }, { label: "New product" }]} />
+      <PageHeader title="New product" description="Set up a new label product from artwork to a Master Card ready for production orders. Every record gets the data it needs." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New product" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || running ? undefined : go} locked={(s) => s === "done"} />
       </Card>

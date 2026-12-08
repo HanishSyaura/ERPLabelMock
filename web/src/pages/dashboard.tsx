@@ -17,16 +17,17 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
-  Search,
   Truck,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ErrorState } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Card, Select, Spinner } from "@/components/ui";
 import { GUIDED_FLOWS } from "@/config/flows";
+import { FLOW_GROUPS, SYSTEM_FLOWS } from "@/config/user-flows";
+import { FlowCard } from "@/pages/flows-page";
 import { api, qs } from "@/lib/api";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useProcesses } from "@/modules/planning/api";
@@ -36,7 +37,8 @@ import { useAuth } from "@/stores/auth";
  * Manufacturing dashboard. Every figure comes from GET /dashboard, which counts
  * live transactions on request (definitions are in dashboard.routes.ts);
  * nothing is computed or invented here. Sections show only for modules the
- * user may view. Module navigation stays in the sidebar – no shortcuts here.
+ * user may view. Module navigation stays in the sidebar; the bottom holds
+ * user-journey shortcuts (flows), not module links.
  */
 type Period = "today" | "7d" | "30d";
 type Severity = "critical" | "high" | "medium" | "low";
@@ -105,12 +107,6 @@ interface ScheduleRow {
   scheduled: boolean;
   currentProcess: string;
 }
-interface Hit {
-  type: string;
-  label: string;
-  detail: string;
-  path: string;
-}
 
 const fmt = (n: number | string) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const PERIOD_LABEL: Record<Period, string> = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
@@ -175,7 +171,6 @@ export function DashboardPage() {
               ))}
             </Select>
           )}
-          <QuickFind />
           <StartMenu />
         </div>
       </section>
@@ -209,6 +204,7 @@ export function DashboardPage() {
           {d.activity.length > 0 && <RecentActivity rows={d.activity} />}
         </>
       )}
+      <FlowShortcuts />
     </div>
   );
 }
@@ -228,7 +224,7 @@ function Kpis({ d, period }: { d: Dash; period: Period }) {
     { show: k.completed !== undefined, icon: CheckCircle2, label: `Completed · ${PERIOD_LABEL[period].toLowerCase()}`, value: k.completed ?? 0, hint: "Job Orders confirmed complete", to: `/planning/job-order?status=COMPLETED&completedFrom=${localDay(d.period.from)}`, tone: "success" },
     { show: k.overdue !== undefined, icon: CalendarClock, label: "Overdue Job Orders", value: k.overdue ?? 0, hint: `${d.jobs?.dueToday ?? 0} due today · ${d.jobs?.dueWeek ?? 0} this week`, to: "/planning/job-order?due=overdue", tone: k.overdue ? "danger" : "success" },
     { show: k.pendingMrs !== undefined, icon: Truck, label: "MRS waiting for material", value: k.pendingMrs ?? 0, hint: `${d.material?.partiallyIssued ?? 0} partly issued`, to: "/planning/material-requisition-sheet?status=OPEN,PARTIALLY_ISSUED&activeJob=1", tone: k.pendingMrs ? "warning" : undefined },
-    { show: k.activeWip !== undefined, icon: Layers, label: "Active WIP steps", value: k.activeWip ?? 0, hint: d.wip ? `${d.wip.running} running · ${d.wip.waiting} waiting` : "", to: "/shopfloor/wip-check-in-out?status=RUNNING" },
+    { show: k.activeWip !== undefined, icon: Layers, label: "Active WIP steps", value: k.activeWip ?? 0, hint: d.wip ? `${d.wip.running} running · ${d.wip.waiting} waiting` : "", to: "/shopfloor/machine-output-control?tab=history&status=RUNNING" },
     { show: k.pendingQc !== undefined, icon: ClipboardCheck, label: "QC lots pending", value: k.pendingQc ?? 0, hint: `${d.quality?.lots.reduce((a, l) => a + l.onHold, 0) ?? 0} on hold`, to: qcPath, tone: d.quality?.lots.some((l) => l.onHold) ? "warning" : undefined },
   ];
   const shown = cards.filter((c) => c.show);
@@ -682,7 +678,7 @@ function Wip({ wip, filtered, className }: { wip: NonNullable<Dash["wip"]>; filt
         </span>
       }
       actions={
-        <Link to="/shopfloor/wip-check-in-out" className="text-sm text-primary hover:underline">
+        <Link to="/shopfloor/machine-output-control?tab=history" className="text-sm text-primary hover:underline">
           Check In/Out
         </Link>
       }
@@ -885,71 +881,8 @@ function RecentActivity({ rows }: { rows: Dash["activity"] }) {
 }
 
 // ---------------------------------------------------------------------------
-// Quick find and Start (actions, not module navigation)
+// Start (actions, not module navigation) and flow shortcuts
 // ---------------------------------------------------------------------------
-
-function QuickFind() {
-  const navigate = useNavigate();
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(q.trim()), 220);
-    return () => clearTimeout(t);
-  }, [q]);
-  const hits = useQuery({ queryKey: ["dashboard", "find", debounced], queryFn: () => api.get<Hit[]>(`/dashboard/find${qs({ q: debounced })}`), enabled: debounced.length >= 2 });
-  useEffect(() => setActive(0), [hits.data]);
-  useEffect(() => {
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, []);
-  const list = hits.data ?? [];
-  const go = (h: Hit) => (setOpen(false), navigate(h.path));
-  return (
-    <div ref={ref} className="relative w-full sm:w-72">
-      <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/30">
-        <Search className="size-4 shrink-0 text-muted" />
-        <input
-          value={q}
-          onChange={(e) => (setQ(e.target.value), setOpen(true))}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") (e.preventDefault(), setActive((a) => Math.min(a + 1, list.length - 1)));
-            if (e.key === "ArrowUp") (e.preventDefault(), setActive((a) => Math.max(a - 1, 0)));
-            if (e.key === "Enter" && list[active]) go(list[active]);
-            if (e.key === "Escape") setOpen(false);
-          }}
-          placeholder="Find JO, PJO, MRS, part, lot…"
-          className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-          aria-label="Quick find"
-          role="combobox"
-          aria-expanded={open && debounced.length >= 2}
-          aria-controls="quick-find-list"
-        />
-        {hits.isFetching && <Spinner className="size-4" />}
-      </label>
-      {open && debounced.length >= 2 && (
-        <ul id="quick-find-list" role="listbox" className="absolute top-10 right-0 z-30 max-h-96 w-[min(26rem,calc(100vw-2rem))] overflow-auto rounded-lg border border-line bg-surface p-1 shadow-xl">
-          {!hits.isFetching && !list.length && <li className="px-3 py-2 text-sm text-muted">Nothing matches “{debounced}”.</li>}
-          {list.map((h, i) => (
-            <li key={`${h.type}-${h.path}`} role="option" aria-selected={i === active}>
-              <button onMouseEnter={() => setActive(i)} onClick={() => go(h)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", i === active && "bg-primary-soft")}>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{h.label}</span>
-                  <span className="block truncate text-xs text-muted">{h.detail}</span>
-                </span>
-                <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">{h.type}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
 
 /** Create actions (guided journeys) in one menu – not a module directory. */
 function StartMenu() {
@@ -984,5 +917,33 @@ function StartMenu() {
         </ul>
       )}
     </div>
+  );
+}
+
+/** User journeys as shortcuts at the bottom: each opens the flow with its steps and what to key in. */
+function FlowShortcuts() {
+  const [group, setGroup] = useState<(typeof FLOW_GROUPS)[number]>("Planning");
+  return (
+    <Card
+      title="User journeys"
+      actions={
+        <Link to="/flows" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+          All flows <ChevronRight className="size-4" />
+        </Link>
+      }
+    >
+      <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Flow group">
+        {FLOW_GROUPS.map((g, i) => (
+          <button key={g} onClick={() => setGroup(g)} aria-pressed={group === g} className={cn("rounded-md px-3 py-1.5 text-sm", group === g ? "bg-primary text-on-primary" : "bg-surface-2 text-muted hover:text-text")}>
+            {i + 1} · {g}
+          </button>
+        ))}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {SYSTEM_FLOWS.filter((f) => f.group === group).map((f) => (
+          <FlowCard key={f.id} f={f} />
+        ))}
+      </div>
+    </Card>
   );
 }
