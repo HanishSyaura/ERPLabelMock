@@ -2,10 +2,13 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
+import { errors } from "../../lib/errors";
+import { isQtyInput } from "../../lib/qty";
 import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import type { Actor } from "./bom.service";
+import { conversionQuery } from "./conversion";
 import { fileView } from "./files.routes";
 import * as svc from "./product.service";
 import { UOM_CODES } from "./uom";
@@ -137,6 +140,26 @@ export function productRoutes(deps: Deps) {
     const input = body(req, z.object({ spec: svc.specSchema.optional(), routineId: z.uuid().nullable().optional(), changeNote: patchText(500), refreshRevisions: z.boolean().optional() }));
     await db.$transaction((tx) => svc.updateDraft(tx, actor(req), id, cardId, input));
     res.json(ok({ saved: true }));
+  });
+  /** A quantity in labels, metres, m², rolls and kg, from this revision's data. */
+  r.get("/:id/cards/:cardId/conversion", requirePermission("bom.view"), async (req, res) => {
+    const { id, cardId } = params(req, cardParams);
+    const f = query(req, conversionQuery);
+    if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
+    res.json(ok(await svc.cardConversion(db, cardId, f)));
+  });
+  /** Material for a quantity: net + setup + running waste per Son Code, from this revision's data. */
+  r.get("/:id/cards/:cardId/material-requirement", requirePermission("bom.view"), async (req, res) => {
+    const { id, cardId } = params(req, cardParams);
+    const f = query(
+      req,
+      z.object({
+        qty: z.string().trim().refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)"),
+        uom: z.string().trim().toUpperCase().pipe(z.enum(UOM_CODES, { message: "Choose a unit" })).default("PCS"),
+      }),
+    );
+    if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
+    res.json(ok(await svc.cardRequirement(db, cardId, f)));
   });
   r.post("/:id/cards/:cardId/release", requirePermission("bom.mastercard.release"), async (req, res) => {
     const { id, cardId } = params(req, cardParams);

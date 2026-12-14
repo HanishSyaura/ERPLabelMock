@@ -89,6 +89,9 @@ const DefectMasterPage = lazyNamed(qcMasters, "DefectMasterPage");
 const InspectionTemplatePage = lazyNamed(qcMasters, "InspectionTemplatePage");
 const ShippingLabelPage = lazyNamed(() => import("@/modules/qc/label-pages"), "ShippingLabelPage");
 const DieCutPage = lazyNamed(() => import("@/modules/master-data/die-cut-page"), "DieCutPage");
+const colourPages = () => import("@/modules/master-data/colour-standard-pages");
+const ColourStandardListPage = lazyNamed(colourPages, "ColourStandardListPage");
+const ColourStandardDetailPage = lazyNamed(colourPages, "ColourStandardDetailPage");
 const ReasonCodePage = lazyNamed(() => import("@/modules/master-data/master-data-pages"), "ReasonCodePage");
 
 /**
@@ -107,6 +110,7 @@ const PAGE_REGISTRY: Record<string, ComponentType> = {
   "part-group-master": PartGroupPage,
   "part-category-master": PartCategoryPage,
   "die-cut-master": DieCutPage,
+  "colour-standard-master": ColourStandardListPage,
   "defect-master": DefectMasterPage,
   "inspection-template": InspectionTemplatePage,
   "iqc-check-in-out": IqcPage,
@@ -133,6 +137,7 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
   ["/master-data/part-master/new", "bom.material.manage", NewPartJourney],
   ["/master-data/part-master/:id", "bom.view", PartDetailPage],
+  ["/master-data/colour-standard-master/:id", "qc.colour.view", ColourStandardDetailPage],
   ["/planning/production-job-order/new", "planning.pjo.create", NewPjoJourneyPage],
   ["/planning/production-job-order/:id/finish", "planning.pjo.view", FinishOrderJourney],
   ["/planning/material-requisition-sheet/issue", "planning.mrs.issue", IssueMaterialJourney],

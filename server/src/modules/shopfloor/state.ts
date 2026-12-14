@@ -1,4 +1,4 @@
-import type { Machine, WorkOrder, WorkOrderProcess } from "../../generated/prisma/client";
+import type { Machine, Prisma, WorkOrder, WorkOrderProcess } from "../../generated/prisma/client";
 import type { Tx } from "../../lib/prisma";
 import { D, maxQ, q, ZERO, type Qty } from "../../lib/qty";
 
@@ -12,6 +12,10 @@ import { D, maxQ, q, ZERO, type Qty } from "../../lib/qty";
 
 export const BLOCKED_MACHINE = new Set(["BREAKDOWN", "MAINTENANCE", "OFFLINE"]);
 export const WORKABLE_WO = new Set(["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"]);
+
+/** Output entries that count on their own: not corrected, and not the row that cancels one. */
+export const isStanding = (o: { kind: string; correctedBy: unknown }) => o.kind !== "REVERSAL" && !o.correctedBy;
+export const STANDING: Prisma.ProductionOutputWhereInput = { kind: { not: "REVERSAL" }, correctedBy: { is: null } };
 
 /** Recompute a machine's status unless it's blocked (breakdown / maintenance / offline). */
 export async function recomputeMachine(tx: Tx, machineId: string, now: Date) {

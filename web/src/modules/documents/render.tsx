@@ -295,7 +295,7 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
 }
 
 function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string[]; rows: Record<string, string>[]; cell: string }) {
-  const cols = (columns ?? def.columns!.map((c) => c.key)).map((k) => def.columns!.find((c) => c.key === k)).filter((c): c is NonNullable<typeof c> => !!c);
+  const cols = (columns ?? def.columns!.filter((c) => !c.off).map((c) => c.key)).map((k) => def.columns!.find((c) => c.key === k)).filter((c): c is NonNullable<typeof c> => !!c);
   const weight = (k: string, blank?: boolean) => (NARROW.has(k) ? 0.45 : WIDE.has(k) ? 2.6 : blank ? 1.6 : 1.15);
   const total = cols.reduce((a, c) => a + weight(c.key, c.blank), 0);
   return (

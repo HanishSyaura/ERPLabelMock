@@ -223,8 +223,20 @@ try {
     ["AD-01", "Adhesive ooze", "ADHESIVE", "MAJOR", true, true],
     ["PK-01", "Carton damaged / wrong count", "PACKAGING", "MINOR", false, true],
   ] as const) {
-    defect[code] = await ensure(defects, code, () => post("/qc/defects", { code, name, category, severity, appliesIqc: iqc, appliesOqc: oqc }));
+    defect[code] = await ensure(defects, code, () => post("/qc/defects", { code, name, category, severity, appliesIqc: iqc, appliesOqc: oqc, appliesProduction: oqc }));
   }
+  // Demo colours only: figures for trying the screens, not a factory or customer standard.
+  const colours = await get<{ id: string; code: string }[]>("/colour-standards?pageSize=100");
+  for (const [code, name, labL, labA, labB, tolerance] of [
+    ["DEMO-CYAN", "Demo process cyan", 55, -37, -50, 2],
+    ["DEMO-MAGENTA", "Demo process magenta", 48, 74, -3, 2],
+    ["DEMO-RED", "Demo brand red", 45.5, 62.1, 38, null],
+  ] as const) {
+    await ensure(colours, code, () =>
+      post("/colour-standards", { code, name, labL, labA, labB, tolerance, illuminant: "D50", observer: "2", measureMode: "M1", substrateId: part["PPWG80-330"], targetSource: "Demo data", remarks: "Demo values. Replace with measured targets." }),
+    );
+  }
+
   const tpls = await get<{ id: string; code: string }[]>("/qc/inspection-templates");
   await ensure(tpls, "IQC-LS", () =>
     post("/qc/inspection-templates", {
@@ -308,10 +320,17 @@ try {
       if (release) await post(`/planning/work-orders/${r.id}/release`);
       return r;
     };
+    /** Demo causes: half setup, the rest a defect typical for the machine. */
+    const wasteFor = (machine: string, reject: number) => {
+      if (!reject) return [];
+      const setup = Math.floor(reject / 2);
+      const code = machine.startsWith("FP") ? "CL-01" : machine.startsWith("DC") ? "DC-01" : "WD-01";
+      return [...(setup ? [{ type: "SETUP", qty: setup, unit: "PCS" }] : []), { type: "RUNNING", qty: reject - setup, unit: "PCS", defectCodeId: defect[code] }];
+    };
     /** Run one route step on a machine: check in, check out. */
     const run = async (woId: string, machine: string, good: number, reject = 0, remarks = "Step done", type = "COMPLETED") => {
       const s = await post<{ sessionId: string }>("/shopfloor/check-in", { machineId: mach[machine], workOrderId: woId, clientTxnId: txn() });
-      await post(`/shopfloor/sessions/${s.sessionId}/check-out`, { type, totalGood: good, totalReject: reject, remarks, clientTxnId: txn() });
+      await post(`/shopfloor/sessions/${s.sessionId}/check-out`, { type, totalGood: good, waste: wasteFor(machine, reject), remarks, clientTxnId: txn() });
     };
     const mrsFor = async (woId: string, factor: number) => {
       const tpl = await get<{ lines: { sonCodeId: string; bomQty: string | null }[] }>(`/material/work-orders/${woId}/mrs-template`);

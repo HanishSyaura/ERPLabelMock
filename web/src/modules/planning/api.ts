@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "@/modules/bom/api";
+import type { RejectLimit } from "@/modules/shopfloor/reject";
 
 export type RecordStatus = "ACTIVE" | "INACTIVE";
 export type MachineStatus = "AVAILABLE" | "RUNNING" | "IDLE" | "BREAKDOWN" | "MAINTENANCE" | "OFFLINE";
@@ -19,6 +20,9 @@ export interface Process extends ProcessRef {
   description: string | null;
   sequence: number;
   status: RecordStatus;
+  /** Reject % that warns / needs a supervisor's approval; null = no limit. */
+  rejectWarnPct: string | null;
+  rejectApprovalPct: string | null;
   categoryCount: number;
 }
 export interface MachineCategory {
@@ -154,6 +158,7 @@ export interface WoProcess {
   completionNote: string | null;
   pendingMachineChange: { id: string; toMachineId: string } | null;
   quantities: Quantities;
+  rejectLimit: RejectLimit;
 }
 export interface WoView {
   id: string;
@@ -183,6 +188,27 @@ export interface WoView {
   currentSeq: number | null;
   processes: WoProcess[];
 }
+interface WasteRow {
+  id: string;
+  type: string;
+  qty: string;
+  unit: string;
+  rejectQty: string;
+  formula: string | null;
+  defect: { id: string; code: string; name: string } | null;
+  remark: string | null;
+}
+/** One recorded output entry; `correction` = it was replaced by these figures. */
+export interface OutputEntry {
+  id: string;
+  kind: "INTERIM" | "CHECKOUT" | "BREAKDOWN" | "CORRECTION";
+  recordedAt: string;
+  goodQty: string;
+  rejectQty: string;
+  waste: WasteRow[];
+  unexplainedReject: string;
+  correction: { reason: string; by: string | null; at: string; goodQty: string; rejectQty: string } | null;
+}
 export interface Journey {
   sessions: {
     id: string;
@@ -196,6 +222,9 @@ export interface Journey {
     checkOutType: string | null;
     goodQty: string;
     rejectQty: string;
+    entries: OutputEntry[];
+    waste: WasteRow[];
+    unexplainedReject: string;
     remarks: string | null;
   }[];
   machineChanges: {
@@ -214,6 +243,7 @@ export interface Journey {
     decidedAt: string | null;
   }[];
   breakdowns: { id: string; breakdownNo: string; woProcessId: string | null; machine: { code: string; name: string }; reason: string; remarks: string | null; status: string; reportedAt: string; reportedBy: string | null; resolvedAt: string | null }[];
+  rejectApprovals: { id: string; woProcessId: string; goodQty: string; rejectQty: string; pct: string; limitPct: string; maxPct: string; reason: string; by: string | null; at: string }[];
 }
 
 export const useProcesses = (status?: RecordStatus) =>

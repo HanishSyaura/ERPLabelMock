@@ -5,6 +5,8 @@ import type { Db, DbOrTx, Tx } from "../../lib/prisma";
 import { D, q, ZERO, type Qty } from "../../lib/qty";
 import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
+import { checkStatedReject, prepareWaste, wasteAudit, type PreparedWaste, type WasteLine } from "./waste";
+import { rejectHold, rejectView } from "./reject-limit";
 import { BLOCKED_MACHINE, checkAddition, processQuantities, recomputeMachine, recomputeProcess, recomputeWorkOrder, setMachineStatus, WORKABLE_WO } from "./state";
 
 /**
@@ -136,7 +138,8 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
 
   const steps = await route(db, wo.id);
   const supported = new Set((await db.machineCategoryProcess.findMany({ where: { categoryId: machine.categoryId } })).map((c) => c.processId));
-  const processNames = new Map((await db.process.findMany({ where: { id: { in: steps.map((s) => s.processId) } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+  const processes = new Map((await db.process.findMany({ where: { id: { in: steps.map((s) => s.processId) } }, select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } })).map((p) => [p.id, p]));
+  const processNames = new Map([...processes.values()].map((p) => [p.id, p.name]));
   const open = steps.filter((s) => s.status !== "COMPLETED");
   if (!open.length && !blockers.length) blockers.push({ code: "WO_ALL_DONE", message: `Every process of ${wo.woNo} is completed.` });
 
@@ -149,6 +152,11 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
     const prev = qty.previous;
     if (prev && prev.status !== "COMPLETED" && !s.allowPartialTransfer) {
       stepReasons.push({ code: "PREVIOUS_NOT_DONE", message: `${processNames.get(prev.processId)} must be completed before ${name} (or a supervisor approves partial transfer).` });
+      continue;
+    }
+    const held = [prev, s].flatMap((x) => (x ? (rejectHold(processNames.get(x.processId) ?? "process", processes.get(x.processId)!, x, wo.quantity) ?? []) : []))[0];
+    if (held) {
+      stepReasons.push(held);
       continue;
     }
     if (qty.outstanding.lessThanOrEqualTo(ZERO) && !prev) {
@@ -255,6 +263,12 @@ async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
   return { session, machine, step, wo };
 }
 
+/** Reject of a step against its process's limits, after a write. */
+async function rejectAfter(tx: Tx, wo: WorkOrder, woProcessId: string) {
+  const s = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: woProcessId }, include: { process: true } });
+  return rejectView(s.process, s, wo.quantity);
+}
+
 async function addOutput(
   tx: Tx,
   a: Actor,
@@ -262,11 +276,11 @@ async function addOutput(
   kind: string,
   good: Qty,
   reject: Qty,
-  rejectReason: string | null,
+  waste: PreparedWaste[],
   now: Date,
 ) {
-  if (good.isZero() && reject.isZero()) return;
-  await tx.productionOutput.create({
+  if (good.isZero() && !waste.length) return;
+  const output = await tx.productionOutput.create({
     data: {
       sessionId: ctx.session.id,
       woProcessId: ctx.session.woProcessId,
@@ -275,29 +289,47 @@ async function addOutput(
       kind,
       goodQty: good,
       rejectQty: reject,
-      rejectReason,
       recordedAt: now,
       deviceId: a.ctx.deviceId,
     },
   });
+  if (waste.length) {
+    await tx.productionWaste.createMany({
+      data: waste.map((l) => ({
+        outputId: output.id,
+        sessionId: ctx.session.id,
+        woProcessId: ctx.session.woProcessId,
+        machineId: ctx.session.machineId,
+        wasteType: l.type,
+        defectCodeId: l.defectCodeId,
+        qty: l.qty,
+        unit: l.unit,
+        rejectQty: l.rejectQty,
+        formula: l.formula,
+        remark: l.remark,
+        recordedAt: now,
+      })),
+    });
+  }
   await tx.productionSession.update({ where: { id: ctx.session.id }, data: { goodQty: { increment: good }, rejectQty: { increment: reject } } });
   await tx.workOrderProcess.update({ where: { id: ctx.step.id }, data: { goodQty: { increment: good }, rejectQty: { increment: reject } } });
 }
 
-export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: { goodQty: string | number; rejectQty: string | number; rejectReason?: string | null }, now: Date) {
+export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: { goodQty: string | number; rejectQty?: string | number; waste: WasteLine[] }, now: Date) {
   const { session, step, wo } = await loadRunningSession(tx, a, sessionId);
   const good = D(input.goodQty);
-  const reject = D(input.rejectQty);
-  if (good.isZero() && reject.isZero()) throw errors.validation([{ path: "goodQty", message: "Enter good or reject quantity" }]);
+  const { lines: waste, reject } = await prepareWaste(tx, wo, input.waste);
+  checkStatedReject(input.rejectQty, reject, wo.uom);
+  if (good.isZero() && !waste.length) throw errors.validation([{ path: "goodQty", message: "Enter the good quantity or the waste" }]);
   const qty = processQuantities(wo, await route(tx, wo.id), step);
   const problem = checkAddition(qty, good, reject);
   if (problem) throw errors.rule("QTY_EXCEEDS_AUTHORIZED", problem);
-  await addOutput(tx, a, { session, step }, "INTERIM", good, reject, input.rejectReason ?? null, now);
+  await addOutput(tx, a, { session, step }, "INTERIM", good, reject, waste, now);
   const after = await tx.productionSession.findUniqueOrThrow({ where: { id: sessionId } });
   await audit(tx, a, "OUTPUT_RECORDED", "production_session", sessionId, `${session.sessionNo} · ${wo.woNo}`, {
-    next: { good: q(good), reject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), rejectReason: input.rejectReason ?? null },
+    next: { good: q(good), reject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), ...(waste.length ? { waste: wasteAudit(waste) } : {}) },
   });
-  return { sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty) };
+  return { addedReject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), rejectLimit: await rejectAfter(tx, wo, step.id) };
 }
 
 // ---------------------------------------------------------------------------
@@ -306,10 +338,14 @@ export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: {
 
 export interface CheckOutInput {
   totalGood: string | number;
-  totalReject: string | number;
+  /** Waste since the last recorded output; added to the session's reject. */
+  waste: WasteLine[];
+  /** Optional cross-check: recorded reject + this waste. */
+  totalReject?: string | number;
+  /** Recorded good the operator's screen showed; refused when it was corrected since. */
+  recordedGood?: string | number;
   type: CheckOutType;
   remarks?: string | null;
-  rejectReason?: string | null;
   toMachineId?: string | null;
   changeReason?: string | null;
   breakdownReason?: string | null;
@@ -318,12 +354,16 @@ export interface CheckOutInput {
 export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: CheckOutInput, now: Date) {
   const { session, machine, step, wo } = await loadRunningSession(tx, a, sessionId);
   const totalGood = D(input.totalGood);
-  const totalReject = D(input.totalReject);
+  if (input.recordedGood !== undefined && !D(input.recordedGood).equals(D(session.goodQty))) {
+    throw errors.rule("RECORDED_OUTPUT_CHANGED", `The recorded good output of this session changed from ${q(input.recordedGood)} to ${q(session.goodQty)} while this screen was open. Go back, open it again and check the total.`);
+  }
   const addGood = totalGood.minus(D(session.goodQty));
-  const addReject = totalReject.minus(D(session.rejectQty));
-  if (addGood.isNegative() || addReject.isNegative()) {
+  if (addGood.isNegative() || (input.totalReject !== undefined && D(input.totalReject).lessThan(D(session.rejectQty)))) {
     throw errors.rule("OUTPUT_BELOW_RECORDED", `This session already recorded ${q(session.goodQty)} good and ${q(session.rejectQty)} reject. Totals can't be lower; a supervisor corrects recorded output.`);
   }
+  const { lines: waste, reject: addReject } = await prepareWaste(tx, wo, input.waste);
+  if (input.totalReject !== undefined) checkStatedReject(q(D(input.totalReject).minus(D(session.rejectQty))), addReject, wo.uom);
+  const totalReject = D(session.rejectQty).plus(addReject);
   const steps = await route(tx, wo.id);
   const qty = processQuantities(wo, steps, step);
   const problem = checkAddition(qty, addGood, addReject);
@@ -342,7 +382,7 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   }
   if (input.type === "MACHINE_BREAKDOWN" && !input.breakdownReason) throw errors.validation([{ path: "breakdownReason", message: "Choose the breakdown reason" }]);
 
-  await addOutput(tx, a, { session, step }, input.type === "MACHINE_BREAKDOWN" ? "BREAKDOWN" : "CHECKOUT", addGood, addReject, input.rejectReason ?? null, now);
+  await addOutput(tx, a, { session, step }, input.type === "MACHINE_BREAKDOWN" ? "BREAKDOWN" : "CHECKOUT", addGood, addReject, waste, now);
   const closed = await tx.productionSession.update({
     where: { id: session.id },
     data: { status: SESSION_STATUS_FOR[input.type], checkOutType: input.type, checkOutAt: now, remarks: input.remarks?.trim() || null, checkOutDeviceId: a.ctx.deviceId, checkOutById: a.user.id },
@@ -377,6 +417,7 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
       sessionReject: q(totalReject),
       processGood: q(after.good),
       outstanding: q(after.outstanding),
+      ...(waste.length ? { waste: wasteAudit(waste) } : {}),
       ...(breakdownNo ? { breakdownNo } : {}),
       ...(change ? { machineChange: change.status } : {}),
     },
@@ -391,6 +432,7 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
     outstanding: q(after.outstanding),
     breakdownNo,
     machineChange: change,
+    rejectLimit: await rejectAfter(tx, wo, step.id),
   };
 }
 
@@ -437,7 +479,7 @@ export async function reportBreakdown(
   tx: Tx,
   a: Actor,
   machineId: string,
-  input: { reason: string; remarks?: string | null; totalGood?: string | number; totalReject?: string | number },
+  input: { reason: string; remarks?: string | null; totalGood?: string | number; totalReject?: string | number; recordedGood?: string | number; waste: WasteLine[] },
   now: Date,
 ) {
   const machine = await lockMachine(tx, machineId);
@@ -451,7 +493,9 @@ export async function reportBreakdown(
       {
         type: "MACHINE_BREAKDOWN",
         totalGood: input.totalGood ?? q(running.goodQty),
-        totalReject: input.totalReject ?? q(running.rejectQty),
+        totalReject: input.totalReject,
+        recordedGood: input.recordedGood,
+        waste: input.waste,
         breakdownReason: input.reason,
         remarks: input.remarks ?? null,
       },
@@ -459,6 +503,7 @@ export async function reportBreakdown(
     );
     return { breakdownNo: result.breakdownNo!, sessionNo: result.sessionNo, outstanding: result.outstanding };
   }
+  if (input.waste.length || Number(input.totalReject ?? 0) > 0) throw errors.rule("NO_RUNNING_SESSION", `Nothing is running on ${machine.code}, so there is no Job Order to record waste on.`);
   const breakdownNo = await createBreakdown(tx, a, machine, { sessionId: null, workOrderId: null, woProcessId: null, reason: input.reason, remarks: input.remarks ?? null, lastConfirmedGood: null }, now);
   return { breakdownNo, sessionNo: null, outstanding: null };
 }

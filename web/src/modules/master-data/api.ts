@@ -248,6 +248,6 @@ export function useMasterMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["parts"] }), qc.invalidateQueries({ queryKey: ["materials"] }), qc.invalidateQueries({ queryKey: ["die-cuts"] })]),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["parts"] }), qc.invalidateQueries({ queryKey: ["materials"] }), qc.invalidateQueries({ queryKey: ["die-cuts"] }), qc.invalidateQueries({ queryKey: ["colour-standards"] })]),
   });
 }

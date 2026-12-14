@@ -149,7 +149,7 @@ describe("QC masters", () => {
   it("validates templates and keeps defect scope", async () => {
     const bad = await w.admin.post("/qc/inspection-templates", { code: "X", name: "x", type: "OQC", items: [{ label: "Length", kind: "MEASURE" }] }).expect(422);
     expect(bad.body.issues[0].path).toContain("min");
-    await w.admin.post("/qc/defects", { code: "N", name: "n", category: "OTHER", appliesIqc: false, appliesOqc: false }).expect(422);
+    await w.admin.post("/qc/defects", { code: "N", name: "n", category: "OTHER", appliesIqc: false, appliesOqc: false, appliesProduction: false }).expect(422);
     const iqcOnly = (await w.admin.post("/qc/defects", { code: "WET", name: "Wet roll", category: "MATERIAL", appliesOqc: false }).expect(201)).body.data.id;
     const oqcList = (await w.insp.get("/qc/defects?type=OQC").expect(200)).body.data;
     expect(oqcList.find((d: { id: string }) => d.id === iqcOnly)).toBeUndefined();

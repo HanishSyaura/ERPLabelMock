@@ -26,6 +26,8 @@ import { useDieCuts } from "@/modules/master-data/api";
 import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
 import { rev } from "./api";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
+import { ConversionPanel } from "./conversion-panel";
+import { MaterialNeedPanel } from "./material-need";
 import { WindingIcon, WindingPicker } from "./winding";
 import {
   SPEC_GROUPS,
@@ -113,7 +115,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
       />
       {tab === "card" && <MasterCardTab p={p} />}
       {tab === "spec" && (shown ? <SpecView spec={shown.spec} title={`Specification · Master Card ${rev(shown.revisionNo)} (${humanize(shown.status)})`} /> : <EmptyCard text="Draft a Master Card to record the specification." />)}
-      {tab === "bom" && (shown ? <MaterialSpecView card={shown} /> : <EmptyCard text="Draft a Master Card to see its Material Spec." />)}
+      {tab === "bom" && (shown ? <MaterialSpecView card={shown} productId={p.id} uom={p.uom} /> : <EmptyCard text="Draft a Master Card to see its Material Spec." />)}
       {tab === "orders" && <OrdersView p={p} />}
       {tab === "history" && <HistoryView id={p.id} />}
     </>
@@ -569,7 +571,7 @@ function DraftEditor({ p, draft }: { p: ProductDetail; draft: CardView }) {
             return g ? renderGroup(g) : null;
           })}
 
-          {section === "material" && <MaterialSpecEditor draft={draft} s={structs} field={field} disabled={!manage} />}
+          {section === "material" && <MaterialSpecEditor draft={draft} steps={steps} s={structs} field={field} disabled={!manage} />}
 
           {section === "process" && (
             <>
@@ -875,7 +877,7 @@ function QpaRules() {
           Cores: <span className="font-mono">1 ÷ labels per roll</span>. Packaging: <span className="font-mono">1 ÷ (labels per roll × rolls per carton)</span>.
         </li>
         <li>Other units (ink in kg, foil rolls…): the BOM quantity. A Manual QPA always replaces the calculated value.</li>
-        <li>No waste or make-ready allowance is added yet.</li>
+        <li>QPA has no waste in it. The waste allowance (setup metres and running %) is set per process in Process Detail and added on the MRS.</li>
       </ul>
     </details>
   );
@@ -908,7 +910,7 @@ function QpaTable({ lines }: { lines: QpaLine[] }) {
 }
 
 /** Read-only Material Spec + Process Detail of a card. */
-function MaterialSpecView({ card }: { card: CardView }) {
+function MaterialSpecView({ card, productId, uom }: { card: CardView; productId: string; uom: string }) {
   const cats = useMachineCategories();
   const machines = useMachines();
   const catName = (id?: string | null) => cats.data?.find((c) => c.id === id)?.code ?? "—";
@@ -927,6 +929,8 @@ function MaterialSpecView({ card }: { card: CardView }) {
           <QpaRules />
         </div>
       </Card>
+      <MaterialNeedPanel key={`need-${card.id}`} productId={productId} cardId={card.id} uom={uom} />
+      <ConversionPanel key={card.id} path={`/products/${productId}/cards/${card.id}/conversion`} />
       <Card title={`Process Detail${card.routine ? ` · ${card.routine.code} – ${card.routine.name}` : ""}`}>
         {!card.routine ? (
           <p className="py-4 text-center text-sm text-muted">No routine on this card.</p>
@@ -943,6 +947,8 @@ function MaterialSpecView({ card }: { card: CardView }) {
                   <th className="px-2 py-2 text-right">Output / press</th>
                   <th className="px-2 py-2 text-right">No. of print</th>
                   <th className="px-2 py-2 text-right">Speed</th>
+                  <th className="px-2 py-2 text-right">Setup waste (m)</th>
+                  <th className="px-2 py-2 text-right">Running waste</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -958,6 +964,8 @@ function MaterialSpecView({ card }: { card: CardView }) {
                       <td className="px-2 py-2 text-right tabular-nums">{r?.outputPerPress ?? "—"}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{r?.noOfPrint ?? "—"}</td>
                       <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">{r?.speed != null ? `${r.speed} ${r.speedUom ?? ""}` : "—"}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r?.setupWasteM ?? "—"}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r?.runningWastePct != null ? `${r.runningWastePct}%` : "—"}</td>
                     </tr>
                   );
                 })}
@@ -990,8 +998,8 @@ function MaterialSpecView({ card }: { card: CardView }) {
 const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v));
 const str = (v: number | null | undefined) => (v == null ? "" : String(v));
 
-type BomRow = { sonCode: string; widthMm: string; lengthMm: string; heightMm: string; manualQpa: string };
-type ProcRow = { seq: number; machineCategoryId: string; defaultMachineId: string; setupMins: string; outputPerPress: string; noOfPrint: string; speed: string; speedUom: string };
+type BomRow = { sonCode: string; widthMm: string; lengthMm: string; heightMm: string; manualQpa: string; usedFromSeq: string };
+type ProcRow = { seq: number; machineCategoryId: string; defaultMachineId: string; setupMins: string; outputPerPress: string; noOfPrint: string; speed: string; speedUom: string; setupWasteM: string; runningWastePct: string };
 type PrintRow = { machineCategoryId: string; machineId: string; noOfPrint: string; setupMins: string; outputPerPress: string; speed: string };
 
 /** Draft editors for the structured parts of the card; parent keeps the state. */
@@ -1000,7 +1008,7 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number; process
     const saved = new Map((draft.spec.bomDetail ?? []).map((b) => [b.sonCode, b]));
     return draft.qpa.map((l) => {
       const b = saved.get(l.sonCode);
-      return { sonCode: l.sonCode, widthMm: str(b?.widthMm), lengthMm: str(b?.lengthMm), heightMm: str(b?.heightMm), manualQpa: str(b?.manualQpa) };
+      return { sonCode: l.sonCode, widthMm: str(b?.widthMm), lengthMm: str(b?.lengthMm), heightMm: str(b?.heightMm), manualQpa: str(b?.manualQpa), usedFromSeq: str(b?.usedFromSeq) };
     });
   };
   const procFrom = (steps: { seq: number }[], prev: ProcRow[] = []): ProcRow[] => {
@@ -1010,7 +1018,7 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number; process
       const k = kept.get(seq);
       if (k) return k;
       const r = saved.get(seq);
-      return { seq, machineCategoryId: r?.machineCategoryId ?? "", defaultMachineId: r?.defaultMachineId ?? "", setupMins: str(r?.setupMins), outputPerPress: str(r?.outputPerPress), noOfPrint: str(r?.noOfPrint), speed: str(r?.speed), speedUom: r?.speedUom ?? "" };
+      return { seq, machineCategoryId: r?.machineCategoryId ?? "", defaultMachineId: r?.defaultMachineId ?? "", setupMins: str(r?.setupMins), outputPerPress: str(r?.outputPerPress), noOfPrint: str(r?.noOfPrint), speed: str(r?.speed), speedUom: r?.speedUom ?? "", setupWasteM: str(r?.setupWasteM), runningWastePct: str(r?.runningWastePct) };
     });
   };
   const [bom, setBom] = useState<BomRow[]>(bomInit);
@@ -1022,8 +1030,8 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number; process
   const build = () => ({
     ...(dieCutId ? { dieCutId } : {}),
     bomDetail: bom
-      .map((b) => ({ sonCode: b.sonCode, widthMm: numOrNull(b.widthMm), lengthMm: numOrNull(b.lengthMm), heightMm: numOrNull(b.heightMm), manualQpa: numOrNull(b.manualQpa) }))
-      .filter((b) => b.widthMm != null || b.lengthMm != null || b.heightMm != null || b.manualQpa != null),
+      .map((b) => ({ sonCode: b.sonCode, widthMm: numOrNull(b.widthMm), lengthMm: numOrNull(b.lengthMm), heightMm: numOrNull(b.heightMm), manualQpa: numOrNull(b.manualQpa), usedFromSeq: numOrNull(b.usedFromSeq) }))
+      .filter((b) => b.widthMm != null || b.lengthMm != null || b.heightMm != null || b.manualQpa != null || b.usedFromSeq != null),
     processDetail: proc
       .map((r) => ({
         seq: r.seq,
@@ -1034,14 +1042,16 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number; process
         noOfPrint: numOrNull(r.noOfPrint),
         speed: numOrNull(r.speed),
         speedUom: r.speedUom || null,
+        setupWasteM: numOrNull(r.setupWasteM),
+        runningWastePct: numOrNull(r.runningWastePct),
       }))
-      .filter((r) => r.machineCategoryId || r.defaultMachineId || r.setupMins != null || r.outputPerPress != null || r.noOfPrint != null || r.speed != null),
+      .filter((r) => r.machineCategoryId || r.defaultMachineId || r.setupMins != null || r.outputPerPress != null || r.noOfPrint != null || r.speed != null || r.setupWasteM != null || r.runningWastePct != null),
     printingMachines: prints.map((m) => ({ machineCategoryId: m.machineCategoryId || null, machineId: m.machineId || null, noOfPrint: numOrNull(m.noOfPrint), setupMins: numOrNull(m.setupMins), outputPerPress: numOrNull(m.outputPerPress), speed: numOrNull(m.speed) })),
   });
   return { bom, setBom, proc, setProc, resetProc: (steps: { seq: number }[]) => setProc((p) => procFrom(steps, p)), prints, setPrints, dieCutId, setDieCutId, build };
 }
 
-function MaterialSpecEditor({ draft, s, field, disabled }: { draft: CardView; s: ReturnType<typeof useCardStructures>; field: (p: string) => string | undefined; disabled: boolean }) {
+function MaterialSpecEditor({ draft, steps, s, field, disabled }: { draft: CardView; steps: { seq: number; process: string }[]; s: ReturnType<typeof useCardStructures>; field: (p: string) => string | undefined; disabled: boolean }) {
   const dies = useDieCuts({ page: 1, status: "ACTIVE" });
   const qpaOf = new Map(draft.qpa.map((l) => [l.sonCode, l]));
   const set = (i: number, k: keyof BomRow, v: string) => s.setBom((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
@@ -1090,6 +1100,19 @@ function MaterialSpecEditor({ draft, s, field, disabled }: { draft: CardView; s:
                     {(props) => <Input {...props} inputMode="decimal" value={r[k]} disabled={disabled} onChange={(e) => set(i, k, e.target.value)} placeholder={k === "widthMm" && l.widthMm != null && !r.widthMm ? String(l.widthMm) : undefined} />}
                   </Field>
                 ))}
+                <Field label="Used from process" className="col-span-2 sm:col-span-4" error={field(`spec.bomDetail.${i}.usedFromSeq`)} hint="Waste of this process and every later one is added to the part. Not set: label stock, film and laminate count from the first process; ink, cores and cartons get no waste.">
+                  {(props) => (
+                    <Select {...props} value={r.usedFromSeq} disabled={disabled} onChange={(e) => set(i, "usedFromSeq", e.target.value)}>
+                      <option value="">Not set</option>
+                      {steps.map((st) => (
+                        <option key={st.seq} value={st.seq}>
+                          {st.seq}. {st.process}
+                        </option>
+                      ))}
+                      {r.usedFromSeq && !steps.some((st) => String(st.seq) === r.usedFromSeq) && <option value={r.usedFromSeq}>Step {r.usedFromSeq} (not in the routine)</option>}
+                    </Select>
+                  )}
+                </Field>
               </div>
               <p className="mt-2 rounded bg-surface-2 px-2 py-1 font-mono text-xs">{l.formula}</p>
             </li>
@@ -1150,6 +1173,8 @@ function ProcessEditor({ steps, s, field, disabled }: { steps: { seq: number; pr
                   ["noOfPrint", "No. of print"],
                   ["speed", "Speed"],
                   ["speedUom", "Speed UOM"],
+                  ["setupWasteM", "Setup waste (m)"],
+                  ["runningWastePct", "Running waste (%)"],
                 ] as const
               ).map(([k, label]) => (
                 <Field key={k} label={label} error={field(`spec.processDetail.${i}.${k}`)}>
@@ -1160,6 +1185,7 @@ function ProcessEditor({ steps, s, field, disabled }: { steps: { seq: number; pr
           </li>
         ))}
       </ul>
+      {steps.length > 0 && <p className="text-xs text-muted">Waste allowance: setup waste is metres of full web per Job Order, running waste is a % of the net quantity. The MRS adds both to the material. Leave empty for none.</p>}
       <p className="text-sm font-semibold">Printing machine</p>
       <ul className="space-y-2">
         {s.prints.map((m, i) => (

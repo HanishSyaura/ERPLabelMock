@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
+import type { MaterialNeed, MaterialRequirement } from "@/modules/bom/material-need";
 import type { PjoStatus, Priority, WoStatus } from "./api";
 
 /** Daily Job Information, MRS movements, Production Order Complete Utility. */
@@ -50,6 +51,8 @@ export interface MrsLineView {
   materialDescription: string;
   uom: string;
   requested: string;
+  /** Need of the whole Job Order when the MRS was raised (null = no calculation). */
+  calculated: { net: string; setup: string; running: string; total: string } | null;
   issued: string;
   additional: string;
   returned: string;
@@ -105,7 +108,8 @@ export interface MrsDetail {
 export interface MrsTemplate {
   workOrder: { id: string; woNo: string; status: WoStatus; quantity: string; uom: string };
   pjo: { id: string; pjoNo: string; status: PjoStatus; componentRevision: number | null };
-  lines: { sonCodeId: string; sonCode: string; materialId: string; materialCode: string; materialDescription: string; bomQty: string | null; uom: string; alreadyRequested: string }[];
+  requirement: Pick<MaterialRequirement, "masterCard" | "labels" | "allowance"> | null;
+  lines: { need: MaterialNeed | null; suggestedQty: string | null; sonCodeId: string; sonCode: string; materialId: string; materialCode: string; materialDescription: string; bomQty: string | null; uom: string; alreadyRequested: string }[];
 }
 export interface Reason {
   id: string;

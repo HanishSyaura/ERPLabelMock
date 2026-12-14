@@ -8,7 +8,8 @@ import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { requireAuth } from "../../middleware/auth";
 import { hasPermission, requireUser } from "../../middleware/context";
 import { lineBalances } from "../planning/material.service";
-import { processQuantities } from "../shopfloor/state";
+import { rejectHold, rejectView } from "../shopfloor/reject-limit";
+import { isStanding, processQuantities } from "../shopfloor/state";
 
 /**
  * Manufacturing dashboard (mounted at /dashboard). Every figure is counted
@@ -112,7 +113,7 @@ export function dashboardRoutes(deps: Deps) {
         where: { status: { in: [...OPEN_WO] } },
         include: {
           pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } },
-          processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, name: true } } } },
+          processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
           _count: { select: { scheduleEntries: true } },
         },
       });
@@ -123,6 +124,7 @@ export function dashboardRoutes(deps: Deps) {
       const byStatus = Object.fromEntries(groups.map((g) => [g.status, g._count._all]));
       const weekCol = dateColumn(addDays(todayKey, 7));
       const soonCol = dateColumn(addDays(todayKey, 2));
+      const heldStep = (w: (typeof open)[number], p: (typeof open)[number]["processes"][number] | undefined) => (p ? rejectHold(p.process.name, p.process, p, w.quantity) : null);
       const rows = open.map((w) => {
         const last = w.processes[w.processes.length - 1];
         const output = last ? D(last.goodQty) : ZERO;
@@ -136,6 +138,7 @@ export function dashboardRoutes(deps: Deps) {
           requiredDate: req ? dateColumnKey(req) : null, plannedDate: w.plannedDate ? dateColumnKey(w.plannedDate) : null, due,
           scheduled: !!w.plannedDate || w._count.scheduleEntries > 0,
           currentProcess: current ? `${current.seq}/${w.processes.length} ${current.process.name}` : "All steps done",
+          rejectHeld: w.processes.some((p) => heldStep(w, p)),
           allStepsDone: w.processes.length > 0 && w.processes.every((p) => p.status === "COMPLETED"),
           _req: req,
         };
@@ -182,9 +185,20 @@ export function dashboardRoutes(deps: Deps) {
           alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${x.remaining} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
         else if (x.status === "RELEASED" && x._req && x._req <= soonCol)
           alerts.push({ key: `wo-notstarted-${x.id}`, severity: "medium", type: "Not started, due soon", record: x.woNo, reason: `Required ${x.requiredDate}; no Check In yet.`, at: null, role: "Production Supervisor", action: "Check In on a machine", path });
-        if (x.allStepsDone && x.status !== "ON_HOLD")
+        if (x.allStepsDone && !x.rejectHeld && x.status !== "ON_HOLD")
+          // Held steps first: completion is refused until the reject is approved.
           alerts.push({ key: `wo-confirm-${x.id}`, severity: "low", type: "Awaiting completion", record: x.woNo, reason: "Every route step is completed; the Job Order is not confirmed complete.", at: null, role: "Production Planner", action: "Confirm completion", path });
       }
+
+      // Reject above a process limit (Master Data › Process).
+      for (const w of open)
+        for (const p of w.processes) {
+          const path = `/planning/job-order/${w.id}`;
+          const held = heldStep(w, p);
+          const v = rejectView(p.process, p, w.quantity);
+          if (held) alerts.push({ key: `reject-${p.id}`, severity: "high", type: "Reject above the limit", record: w.woNo, reason: held.message, at: null, role: "Production Supervisor", action: "Check the cause, then approve the reject", path });
+          else if (v.level === "WARN" && p.status !== "COMPLETED") alerts.push({ key: `reject-${p.id}`, severity: "medium", type: "Reject warning", record: w.woNo, reason: `Reject of ${p.process.name} is ${v.pct}%, above the ${v.warnPct}% warning.`, at: null, role: "Production Supervisor", action: "Check the cause at the machine", path });
+        }
 
       // WIP from the route steps of released / running Work Orders.
       const stepIds = open.flatMap((w) => w.processes.map((p) => p.id));
@@ -207,8 +221,8 @@ export function dashboardRoutes(deps: Deps) {
           const rs = runningBy.get(p.id);
           if (rs) wip.push({ ...base, kind: "running", machine: rs.machine.code, qty: q(qty.available), lastMovement: lastMove.get(p.id) ?? rs.checkInAt });
           else if (p.status === "PAUSED") wip.push({ ...base, kind: "paused", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.outstanding), lastMovement: lastMove.get(p.id) ?? null });
-          // Waiting = the step could start now: previous step completed, or partial transfer approved (same rule as Check In).
-          else if (prev && qty.available.greaterThan(0) && (prev.status === "COMPLETED" || p.allowPartialTransfer)) wip.push({ ...base, kind: "waiting", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.available), lastMovement: lastMove.get(prev.id) ?? prev.completedAt ?? null });
+          // Waiting = the step could start now: previous step completed, or partial transfer approved, and no reject waiting for approval (same rule as Check In).
+          else if (prev && qty.available.greaterThan(0) && (prev.status === "COMPLETED" || p.allowPartialTransfer) && !heldStep(w, p) && !heldStep(w, w.processes.find((x) => x.id === prev.id))) wip.push({ ...base, kind: "waiting", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.available), lastMovement: lastMove.get(prev.id) ?? prev.completedAt ?? null });
         }
       }
       const order = { running: 0, waiting: 1, paused: 2 };
@@ -234,13 +248,13 @@ export function dashboardRoutes(deps: Deps) {
         }),
         db.productionOutput.findMany({
           where: { recordedAt: { gte: dayRange(addDays(todayKey, -(Math.max(days, 7) - 1))).start }, ...(f.processId ? { session: { woProcess: { processId: f.processId } } } : {}) },
-          select: { machineId: true, recordedAt: true, goodQty: true, rejectQty: true },
+          select: { machineId: true, recordedAt: true, goodQty: true, rejectQty: true, kind: true, correctedBy: { select: { id: true } } },
         }),
         db.machineChange.findMany({ where: { status: "PENDING" }, select: { id: true, requestedAt: true, reason: true, workOrderId: true, toMachineId: true } }),
       ]);
       const names = await userNames(db, sessions.map((s) => s.operatorId));
       const lastOut = new Map<string, { at: Date; good: number }>();
-      for (const o of outputs) {
+      for (const o of outputs.filter(isStanding)) {
         const cur = lastOut.get(o.machineId);
         if (!cur || o.recordedAt > cur.at) lastOut.set(o.machineId, { at: o.recordedAt, good: Number(o.goodQty) });
       }

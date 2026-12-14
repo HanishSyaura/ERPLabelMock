@@ -48,3 +48,9 @@ export const pageMeta = (page: number, pageSize: number, total: number) => ({
 });
 
 export const idParam = z.object({ id: z.uuid() });
+
+/** A percentage 0–100 with at most 2 decimals, as a canonical string ("5.50" -> "5.5"). */
+export const pctIn = z
+  .union([z.number(), z.string()])
+  .refine((v) => /^\d{1,3}(\.\d{1,2})?$/.test(String(v).trim()) && Number(v) <= 100, "Enter a percentage from 0 to 100 (max 2 decimals)")
+  .transform((v) => String(Number(v)));

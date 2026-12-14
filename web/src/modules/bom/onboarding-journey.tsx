@@ -51,6 +51,8 @@ interface ProcRow {
   noOfPrint: string;
   speed: string;
   speedUom: string;
+  setupWasteM: string;
+  runningWastePct: string;
 }
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
@@ -215,8 +217,8 @@ export function ProductOnboardingPage() {
         .map((st) => {
           const r = proc[st.seq];
           if (!r) return null;
-          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, defaultMachineId: r.defaultMachineId || null, setupMins: num(r.setupMins) ?? null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, speed: num(r.speed) ?? null, speedUom: r.speedUom || null };
-          return row.machineCategoryId || row.defaultMachineId || row.setupMins != null || row.speed != null || row.outputPerPress != null || row.noOfPrint != null ? row : null;
+          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, defaultMachineId: r.defaultMachineId || null, setupMins: num(r.setupMins) ?? null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, speed: num(r.speed) ?? null, speedUom: r.speedUom || null, setupWasteM: num(r.setupWasteM) ?? null, runningWastePct: num(r.runningWastePct) ?? null };
+          return row.machineCategoryId || row.defaultMachineId || row.setupMins != null || row.speed != null || row.outputPerPress != null || row.noOfPrint != null || row.setupWasteM != null || row.runningWastePct != null ? row : null;
         })
         .filter(Boolean);
       if (processDetail.length) specOut.processDetail = processDetail;
@@ -458,7 +460,7 @@ export function ProductOnboardingPage() {
             </Field>
             <ul className="mt-3 space-y-3">
               {routeSteps.map((st) => {
-                const r = proc[st.seq] ?? { machineCategoryId: "", defaultMachineId: "", setupMins: "", outputPerPress: "", noOfPrint: "", speed: "", speedUom: "m/min" };
+                const r = proc[st.seq] ?? { machineCategoryId: "", defaultMachineId: "", setupMins: "", outputPerPress: "", noOfPrint: "", speed: "", speedUom: "m/min", setupWasteM: "", runningWastePct: "" };
                 const setR = (patch: Partial<ProcRow>) => setProc((m) => ({ ...m, [st.seq]: { ...r, ...patch } }));
                 return (
                   <li key={st.seq} className="rounded-md border border-line p-3">
@@ -495,6 +497,8 @@ export function ProductOnboardingPage() {
                       <Field label="No. of print">{(p) => <Input {...p} inputMode="numeric" value={r.noOfPrint} onChange={(e) => setR({ noOfPrint: e.target.value })} />}</Field>
                       <Field label="Speed">{(p) => <Input {...p} inputMode="decimal" value={r.speed} onChange={(e) => setR({ speed: e.target.value })} />}</Field>
                       <Field label="Speed UOM">{(p) => <Input {...p} value={r.speedUom} onChange={(e) => setR({ speedUom: e.target.value })} />}</Field>
+                      <Field label="Setup waste (m)">{(p) => <Input {...p} inputMode="decimal" value={r.setupWasteM} onChange={(e) => setR({ setupWasteM: e.target.value })} />}</Field>
+                      <Field label="Running waste (%)">{(p) => <Input {...p} inputMode="decimal" value={r.runningWastePct} onChange={(e) => setR({ runningWastePct: e.target.value })} />}</Field>
                     </div>
                   </li>
                 );

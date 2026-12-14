@@ -55,6 +55,8 @@ export interface BomDetailRow {
   lengthMm?: number | null;
   heightMm?: number | null;
   manualQpa?: number | null;
+  /** Routine step the part is first used in; its waste allowance counts from here. */
+  usedFromSeq?: number | null;
 }
 export interface ProcessDetailRow {
   seq: number;
@@ -65,6 +67,8 @@ export interface ProcessDetailRow {
   noOfPrint?: number | null;
   speed?: number | null;
   speedUom?: string | null;
+  setupWasteM?: number | null;
+  runningWastePct?: number | null;
 }
 export interface PrintingMachineRow {
   machineCategoryId?: string | null;

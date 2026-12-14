@@ -68,7 +68,9 @@ async function setup(): Promise<World> {
 }
 
 const checkIn = (api: Api, machineId: string, workOrderId = w.wo.id, clientTxnId = txn()) => api.post("/shopfloor/check-in", { machineId, workOrderId, clientTxnId });
-const checkOut = (api: Api, sessionId: string, body: Record<string, unknown>, clientTxnId = txn()) => api.post(`/shopfloor/sessions/${sessionId}/check-out`, { totalReject: 0, ...body, clientTxnId });
+/** Setup waste needs no defect; 0 = none. */
+const setupWaste = (qty: number) => ({ waste: qty ? [{ type: "SETUP", qty, unit: "PCS" }] : [] });
+const checkOut = (api: Api, sessionId: string, body: Record<string, unknown>, clientTxnId = txn()) => api.post(`/shopfloor/sessions/${sessionId}/check-out`, { ...body, clientTxnId });
 const machine = async (id: string) => t.db.machine.findUniqueOrThrow({ where: { id } });
 const step = async (id: string) => t.db.workOrderProcess.findUniqueOrThrow({ where: { id } });
 const workOrder = async () => t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } });
@@ -85,8 +87,8 @@ describe("1. normal Check In and Check Out", () => {
     expect((await workOrder()).status).toBe("IN_PROGRESS");
     expect((await step(w.printStep)).status).toBe("RUNNING");
 
-    await w.op.post(`/shopfloor/sessions/${start.body.data.sessionId}/outputs`, { goodQty: 400, rejectQty: 5, clientTxnId: txn() }).expect(201);
-    const end = await checkOut(w.op, start.body.data.sessionId, { type: "COMPLETED", totalGood: 1000, totalReject: 12 }).expect(200);
+    await w.op.post(`/shopfloor/sessions/${start.body.data.sessionId}/outputs`, { goodQty: 400, ...setupWaste(5), clientTxnId: txn() }).expect(201);
+    const end = await checkOut(w.op, start.body.data.sessionId, { type: "COMPLETED", totalGood: 1000, totalReject: 12, ...setupWaste(7) }).expect(200);
     expect(end.body.data).toMatchObject({ status: "COMPLETED", sessionGood: "1000", sessionReject: "12", processGood: "1000", outstanding: "0" });
 
     expect((await step(w.printStep)).status).toBe("COMPLETED");
@@ -127,9 +129,9 @@ describe("4. Work Order completion", () => {
     const s2 = (await checkIn(w.op, w.machines.sl1).expect(201)).body.data;
     expect(s2.process).toBe("Slitting");
     // Completing short of target needs a reason
-    const noReason = await checkOut(w.op, s2.sessionId, { type: "COMPLETED", totalGood: 980, totalReject: 20 });
+    const noReason = await checkOut(w.op, s2.sessionId, { type: "COMPLETED", totalGood: 980, ...setupWaste(20) });
     expect(noReason.body.issues[0].path).toBe("remarks");
-    await checkOut(w.op, s2.sessionId, { type: "COMPLETED", totalGood: 980, totalReject: 20, remarks: "Edge trim waste" }).expect(200);
+    await checkOut(w.op, s2.sessionId, { type: "COMPLETED", totalGood: 980, ...setupWaste(20), remarks: "Edge trim waste" }).expect(200);
     expect((await workOrder()).status).toBe("PARTIALLY_COMPLETED");
 
     const short = await w.sup.post(`/planning/work-orders/${w.wo.id}/complete`, {});
@@ -161,7 +163,7 @@ describe("5. invalid machine / process combination", () => {
 describe("6, 7 & 8. breakdown, machine change and resume on another machine", () => {
   it("records the breakdown, blocks the machine, transfers only the remaining quantity", async () => {
     const s1 = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;
-    const bd = await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "MECHANICAL", remarks: "Anilox bearing noise", totalGood: 600, totalReject: 10, clientTxnId: txn() }).expect(201);
+    const bd = await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "MECHANICAL", remarks: "Anilox bearing noise", totalGood: 600, ...setupWaste(10), clientTxnId: txn() }).expect(201);
     expect(bd.body.data.breakdownNo).toMatch(/^BD-\d{4}-\d{5}$/);
     const session = await t.db.productionSession.findUniqueOrThrow({ where: { id: s1 } });
     expect(session).toMatchObject({ status: "BREAKDOWN", checkOutType: "MACHINE_BREAKDOWN" });
@@ -324,14 +326,14 @@ describe("14. network interruption", () => {
 describe("15. machine-level vs Work Order-level aggregation", () => {
   it("keeps machine output separate and totals consistent; downstream can't exceed upstream", async () => {
     const s1 = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;
-    await w.op.post(`/shopfloor/sessions/${s1}/outputs`, { goodQty: 250, rejectQty: 3, clientTxnId: txn() }).expect(201);
-    await checkOut(w.op, s1, { type: "MACHINE_CHANGE", totalGood: 400, totalReject: 5, toMachineId: w.machines.fx2, changeReason: "Swap" }).expect(200);
+    await w.op.post(`/shopfloor/sessions/${s1}/outputs`, { goodQty: 250, ...setupWaste(3), clientTxnId: txn() }).expect(201);
+    await checkOut(w.op, s1, { type: "MACHINE_CHANGE", totalGood: 400, ...setupWaste(2), toMachineId: w.machines.fx2, changeReason: "Swap" }).expect(200);
     await w.sup.post(`/shopfloor/machine-changes/${(await t.db.machineChange.findFirstOrThrow()).id}/decision`, { approve: true }).expect(200);
     const s2 = (await checkIn(w.op, w.machines.fx2).expect(201)).body.data.sessionId;
     // Over target without authorisation is refused; a supervisor authorises 50 extra
     expect((await checkOut(w.op, s2, { type: "COMPLETED", totalGood: 650 })).body.code).toBe("QTY_EXCEEDS_AUTHORIZED");
     await w.sup.put(`/planning/work-order-processes/${w.printStep}/authorization`, { extraAllowedQty: 50, note: "Customer accepts overs" }).expect(200);
-    await checkOut(w.op, s2, { type: "COMPLETED", totalGood: 650, totalReject: 2 }).expect(200);
+    await checkOut(w.op, s2, { type: "COMPLETED", totalGood: 650, ...setupWaste(2) }).expect(200);
 
     // Totals: sessions == outputs == process
     const outputs = await t.db.productionOutput.groupBy({ by: ["machineId"], _sum: { goodQty: true, rejectQty: true } });
@@ -347,8 +349,8 @@ describe("15. machine-level vs Work Order-level aggregation", () => {
     // Slitting can take at most what printing passed on (1050 good)
     const s3 = (await checkIn(w.op, w.machines.sl1).expect(201)).body.data;
     expect(s3.available).toBe("1050");
-    expect((await checkOut(w.op, s3.sessionId, { type: "PARTIAL", totalGood: 1000, totalReject: 51 })).body.code).toBe("QTY_EXCEEDS_AUTHORIZED");
-    await checkOut(w.op, s3.sessionId, { type: "PARTIAL", totalGood: 1000, totalReject: 50 }).expect(200);
+    expect((await checkOut(w.op, s3.sessionId, { type: "PARTIAL", totalGood: 1000, ...setupWaste(51) })).body.code).toBe("QTY_EXCEEDS_AUTHORIZED");
+    await checkOut(w.op, s3.sessionId, { type: "PARTIAL", totalGood: 1000, ...setupWaste(50) }).expect(200);
 
     const view = (await w.sup.get(`/planning/work-orders/${w.wo.id}`).expect(200)).body.data;
     expect(view.processes[0].quantities).toMatchObject({ target: "1000", good: "1050", reject: "7", outstanding: "0", acceptedByNext: "1050" });

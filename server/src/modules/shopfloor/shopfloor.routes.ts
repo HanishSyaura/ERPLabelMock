@@ -3,13 +3,16 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, idParam, ok, pageMeta, params, pctIn, query } from "../../lib/http";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { workOrderView } from "../planning/orders.routes";
+import { correctOutput } from "./correction";
+import { approveReject } from "./reject-limit";
 import * as svc from "./session.service";
-import { processQuantities, WORKABLE_WO } from "./state";
+import { processQuantities, STANDING, WORKABLE_WO } from "./state";
+import { WASTE_TYPES, wasteLines } from "./waste";
 
 const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
 const qtyIn = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v), "Enter 0 or a positive quantity (max 4 decimals)");
@@ -37,8 +40,9 @@ export function shopfloorRoutes(deps: Deps) {
     return new Map(users.map((u) => [u.id, u.fullName]));
   };
 
-  r.get("/reference", requireAnyPermission("shopfloor.handheld", "shopfloor.output.view"), (_req, res) => {
-    res.json(ok({ breakdownReasons: svc.BREAKDOWN_REASONS }));
+  r.get("/reference", requireAnyPermission("shopfloor.handheld", "shopfloor.output.view"), async (_req, res) => {
+    const productionDefects = await db.defectCode.findMany({ where: { status: "ACTIVE", appliesProduction: true }, orderBy: [{ category: "asc" }, { code: "asc" }], select: { id: true, code: true, name: true, category: true } });
+    res.json(ok({ breakdownReasons: svc.BREAKDOWN_REASONS, wasteTypes: WASTE_TYPES, productionDefects }));
   });
 
   // ----- Handheld: device + machine ------------------------------------------
@@ -115,7 +119,7 @@ export function shopfloorRoutes(deps: Deps) {
         machineReject: q(session.rejectQty),
         availableAtStart: q(session.availableAtStart),
         workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: wo.quantity, uom: wo.uom, pjo: wo.pjo },
-        process: { id: step.id, name: step.process.name, seq: step.seq, routeLength: wo.processes.length, quantities: step.quantities, allowSplit: step.allowSplit },
+        process: { id: step.id, name: step.process.name, seq: step.seq, routeLength: wo.processes.length, quantities: step.quantities, rejectLimit: step.rejectLimit, allowSplit: step.allowSplit },
       };
     }
     res.json(
@@ -194,8 +198,24 @@ export function shopfloorRoutes(deps: Deps) {
 
   r.post("/sessions/:id/outputs", RECORD, async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ goodQty: qtyIn, rejectQty: qtyIn, rejectReason: text(255), clientTxnId: txnId }));
+    const input = body(req, z.object({ goodQty: qtyIn, rejectQty: qtyIn.optional(), waste: wasteLines, clientTxnId: txnId }));
     const result = await svc.idempotent(db, actor(req), input.clientTxnId, "OUTPUT", (tx) => svc.recordOutput(tx, actor(req), id, input, deps.now()));
+    res.status(result.replayed ? 200 : 201).json(ok(result));
+  });
+
+  /** Correct a recorded entry: reversing row + the right figures, with a reason. */
+  r.post("/outputs/:id/corrections", requirePermission("shopfloor.output.correct"), async (req, res) => {
+    const { id } = params(req, z.object({ id: z.string().regex(/^\d{1,18}$/, "Invalid output entry") }));
+    const input = body(req, z.object({ goodQty: qtyIn, waste: wasteLines, reason: z.string().trim().min(1, "Give the reason for the correction").max(500), clientTxnId: txnId }));
+    const result = await svc.idempotent(db, actor(req), input.clientTxnId, "OUTPUT_CORRECTION", (tx) => correctOutput(tx, actor(req), BigInt(id), input, deps.now()));
+    res.status(result.replayed ? 200 : 201).json(ok(result));
+  });
+
+  /** Let a step continue above its process's reject limit, up to a percentage, with a reason. */
+  r.post("/work-order-processes/:id/reject-approvals", requirePermission("shopfloor.reject.approve"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = body(req, z.object({ maxPct: pctIn, reason: z.string().trim().min(1, "Give the reason for the approval").max(500), clientTxnId: txnId }));
+    const result = await svc.idempotent(db, actor(req), input.clientTxnId, "REJECT_APPROVAL", (tx) => approveReject(tx, actor(req), id, input, deps.now()));
     res.status(result.replayed ? 200 : 201).json(ok(result));
   });
 
@@ -205,10 +225,11 @@ export function shopfloorRoutes(deps: Deps) {
       req,
       z.object({
         totalGood: qtyIn,
-        totalReject: qtyIn,
+        totalReject: qtyIn.optional(),
+        recordedGood: qtyIn.optional(),
+        waste: wasteLines,
         type: z.enum(["COMPLETED", "PARTIAL", "SHIFT_END", "MACHINE_CHANGE", "MACHINE_BREAKDOWN"]),
         remarks: text(500),
-        rejectReason: text(255),
         toMachineId: z.uuid().optional().nullable(),
         changeReason: text(500),
         breakdownReason: z.enum(svc.BREAKDOWN_CODES).optional().nullable(),
@@ -224,7 +245,7 @@ export function shopfloorRoutes(deps: Deps) {
 
   r.post("/machines/:id/breakdowns", requirePermission("shopfloor.breakdown.report"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ reason: z.enum(svc.BREAKDOWN_CODES, { message: "Choose the breakdown reason" }), remarks: text(500), totalGood: qtyIn.optional(), totalReject: qtyIn.optional(), clientTxnId: txnId }));
+    const input = body(req, z.object({ reason: z.enum(svc.BREAKDOWN_CODES, { message: "Choose the breakdown reason" }), remarks: text(500), totalGood: qtyIn.optional(), totalReject: qtyIn.optional(), recordedGood: qtyIn.optional(), waste: wasteLines, clientTxnId: txnId }));
     const result = await svc.idempotent(db, actor(req), input.clientTxnId, "BREAKDOWN", (tx) => svc.reportBreakdown(tx, actor(req), id, input, deps.now()));
     res.status(result.replayed ? 200 : 201).json(ok(result));
   });
@@ -371,17 +392,23 @@ export function shopfloorRoutes(deps: Deps) {
     const f = query(req, range.extend({ groupBy: z.enum(["machine", "workOrder", "process", "operator"]).default("machine") }));
     const where: Prisma.ProductionOutputWhereInput = f.from || f.to ? { recordedAt: { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) } } : {};
     const key = f.groupBy === "machine" ? "machineId" : f.groupBy === "operator" ? "operatorId" : "woProcessId";
-    const grouped = await db.productionOutput.groupBy({ by: [key], where, _sum: { goodQty: true, rejectQty: true }, _count: { _all: true } });
+    const [grouped, standing] = await Promise.all([
+      db.productionOutput.groupBy({ by: [key], where, _sum: { goodQty: true, rejectQty: true } }),
+      // Corrected entries and the rows that cancel them aren't entries any more.
+      db.productionOutput.groupBy({ by: [key], where: { AND: [where, STANDING] }, _count: { _all: true } }),
+    ]);
+    const entriesOf = new Map(standing.map((s) => [s[key], s._count._all]));
+    const entries = (g: (typeof grouped)[number]) => entriesOf.get(g[key]) ?? 0;
     let rows: { key: string; label: string; sub: string | null; good: string; reject: string; entries: number }[] = [];
     if (f.groupBy === "machine") {
       const ms = await db.machine.findMany({ where: { id: { in: grouped.map((g) => g.machineId as string) } } });
       rows = grouped.map((g) => {
         const m = ms.find((x) => x.id === g.machineId);
-        return { key: g.machineId as string, label: m?.code ?? "?", sub: m?.name ?? null, good: q(g._sum.goodQty), reject: q(g._sum.rejectQty), entries: g._count._all };
+        return { key: g.machineId as string, label: m?.code ?? "?", sub: m?.name ?? null, good: q(g._sum.goodQty), reject: q(g._sum.rejectQty), entries: entries(g) };
       });
     } else if (f.groupBy === "operator") {
       const names = await userNames(grouped.map((g) => g.operatorId as string));
-      rows = grouped.map((g) => ({ key: g.operatorId as string, label: names.get(g.operatorId as string) ?? "?", sub: null, good: q(g._sum.goodQty), reject: q(g._sum.rejectQty), entries: g._count._all }));
+      rows = grouped.map((g) => ({ key: g.operatorId as string, label: names.get(g.operatorId as string) ?? "?", sub: null, good: q(g._sum.goodQty), reject: q(g._sum.rejectQty), entries: entries(g) }));
     } else {
       const steps = await db.workOrderProcess.findMany({ where: { id: { in: grouped.map((g) => g.woProcessId as string) } }, include: { workOrder: { select: { id: true, woNo: true, uom: true } }, process: { select: { id: true, name: true } } } });
       const merged = new Map<string, { label: string; sub: string | null; good: ReturnType<typeof D>; reject: ReturnType<typeof D>; entries: number }>();
@@ -392,7 +419,7 @@ export function shopfloorRoutes(deps: Deps) {
         const cur = merged.get(k) ?? { label: f.groupBy === "workOrder" ? s.workOrder.woNo : s.process.name, sub: f.groupBy === "workOrder" ? s.workOrder.uom : null, good: D(0), reject: D(0), entries: 0 };
         cur.good = cur.good.plus(D(g._sum.goodQty));
         cur.reject = cur.reject.plus(D(g._sum.rejectQty));
-        cur.entries += g._count._all;
+        cur.entries += entries(g);
         merged.set(k, cur);
       }
       rows = [...merged.entries()].map(([k, v]) => ({ key: k, label: v.label, sub: v.sub, good: q(v.good), reject: q(v.reject), entries: v.entries }));

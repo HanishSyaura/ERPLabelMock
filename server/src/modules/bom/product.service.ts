@@ -2,11 +2,13 @@ import { z } from "zod";
 import type { MasterCardRevision, Prisma, Product } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
-import { q } from "../../lib/qty";
+import { D, isQtyInput, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import type { Actor } from "./bom.service";
 import { fileView } from "./files.routes";
+import { convertQuantity, CONVERT_UNITS, type ConvertUnit } from "./conversion";
 import { dieSpec, qpaLines } from "./qpa";
+import { allowanceProblems, allowanceSteps, materialNeed, type RequirementLine } from "./requirement";
 
 /**
  * Master Card (owner record "product" = the finished-good part's card holder).
@@ -77,6 +79,8 @@ export const specSchema = z
           lengthMm: num.nullable().optional(),
           heightMm: num.nullable().optional(),
           manualQpa: z.number().positive().max(1_000_000).nullable().optional(),
+          /** Routine step the part is first used in: its waste allowance counts from here. */
+          usedFromSeq: z.number().int().min(1).max(100).nullable().optional(),
         }),
       )
       .max(100),
@@ -92,6 +96,9 @@ export const specSchema = z
           noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
           speed: z.number().min(0).max(1_000_000).nullable().optional(),
           speedUom: str(20).nullable().optional(),
+          /** Waste allowance: metres of full web to set up, and % of the net quantity while running. */
+          setupWasteM: z.number().min(0).max(100_000).refine(isQtyInput, "Max 4 decimals").nullable().optional(),
+          runningWastePct: z.number().min(0, "Enter 0 to 100").max(100, "Enter 0 to 100").refine(isQtyInput, "Max 4 decimals").nullable().optional(),
         }),
       )
       .max(30),
@@ -156,7 +163,7 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec) {
   if (issues.length) throw errors.validation(issues);
 }
 
-const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, category: { select: { kind: true } } } } } } as const;
+const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
 type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; materialDescription: string; quantity: Prisma.Decimal | null; uom: string | null; material: { uom: string; widthMm: Prisma.Decimal | null; category: { kind: string } | null } };
 
 /** Material Spec + Die Cut Spec of a card: QPA per Son Code with the formulas. */
@@ -186,6 +193,100 @@ export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { acro
   return { die: d, lines: qpa };
 }
 
+/** Part kinds that run through the press as a web. */
+const WEB_KINDS = new Set(["LABEL_STOCK", "FILM", "PAPER", "LAMINATE", "FOIL"]);
+const WEB_UOMS = new Set(["M", "RM", "M2"]);
+
+const isWebPart = (kind: string | null, uom: string) => (kind ? WEB_KINDS.has(kind) : WEB_UOMS.has(uom.toUpperCase()));
+
+/** The lines of a card as the material requirement needs them. */
+function requirementLines(spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnType<typeof materialSpec>["lines"]): RequirementLine[] {
+  const from = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b.usedFromSeq ?? null]));
+  return qpa.map((l, i) => ({ sonCode: l.sonCode, uom: l.uom, qpa: l.qpa, isWeb: isWebPart(lines[i]!.material.category?.kind ?? null, l.uom), widthMm: l.widthMm, usedFromSeq: from.get(l.sonCode) ?? null }));
+}
+
+/**
+ * What a quantity needs of every Son Code on one Master Card revision: net,
+ * setup and running waste, total. A quantity in another unit is first turned
+ * into labels with the card's own data.
+ */
+export async function cardRequirement(db: DbOrTx, cardId: string, input: { qty: string | number | Prisma.Decimal; uom: string }) {
+  const card = await db.masterCardRevision.findUnique({
+    where: { id: cardId },
+    include: {
+      product: { select: { productCode: true } },
+      componentRevision: { select: { lines: LINE_INCLUDE } },
+      routine: { select: { steps: { orderBy: { seq: "asc" }, select: { seq: true, process: { select: { name: true } } } } } },
+    },
+  });
+  if (!card) throw errors.notFound("Master Card revision");
+  const spec = (card.spec ?? {}) as CardSpec;
+  const die = spec.dieCutId ? await db.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
+  const lines = card.componentRevision?.lines ?? [];
+  const material = materialSpec(spec, lines, die);
+  const uom = input.uom.toUpperCase() === "RM" ? "M" : input.uom.toUpperCase();
+  let labels: { value: string | null; missing: string[] } = { value: null, missing: [`a conversion from ${uom} to labels`] };
+  if (uom === "PCS") labels = { value: q(input.qty), missing: [] };
+  else if ((CONVERT_UNITS as readonly string[]).includes(uom)) {
+    const r = (await cardConversion(db, cardId, { qty: q(input.qty), unit: uom as ConvertUnit })).results.find((x) => x.unit === "PCS")!;
+    labels = { value: r.value, missing: r.missing };
+  }
+  const steps = allowanceSteps(spec.processDetail);
+  const nameOf = new Map((card.routine?.steps ?? []).map((s) => [s.seq, s.process.name]));
+  return {
+    masterCard: { productCode: card.product.productCode, revisionNo: card.revisionNo, status: card.status },
+    qty: q(input.qty),
+    uom: input.uom,
+    labels: labels.value,
+    allowance: steps.map((s) => ({ seq: s.seq, process: nameOf.get(s.seq) ?? null, setupWasteM: q(s.setupWasteM), runningWastePct: q(s.runningWastePct) })),
+    lines: requirementLines(spec, lines, material.lines).map((l, i) => ({
+      sonCode: l.sonCode,
+      materialCode: material.lines[i]!.materialCode,
+      materialDescription: material.lines[i]!.materialDescription,
+      uom: l.uom,
+      qpa: l.qpa,
+      /** BOM = the BOM quantity taken as per label; its basis is not confirmed by the factory. */
+      qpaSource: material.lines[i]!.source,
+      ...materialNeed(l, { value: labels.value === null ? null : D(labels.value), missing: labels.missing }, steps, material.die),
+    })),
+  };
+}
+
+/**
+ * Convert a quantity with one Master Card revision's own data (die, UPS,
+ * labels per roll) and the width / gsm of one of its web parts. Default web:
+ * the first label stock, else the first web part.
+ */
+export async function cardConversion(db: DbOrTx, cardId: string, input: { qty: string | number; unit: ConvertUnit; sonCode?: string | null }) {
+  const card = await db.masterCardRevision.findUnique({
+    where: { id: cardId },
+    include: { product: { select: { productCode: true } }, componentRevision: { select: { lines: LINE_INCLUDE } } },
+  });
+  if (!card) throw errors.notFound("Master Card revision");
+  const spec = (card.spec ?? {}) as CardSpec;
+  const die = spec.dieCutId ? await db.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
+  const lines = card.componentRevision?.lines ?? [];
+  const material = materialSpec(spec, lines, die);
+  const webs = lines.flatMap((l, i) => {
+    const line = material.lines[i]!;
+    const kind = l.material.category?.kind ?? null;
+    if (!isWebPart(kind, line.uom)) return [];
+    return [{ sonCode: line.sonCode, materialCode: line.materialCode, materialDescription: line.materialDescription, kind, widthMm: line.widthMm, gsm: l.material.gsm ? Number(l.material.gsm) : null }];
+  });
+  const web = input.sonCode ? webs.find((w) => w.sonCode === input.sonCode) : (webs.find((w) => w.kind === "LABEL_STOCK") ?? webs[0] ?? null);
+  if (web === undefined) throw errors.validation([{ path: "sonCode", message: "Choose a web part (label stock, film, paper, laminate or foil) of this Master Card" }]);
+  const basis = { feedLengthMm: material.die.feedLengthMm, actualUps: material.die.actualUps, labelsPerRoll: spec.labelsPerRoll ?? null };
+  return {
+    masterCard: { productCode: card.product.productCode, revisionNo: card.revisionNo, status: card.status },
+    basis,
+    webs,
+    sonCode: web?.sonCode ?? null,
+    qty: q(input.qty),
+    unit: input.unit,
+    results: convertQuantity(input.qty, input.unit, { ...basis, webWidthMm: web?.widthMm ?? null, gsm: web?.gsm ?? null }),
+  };
+}
+
 /** Why a card can't be released (empty = releasable). */
 export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">) {
   const problems = REQUIRED.filter((r) => spec[r.key] === undefined).map((r) => `${r.label} is required`);
@@ -193,6 +294,12 @@ export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "
   return problems;
 }
 const qpaProblems = (lines: { sonCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.sonCode} (enter a Manual QPA)`);
+/** Every reason a draft can't be released yet, with its waste allowance. */
+const draftProblems = (spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">, lines: QpaSourceLine[], m: ReturnType<typeof materialSpec>, routineSeqs: number[] | null) => [
+  ...releaseProblems(spec, card),
+  ...qpaProblems(m.lines),
+  ...allowanceProblems(spec.processDetail, requirementLines(spec, lines, m.lines), m.die, routineSeqs),
+];
 
 const audit = (tx: Tx, a: Actor, p: { id: string; productCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "product", entityId: p.id, recordRef: p.productCode, ...extra });
@@ -339,9 +446,10 @@ export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: s
   const card = await draftOf(tx, p, cardId);
   if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
   const spec = (card.spec ?? {}) as CardSpec;
+  const steps = card.routineId ? await tx.routineStep.findMany({ where: { routineId: card.routineId }, select: { seq: true } }) : null;
   const comp = card.componentRevisionId ? await tx.bomComponentRevision.findUnique({ where: { id: card.componentRevisionId }, include: { lines: LINE_INCLUDE } }) : null;
   const die = spec.dieCutId ? await tx.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
-  const problems = [...releaseProblems(spec, card), ...qpaProblems(materialSpec(spec, comp?.lines ?? [], die).lines)];
+  const problems = draftProblems(spec, card, comp?.lines ?? [], materialSpec(spec, comp?.lines ?? [], die), steps?.map((s) => s.seq) ?? null);
   if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be released: ${problems.join("; ")}.`, { problems });
   const previous = await tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } });
   if (previous) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
@@ -428,7 +536,7 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
     die: die ? { id: die.id, code: die.code, description: die.description, across: die.across, around: die.around, repeatMm: die.repeatMm ? q(die.repeatMm) : null, labelWidthMm: q(die.labelWidthMm), labelHeightMm: q(die.labelHeightMm) } : null,
     dieSpec: material.die,
     qpa: material.lines,
-    releaseProblems: c.status === "DRAFT" ? [...releaseProblems(spec, c), ...qpaProblems(material.lines)] : [],
+    releaseProblems: c.status === "DRAFT" ? draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null) : [],
     createdBy: names.get(c.createdById) ?? null,
     createdAt: c.createdAt,
     releasedBy: c.releasedById ? (names.get(c.releasedById) ?? null) : null,

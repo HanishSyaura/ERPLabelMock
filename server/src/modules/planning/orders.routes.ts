@@ -9,9 +9,12 @@ import { addDays, DAY_KEY, dateColumn, dayKey, dayRange } from "../../lib/day";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
+import { conversionQuery } from "../bom/conversion";
 import { fileView } from "../bom/files.routes";
+import { cardConversion } from "../bom/product.service";
 import { UOM_CODES } from "../bom/uom";
-import { processQuantities, qtyView } from "../shopfloor/state";
+import { rejectView } from "../shopfloor/reject-limit";
+import { isStanding, processQuantities, qtyView } from "../shopfloor/state";
 import * as svc from "./orders.service";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
@@ -89,7 +92,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
   const wo = await db.workOrder.findUnique({
     where: { id },
     include: {
-      processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, code: true, name: true } } } },
+      processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, code: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
       pjo: {
         include: {
           bom: { select: { id: true, fatherCode: true } },
@@ -134,7 +137,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
     processes: wo.processes.map((p) => ({
       id: p.id,
       seq: p.seq,
-      process: p.process,
+      process: { id: p.process.id, code: p.process.code, name: p.process.name },
       status: p.status,
       assignedMachine: p.assignedMachineId ? (machineOf.get(p.assignedMachineId) ?? null) : null,
       allowPartialTransfer: p.allowPartialTransfer,
@@ -145,6 +148,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
       completionNote: p.completionNote,
       pendingMachineChange: pending.find((c) => c.woProcessId === p.id) ?? null,
       quantities: qtyView(processQuantities(wo, wo.processes, p)),
+      rejectLimit: rejectView(p.process, p, wo.quantity),
     })),
   };
 }
@@ -356,15 +360,26 @@ export function orderRoutes(deps: Deps) {
     res.json(ok(await workOrderView(db, id)));
   });
 
+  /** A quantity in labels, metres, m², rolls and kg, from the Master Card revision frozen on the order. */
+  r.get("/work-orders/:id/conversion", requireAnyPermission("planning.jo.view", "shopfloor.wip.view", "shopfloor.handheld"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const f = query(req, conversionQuery);
+    const wo = await db.workOrder.findUnique({ where: { id }, select: { pjo: { select: { pjoNo: true, masterCardRevisionId: true } } } });
+    if (!wo) throw errors.notFound("Job Order");
+    if (!wo.pjo.masterCardRevisionId) throw errors.rule("NO_MASTER_CARD", `${wo.pjo.pjoNo} has no Master Card, so there is no feed length, UPS or labels per roll to convert with.`);
+    res.json(ok(await cardConversion(db, wo.pjo.masterCardRevisionId, f)));
+  });
+
   /** Complete production journey across machines: sessions, machine changes, breakdowns. */
   r.get("/work-orders/:id/journey", requireAnyPermission("planning.jo.view", "shopfloor.wip.view"), async (req, res) => {
     const { id } = params(req, idParam);
-    const [sessions, changes, breakdowns] = await Promise.all([
+    const [sessions, changes, breakdowns, rejectApprovals] = await Promise.all([
       db.productionSession.findMany({ where: { workOrderId: id }, orderBy: [{ checkInAt: "asc" }, { sessionNo: "asc" }], include: { machine: { select: { code: true, name: true } } } }),
       db.machineChange.findMany({ where: { workOrderId: id }, orderBy: { requestedAt: "asc" } }),
       db.machineBreakdown.findMany({ where: { workOrderId: id }, orderBy: { reportedAt: "asc" }, include: { machine: { select: { code: true, name: true } } } }),
+      db.rejectApproval.findMany({ where: { workOrderId: id }, orderBy: { id: "asc" } }),
     ]);
-    const userIds = [...sessions.map((s) => s.operatorId), ...changes.flatMap((c) => [c.requestedById, c.decidedById]), ...breakdowns.map((b) => b.reportedById)].filter((x): x is string => !!x);
+    const userIds = [...sessions.map((s) => s.operatorId), ...changes.flatMap((c) => [c.requestedById, c.decidedById]), ...breakdowns.map((b) => b.reportedById), ...rejectApprovals.map((x) => x.approvedById)].filter((x): x is string => !!x);
     const machineIds = changes.flatMap((c) => [c.fromMachineId, c.toMachineId]).filter((x): x is string => !!x);
     const [users, machines] = await Promise.all([
       db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fullName: true } }),
@@ -372,6 +387,34 @@ export function orderRoutes(deps: Deps) {
     ]);
     const nameOf = new Map(users.map((u) => [u.id, u.fullName]));
     const machineOf = new Map(machines.map((m) => [m.id, m]));
+    const outputs = await db.productionOutput.findMany({
+      where: { sessionId: { in: sessions.map((s) => s.id) } },
+      orderBy: { id: "asc" },
+      include: { correctedBy: true, waste: { orderBy: { id: "asc" }, include: { defectCode: { select: { id: true, code: true, name: true } } } } },
+    });
+    const correctors = await db.user.findMany({ where: { id: { in: outputs.flatMap((o) => (o.correctedBy ? [o.correctedBy.correctedById] : [])) } }, select: { id: true, fullName: true } });
+    const wasteView = (x: (typeof outputs)[number]["waste"][number]) => ({ id: x.id.toString(), type: x.wasteType, qty: q(x.qty), unit: x.unit, rejectQty: q(x.rejectQty), formula: x.formula, defect: x.defectCode, remark: x.remark });
+    /** Entries as they were recorded; reversing rows only show as the correction of the entry they cancel. */
+    const entriesOf = (sessionId: string) =>
+      outputs
+        .filter((o) => o.sessionId === sessionId && o.kind !== "REVERSAL")
+        .map((o) => {
+          const c = o.correctedBy;
+          const replacement = c ? outputs.find((x) => x.correctionId === c.id && x.kind === "CORRECTION") : null;
+          return {
+            id: o.id.toString(),
+            kind: o.kind,
+            recordedAt: o.recordedAt,
+            goodQty: q(o.goodQty),
+            rejectQty: q(o.rejectQty),
+            waste: o.waste.map(wasteView),
+            unexplainedReject: q(o.waste.reduce((left, x) => left.minus(D(x.rejectQty)), D(o.rejectQty))),
+            correction: c
+              ? { reason: c.reason, by: correctors.find((u) => u.id === c.correctedById)?.fullName ?? null, at: c.correctedAt, goodQty: q(replacement?.goodQty), rejectQty: q(replacement?.rejectQty) }
+              : null,
+          };
+        });
+    const wasteOf = (sessionId: string) => outputs.filter((o) => o.sessionId === sessionId && isStanding(o)).flatMap((o) => o.waste);
     res.json(
       ok({
         sessions: sessions.map((s) => ({
@@ -386,6 +429,10 @@ export function orderRoutes(deps: Deps) {
           checkOutType: s.checkOutType,
           goodQty: q(s.goodQty),
           rejectQty: q(s.rejectQty),
+          entries: entriesOf(s.id),
+          waste: wasteOf(s.id).map(wasteView),
+          /** Reject recorded before causes were required. */
+          unexplainedReject: q(wasteOf(s.id).reduce((left, x) => left.minus(D(x.rejectQty)), D(s.rejectQty))),
           remarks: s.remarks,
         })),
         machineChanges: changes.map((c) => ({
@@ -414,6 +461,18 @@ export function orderRoutes(deps: Deps) {
           reportedAt: b.reportedAt,
           reportedBy: nameOf.get(b.reportedById) ?? null,
           resolvedAt: b.resolvedAt,
+        })),
+        rejectApprovals: rejectApprovals.map((x) => ({
+          id: x.id.toString(),
+          woProcessId: x.woProcessId,
+          goodQty: q(x.goodQty),
+          rejectQty: q(x.rejectQty),
+          pct: q(x.ratePct),
+          limitPct: q(x.limitPct),
+          maxPct: q(x.maxPct),
+          reason: x.reason,
+          by: nameOf.get(x.approvedById) ?? null,
+          at: x.approvedAt,
         })),
       }),
     );

@@ -348,11 +348,12 @@ model Material {
   uomConversions   PartUomConversion[]
   locations        PartLocation[]
 
-  componentLines BomComponentLine[]
-  inspections    QcInspection[]
-  mrsLines       MrsLine[]
-  materialTxns   MaterialTransaction[]
-  sonCodes       BomSonCode[]
+  componentLines          BomComponentLine[]
+  inspections             QcInspection[]
+  mrsLines                MrsLine[]
+  materialTxns            MaterialTransaction[]
+  sonCodes                BomSonCode[]
+  colourStandardRevisions ColourStandardRevision[]
 
   @@index([description])
   @@index([categoryId])
@@ -450,6 +451,61 @@ model DieCut {
 
   @@index([labelWidthMm, labelHeightMm])
   @@map("die_cuts")
+}
+
+/// Colour Standard Master: the agreed colour; its target is in the current revision.
+model ColourStandard {
+  id           String       @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code         String       @unique @db.VarChar(40)
+  name         String       @db.VarChar(120)
+  /// Library or customer reference, e.g. a Pantone number (text only).
+  reference    String?      @db.VarChar(120)
+  customerName String?      @map("customer_name") @db.VarChar(120)
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  currentRevNo Int          @map("current_rev_no")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+
+  revisions ColourStandardRevision[]
+
+  @@map("colour_standards")
+}
+
+/// Append-only (triggers): L*a*b* target, the conditions it was measured under and the tolerance.
+model ColourStandardRevision {
+  id                   String   @id @default(uuid()) @db.Char(36)
+  standardId           String   @map("standard_id") @db.Char(36)
+  revisionNo           Int      @map("revision_no")
+  labL                 Decimal  @map("lab_l") @db.Decimal(5, 2)
+  labA                 Decimal  @map("lab_a") @db.Decimal(5, 2)
+  labB                 Decimal  @map("lab_b") @db.Decimal(5, 2)
+  /// Largest accepted CIEDE2000 difference; null = not agreed yet, so no pass / fail.
+  tolerance            Decimal? @db.Decimal(4, 2)
+  illuminant           String   @db.VarChar(10)
+  /// Observer angle in degrees (2 or 10).
+  observer             String   @db.VarChar(2)
+  geometry             String?  @db.VarChar(20)
+  measureMode          String?  @map("measure_mode") @db.VarChar(2)
+  backing              String?  @db.VarChar(10)
+  instrument           String?  @db.VarChar(120)
+  targetSource         String?  @map("target_source") @db.VarChar(160)
+  /// Part Master item the target was measured on, with its code and name at that time.
+  substrateId          String?  @map("substrate_id") @db.Char(36)
+  substrateCode        String?  @map("substrate_code") @db.VarChar(40)
+  substrateDescription String?  @map("substrate_description") @db.VarChar(255)
+  changeNote           String?  @map("change_note") @db.VarChar(500)
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById          String   @map("created_by") @db.Char(36)
+
+  standard  ColourStandard @relation(fields: [standardId], references: [id], onDelete: Restrict)
+  substrate Material?      @relation(fields: [substrateId], references: [id], onDelete: Restrict)
+
+  @@unique([standardId, revisionNo])
+  @@map("colour_standard_revisions")
 }
 
 /// Father Code: the artwork parent record.
@@ -594,18 +650,22 @@ enum MachineStatus {
 }
 
 model Process {
-  id          String       @id @default(uuid()) @db.Char(36)
+  id                String       @id @default(uuid()) @db.Char(36)
   /// Immutable.
-  code        String       @unique @db.VarChar(30)
-  name        String       @db.VarChar(80)
-  description String?      @db.VarChar(255)
+  code              String       @unique @db.VarChar(30)
+  name              String       @db.VarChar(80)
+  description       String?      @db.VarChar(255)
   /// Typical position in the flow (display order only; routes define the real order).
-  sequence    Int          @default(0)
-  status      RecordStatus @default(ACTIVE)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String?      @map("created_by") @db.Char(36)
-  updatedById String?      @map("updated_by") @db.Char(36)
+  sequence          Int          @default(0)
+  /// Reject % of a route step above which operators are warned (null = no warning).
+  rejectWarnPct     Decimal?     @map("reject_warn_pct") @db.Decimal(5, 2)
+  /// Reject % above which a supervisor must approve before work continues (null = never).
+  rejectApprovalPct Decimal?     @map("reject_approval_pct") @db.Decimal(5, 2)
+  status            RecordStatus @default(ACTIVE)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById       String?      @map("created_by") @db.Char(36)
+  updatedById       String?      @map("updated_by") @db.Char(36)
 
   categories   MachineCategoryProcess[]
   routineSteps RoutineStep[]
@@ -880,6 +940,8 @@ model WorkOrderProcess {
   extraAllowedQty      Decimal         @default(0) @map("extra_allowed_qty") @db.Decimal(18, 4)
   goodQty              Decimal         @default(0) @map("good_qty") @db.Decimal(18, 4)
   rejectQty            Decimal         @default(0) @map("reject_qty") @db.Decimal(18, 4)
+  /// Highest reject % a supervisor approved (latest row of reject_approvals).
+  approvedRejectPct    Decimal?        @map("approved_reject_pct") @db.Decimal(5, 2)
   startedAt            DateTime?       @map("started_at") @db.DateTime(3)
   completedAt          DateTime?       @map("completed_at") @db.DateTime(3)
   completedById        String?         @map("completed_by") @db.Char(36)
@@ -890,6 +952,7 @@ model WorkOrderProcess {
   sessions        ProductionSession[]
   changes         MachineChange[]
   scheduleEntries ScheduleEntry[]
+  rejectApprovals RejectApproval[]
 
   @@unique([workOrderId, seq])
   @@index([assignedMachineId])
@@ -961,7 +1024,8 @@ model ProductionSession {
   @@map("production_sessions")
 }
 
-/// Append-only output entries (interim, at Check Out, at breakdown).
+/// Append-only output entries (interim, at Check Out, at breakdown). A correction adds
+/// a REVERSAL row (negative) and, unless the entry is cancelled, a CORRECTION row.
 model ProductionOutput {
   id           BigInt            @id @default(autoincrement())
   sessionId    String            @map("session_id") @db.Char(36)
@@ -974,11 +1038,95 @@ model ProductionOutput {
   rejectReason String?           @map("reject_reason") @db.VarChar(255)
   recordedAt   DateTime          @map("recorded_at") @db.DateTime(3)
   deviceId     String?           @map("device_id") @db.VarChar(80)
+  /// Set on the rows a correction wrote (REVERSAL, CORRECTION).
+  correctionId BigInt?           @map("correction_id")
   session      ProductionSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  writtenBy   ProductionCorrection? @relation("correctionRows", fields: [correctionId], references: [id], onDelete: Restrict)
+  /// The correction that replaced this entry (null = the entry stands).
+  correctedBy ProductionCorrection? @relation("correctedEntry")
+  waste       ProductionWaste[]
 
   @@index([machineId, recordedAt])
   @@index([woProcessId])
   @@map("production_outputs")
+}
+
+/// A supervisor's correction of one output entry. Append-only; an entry is corrected once
+/// (a wrong correction is corrected through the CORRECTION row it wrote).
+model ProductionCorrection {
+  id            BigInt             @id @default(autoincrement())
+  outputId      BigInt             @unique @map("output_id")
+  reason        String             @db.VarChar(500)
+  correctedById String             @map("corrected_by") @db.Char(36)
+  correctedAt   DateTime           @map("corrected_at") @db.DateTime(3)
+  output        ProductionOutput   @relation("correctedEntry", fields: [outputId], references: [id], onDelete: Restrict)
+  rows          ProductionOutput[] @relation("correctionRows")
+
+  @@index([correctedAt])
+  @@map("production_corrections")
+}
+
+/// Supervisor approval to continue above a process's reject limit. Append-only.
+model RejectApproval {
+  id           BigInt           @id @default(autoincrement())
+  workOrderId  String           @map("work_order_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  /// Figures at the moment of approval.
+  goodQty      Decimal          @map("good_qty") @db.Decimal(18, 4)
+  rejectQty    Decimal          @map("reject_qty") @db.Decimal(18, 4)
+  ratePct      Decimal          @map("rate_pct") @db.Decimal(5, 2)
+  limitPct     Decimal          @map("limit_pct") @db.Decimal(5, 2)
+  /// Approved up to this reject %.
+  maxPct       Decimal          @map("max_pct") @db.Decimal(5, 2)
+  reason       String           @db.VarChar(500)
+  approvedById String           @map("approved_by") @db.Char(36)
+  approvedAt   DateTime         @map("approved_at") @db.DateTime(3)
+  woProcess    WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId])
+  @@index([approvedAt])
+  @@map("reject_approvals")
+}
+
+enum WasteType {
+  SETUP
+  RUNNING
+  SPLICE
+  ROLL_END
+  /// Planned by the die layout: never counted as reject.
+  MATRIX
+  TRIM
+}
+
+/// What an output entry lost, by type and cause. Append-only, like its output entry.
+/// Sum of rejectQty = the output entry's rejectQty (entries before 2026-12-14 have no lines).
+model ProductionWaste {
+  id           BigInt           @id @default(autoincrement())
+  outputId     BigInt           @map("output_id")
+  sessionId    String           @map("session_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  machineId    String           @map("machine_id") @db.Char(36)
+  wasteType    WasteType        @map("waste_type")
+  defectCodeId String?          @map("defect_code_id") @db.Char(36)
+  /// As measured, in its own unit.
+  qty          Decimal          @db.Decimal(18, 4)
+  unit         String           @db.VarChar(10)
+  /// In the Job Order's unit; 0 for planned waste (matrix, trim).
+  rejectQty    Decimal          @map("reject_qty") @db.Decimal(18, 4)
+  /// Working of a converted quantity.
+  formula      String?          @db.VarChar(500)
+  remark       String?          @db.VarChar(255)
+  recordedAt   DateTime         @map("recorded_at") @db.DateTime(3)
+  output       ProductionOutput @relation(fields: [outputId], references: [id], onDelete: Restrict)
+  defectCode   DefectCode?      @relation(fields: [defectCodeId], references: [id], onDelete: Restrict)
+
+  @@index([outputId])
+  @@index([sessionId])
+  @@index([woProcessId])
+  @@index([machineId, recordedAt])
+  @@index([wasteType, recordedAt])
+  @@map("production_waste")
 }
 
 model MachineBreakdown {
@@ -1162,6 +1310,10 @@ model MrsLine {
   materialDescription String              @map("material_description") @db.VarChar(255)
   uom                 String              @db.VarChar(10)
   requestedQty        Decimal             @map("requested_qty") @db.Decimal(18, 4)
+  /// Need of the whole Job Order calculated from the frozen Master Card when the MRS was raised (null = no calculation).
+  calcNetQty          Decimal?            @map("calc_net_qty") @db.Decimal(18, 4)
+  calcSetupQty        Decimal?            @map("calc_setup_qty") @db.Decimal(18, 4)
+  calcRunningQty      Decimal?            @map("calc_running_qty") @db.Decimal(18, 4)
   issuedQty           Decimal             @default(0) @map("issued_qty") @db.Decimal(18, 4)
   additionalQty       Decimal             @default(0) @map("additional_qty") @db.Decimal(18, 4)
   returnedQty         Decimal             @default(0) @map("returned_qty") @db.Decimal(18, 4)
@@ -1304,21 +1456,24 @@ enum DefectSeverity {
 
 /// Defect Master: central defect codes shared by Shopfloor and QC. Code immutable.
 model DefectCode {
-  id          String         @id @default(uuid()) @db.Char(36)
-  code        String         @unique @db.VarChar(20)
-  name        String         @db.VarChar(80)
-  category    DefectCategory
-  severity    DefectSeverity @default(MAJOR)
-  appliesIqc  Boolean        @default(true) @map("applies_iqc")
-  appliesOqc  Boolean        @default(true) @map("applies_oqc")
-  description String?        @db.VarChar(255)
-  status      RecordStatus   @default(ACTIVE)
-  createdAt   DateTime       @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String?        @map("created_by") @db.Char(36)
-  updatedById String?        @map("updated_by") @db.Char(36)
+  id                String         @id @default(uuid()) @db.Char(36)
+  code              String         @unique @db.VarChar(20)
+  name              String         @db.VarChar(80)
+  category          DefectCategory
+  severity          DefectSeverity @default(MAJOR)
+  appliesIqc        Boolean        @default(true) @map("applies_iqc")
+  appliesOqc        Boolean        @default(true) @map("applies_oqc")
+  /// Offered to operators as the cause of running waste.
+  appliesProduction Boolean        @default(true) @map("applies_production")
+  description       String?        @db.VarChar(255)
+  status            RecordStatus   @default(ACTIVE)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById       String?        @map("created_by") @db.Char(36)
+  updatedById       String?        @map("updated_by") @db.Char(36)
 
   findings QcDefect[]
+  waste    ProductionWaste[]
 
   @@map("defect_codes")
 }

@@ -73,6 +73,8 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("shopfloor", "Check In / Check Out", "shopfloor.output.record", "Check In (start work), record output and Check Out (end work)"),
   p("shopfloor", "Check In / Check Out", "shopfloor.wip.view", "View Check In / Check Out history and Work Order journeys"),
   p("shopfloor", "Check In / Check Out", "shopfloor.session.supervise", "Record output or Check Out on another operator's session"),
+  p("shopfloor", "Check In / Check Out", "shopfloor.output.correct", "Correct recorded output and waste (the original entry is kept)"),
+  p("shopfloor", "Check In / Check Out", "shopfloor.reject.approve", "Approve work to continue above a process's reject limit"),
   p("shopfloor", "Check In / Check Out", "shopfloor.machine.any", "Operate any machine without a category qualification"),
   p("shopfloor", "Check In / Check Out", "shopfloor.process.authorize", "Authorise partial transfer, split production and extra quantity"),
   p("shopfloor", "Machine Breakdown", "shopfloor.breakdown.report", "Report machine breakdown"),
@@ -99,6 +101,8 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("qc", "Shipping Label", "qc.label.template.manage", "Maintain label templates"),
   p("qc", "Defect Master", "qc.defect.view", "View the Defect Master"),
   p("qc", "Defect Master", "qc.defect.manage", "Maintain the Defect Master"),
+  p("qc", "Colour Standard Master", "qc.colour.view", "View the Colour Standard Master and check a colour reading"),
+  p("qc", "Colour Standard Master", "qc.colour.manage", "Maintain the Colour Standard Master (targets and tolerances)"),
 
   // Reports & dashboards (Phase 6)
   p("reports", "Reports", "reports.view", "View dashboards and reports"),
@@ -203,6 +207,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "qc.label.view",
       "qc.label.generate",
       "qc.defect.view",
+      "qc.colour.view",
     ],
   },
   {

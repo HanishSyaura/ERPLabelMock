@@ -66,7 +66,7 @@ export function DefectMasterPage() {
     { key: "name", header: "Defect", cell: (d) => d.name },
     { key: "cat", header: "Category", cell: (d) => DEFECT_CATEGORY_LABEL[d.category] },
     { key: "sev", header: "Severity", cell: (d) => <StatusBadge kind="severity" value={d.severity} /> },
-    { key: "for", header: "Used in", hideOnMobile: true, cell: (d) => [d.appliesIqc && "IQC", d.appliesOqc && "OQC"].filter(Boolean).join(" · ") },
+    { key: "for", header: "Used in", hideOnMobile: true, cell: (d) => [d.appliesIqc && "IQC", d.appliesOqc && "OQC", d.appliesProduction && "Production"].filter(Boolean).join(" · ") },
     { key: "found", header: "Findings", hideOnMobile: true, cell: (d) => <span className="tabular-nums">{d.findingCount}</span> },
     { key: "status", header: "Status", cell: (d) => <StatusBadge kind="record" value={d.status} /> },
     ...toggleCol<DefectCode>(manage, setToggling),
@@ -75,7 +75,7 @@ export function DefectMasterPage() {
     <>
       <PageHeader
         title="Defect Master"
-        description="Central defect codes for IQC and OQC. A critical defect always fails the inspection."
+        description="Central defect codes for IQC, OQC and production waste. A critical defect always fails the inspection."
         crumbs={[{ label: "Master Data" }, { label: "Defect Master" }]}
         actions={
           manage && (
@@ -111,6 +111,7 @@ function DefectDialog({ defect, onClose }: { defect: DefectCode | null; onClose:
     severity: defect?.severity ?? ("MAJOR" as Severity),
     appliesIqc: defect?.appliesIqc ?? true,
     appliesOqc: defect?.appliesOqc ?? true,
+    appliesProduction: defect?.appliesProduction ?? true,
     description: defect?.description ?? "",
   });
   const save = useQcMutation(() => {
@@ -164,6 +165,7 @@ function DefectDialog({ defect, onClose }: { defect: DefectCode | null; onClose:
         <div className="flex flex-wrap gap-6 sm:col-span-2">
           <Checkbox label="Used in IQC" checked={form.appliesIqc} onChange={(e) => setForm((f) => ({ ...f, appliesIqc: e.target.checked }))} />
           <Checkbox label="Used in OQC" checked={form.appliesOqc} onChange={(e) => setForm((f) => ({ ...f, appliesOqc: e.target.checked }))} />
+          <Checkbox label="Used in production" description="Operators choose it as the cause of running waste." checked={form.appliesProduction} onChange={(e) => setForm((f) => ({ ...f, appliesProduction: e.target.checked }))} />
         </div>
         {field("appliesIqc") && <p className="text-sm text-danger sm:col-span-2">{field("appliesIqc")}</p>}
         <Field label="Description" error={field("description")} className="sm:col-span-2">

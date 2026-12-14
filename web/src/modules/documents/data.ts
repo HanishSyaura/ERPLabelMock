@@ -2,6 +2,7 @@ import { statusLabel } from "@/components/status";
 import { api } from "@/lib/api";
 import { formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { fileUrl, thumbUrl, type FileInfo } from "@/modules/bom/api";
+import { groupQty, needParts } from "@/modules/bom/material-need";
 import type { ProductDetail } from "@/modules/bom/product-api";
 import type { PjoDetail, WoView } from "@/modules/planning/api";
 import type { MrsDetail } from "@/modules/planning/ops-api";
@@ -138,6 +139,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
               description: l.materialDescription,
               uom: l.uom,
               requested: n(l.requested),
+              calculated: l.calculated ? needParts(l.calculated) || `${groupQty(l.calculated.total)} net` : "—",
               issued: n(l.issued),
               additional: Number(l.additional) ? n(l.additional) : "",
               returned: Number(l.returned) ? n(l.returned) : "",
@@ -214,7 +216,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             kind: "table",
             rows: (c?.routine?.stepDetail ?? []).map((st) => {
               const d = s.processDetail?.find((x) => x.seq === st.seq);
-              return { seq: String(st.seq), process: st.process, setup: n(d?.setupMins), output: n(d?.outputPerPress), prints: n(d?.noOfPrint), speed: d?.speed != null ? `${d.speed} ${d.speedUom ?? ""}` : "—" };
+              return { seq: String(st.seq), process: st.process, setup: n(d?.setupMins), output: n(d?.outputPerPress), prints: n(d?.noOfPrint), speed: d?.speed != null ? `${d.speed} ${d.speedUom ?? ""}` : "—", setupWaste: n(d?.setupWasteM), runningWaste: d?.runningWastePct != null ? `${d.runningWastePct}%` : "—" };
             }),
           },
           requirements: text(s.customerRequirements),

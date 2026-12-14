@@ -32,7 +32,7 @@ Run typecheck, test and build before declaring work done.
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
   Part Master, Part Group Master, Part Category Master, Die Cut Master,
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
-  Master. Part Master is the `materials` table (Son Codes / MRS use it);
+  Master, Inspection Template, Colour Standard Master. Part Master is the `materials` table (Son Codes / MRS use it);
   a part's category kind decides its spec fields (`PART_KIND_FIELDS`,
   web/src/modules/master-data/api.ts). Die rules (repeat from 1/8" CP gear
   teeth, labels around fit the repeat) live in `die-cuts.routes.ts`. Old paths redirect in the router.
@@ -56,6 +56,30 @@ Run typecheck, test and build before declaring work done.
   in `server/src/modules/bom/qpa.ts` and returned with its formula text – never
   re-implement it in the web. Location Qty / reorder / DO hold are manual until
   the WMS integration. `requireIqc` blocks issuing lots without a passed IQC.
+- **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
+  only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
+  with the formula; a unit with missing data is null and says what it needs –
+  never guess or re-implement it in the web (`ConversionPanel` shows it).
+  `GET …/conversion?qty=&unit=&sonCode=` on a Master Card revision and on a Job
+  Order (uses the card frozen on its order). Results are not rounded; the
+  caller rounds. Metres = full web before slitting. `server/tests/conversion.test.ts`.
+- **Waste allowance and MRS need (2026-12-14):** material need = net (QPA × labels) +
+  setup + running, only in `server/src/modules/bom/requirement.ts`
+  (`cardRequirement()`), returned with the formula – never in the web. Allowance per
+  process in `processDetail` (`setupWasteM`, `runningWastePct`); `bomDetail.usedFromSeq`
+  = process a part is first used in (its waste counts from there; unset: web parts from
+  the first process, others none). No allowance = QPA × quantity, as before. The MRS
+  template suggests need less already requested, from the card frozen on the order; the
+  calculation is kept on `mrs_lines.calc_*`. Missing data gives no total, never a guess.
+  `server/tests/waste-allowance.test.ts`.
+- **Colour standards (2026-12-14):** ΔE2000 only in
+  `server/src/modules/masterdata/colour.ts` (`compareColour()`, checked against the
+  published test pairs) – never in the web. The L*a*b* target, its measurement
+  conditions, substrate and tolerance are a `colour_standard_revisions` row
+  (append-only, triggers); a change = new revision with a reason; refer to a revision
+  id, never only to the standard. No tolerance = ΔE without pass / fail; none is
+  shipped. Swatches (`screenPreview()`) are approximate, never a reference.
+  `server/tests/colour-standards.test.ts`.
 - **QC (Phase 5, `server/src/modules/qc`):** rules live in
   `inspection.service.ts` (Check In = QC hold, Check Out = results; FAIL when a
   check fails, any reject, or a CRITICAL defect; dispositions by
@@ -134,6 +158,31 @@ Run typecheck, test and build before declaring work done.
   `idempotent()` (client transaction id), use `SHOPFLOOR_TX` (READ COMMITTED),
   lock machine row then route-step row. Eligibility rules live in
   `workOrderEligibility()` (used by scans and Check In – keep them one).
+  **Waste (2026-12-14, `waste.ts`):** the API takes `waste[]` lines (type, qty,
+  unit, defect, remark), never a bare reject: reject = sum of the lines. Types:
+  SETUP, RUNNING (defect required), SPLICE, ROLL_END = reject; MATRIX, TRIM =
+  planned, never reject. Other units convert through the order's Master Card,
+  pieces rounded up. `production_waste` is append-only; rejects older than it
+  show "cause not recorded". Defects offered = `applies_production`.
+  `server/tests/waste.test.ts`.
+  **Output corrections (2026-12-14, `correction.ts`):** `shopfloor.output.correct`,
+  reason required. Never edit an entry: `correctOutput()` writes a REVERSAL row
+  (exact negative, waste too) and a CORRECTION row, both at the entry's own
+  machine, operator and `recordedAt`; who / when / why is in
+  `production_corrections`. An entry is corrected once (correct its replacement
+  next). Refused below what the next process used or OQC was offered, above the
+  authorised quantity, or on a closed Job Order. Sum the rows for quantities;
+  use `STANDING` / `isStanding` (`state.ts`) to list or count entries. Check Out
+  and breakdown send `recordedGood`, refused when corrected meanwhile.
+  `server/tests/correction.test.ts`.
+  **Reject limits (2026-12-14, `reject-limit.ts`):** per process
+  (`rejectWarnPct`, `rejectApprovalPct`, both optional, none shipped). Output is
+  never refused for its reject. Above the approval limit (HOLD) there is no new
+  Check In on the step or the next one and no Job Order completion until
+  `shopfloor.reject.approve` approves up to a higher % with a reason
+  (`reject_approvals`, append-only; latest on `approvedRejectPct`). Reject % is
+  computed only in `rejectStatus()`: base = larger of target and good + reject
+  while open, good + reject once completed. `server/tests/reject-limit.test.ts`.
   Status families are separate (`state.ts`): machine, session, Job Order –
   never mix them; Job Orders are never completed automatically. Quantity rules
   only in `processQuantities()` / `checkAddition()`. Output rows are

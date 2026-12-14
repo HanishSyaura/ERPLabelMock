@@ -4,6 +4,7 @@ import { nextNumber } from "../../lib/numbering";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
+import { cardRequirement } from "../bom/product.service";
 import type { Actor } from "./orders.service";
 
 /**
@@ -14,6 +15,9 @@ import type { Actor } from "./orders.service";
  *
  * Rules (defaults until the factory confirms otherwise, see DEVELOPMENT_PLAN):
  * - MRS lines come only from the BOM revision frozen on the released PJO.
+ * - The suggested request is what the Master Card frozen on the PJO calculates
+ *   (net + setup + running waste, bom/requirement.ts) less what is already
+ *   requested; the planner may change it. The calculation is kept on the line.
  * - Normal issue is limited to the requested quantity. Anything more is an
  *   Additional Issue with a reason, allowed once the request is fully issued.
  * - Return, reject and scrap can't exceed what is still out on the line
@@ -45,6 +49,10 @@ export function lineView(l: MrsLine & { sonCode?: { sonCode: string } | null }) 
     materialDescription: l.materialDescription,
     uom: l.uom,
     requested: q(l.requestedQty),
+    /** Calculated need of the whole Job Order when the MRS was raised; null = entered by hand. */
+    calculated: l.calcNetQty && l.calcSetupQty && l.calcRunningQty
+      ? { net: q(l.calcNetQty), setup: q(l.calcSetupQty), running: q(l.calcRunningQty), total: q(D(l.calcNetQty).plus(D(l.calcSetupQty)).plus(D(l.calcRunningQty))) }
+      : null,
     issued: q(l.issuedQty),
     additional: q(l.additionalQty),
     returned: q(l.returnedQty),
@@ -55,6 +63,10 @@ export function lineView(l: MrsLine & { sonCode?: { sonCode: string } | null }) 
   };
 }
 
+/** Calculated material of a Job Order from the Master Card frozen on its order. */
+const requirementOf = (db: DbOrTx, wo: { quantity: Prisma.Decimal; uom: string; pjo: { masterCardRevisionId: string | null } }) =>
+  wo.pjo.masterCardRevisionId ? cardRequirement(db, wo.pjo.masterCardRevisionId, { qty: wo.quantity, uom: wo.uom }) : Promise.resolve(null);
+
 /** BOM lines a new MRS can request for a Job Order, with what earlier MRS already requested. */
 export async function mrsTemplate(db: DbOrTx, workOrderId: string) {
   const wo = await db.workOrder.findUnique({
@@ -64,20 +76,31 @@ export async function mrsTemplate(db: DbOrTx, workOrderId: string) {
   if (!wo) throw errors.notFound("Job Order");
   const requested = await db.mrsLine.groupBy({ by: ["sonCodeId"], where: { mrs: { workOrderId, status: { not: "CANCELLED" } } }, _sum: { requestedQty: true } });
   const already = new Map(requested.map((r) => [r.sonCodeId, D(r._sum.requestedQty)]));
+  const need = await requirementOf(db, wo);
+  const needOf = new Map(need?.lines.map((l) => [l.sonCode, l]) ?? []);
   return {
     workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: q(wo.quantity), uom: wo.uom },
     pjo: { id: wo.pjo.id, pjoNo: wo.pjo.pjoNo, status: wo.pjo.status, componentRevision: wo.pjo.componentRevision?.revisionNo ?? null },
+    /** Master Card the need was calculated from; null = this order has no Master Card. */
+    requirement: need ? { masterCard: need.masterCard, labels: need.labels, allowance: need.allowance } : null,
     lines:
-      wo.pjo.componentRevision?.lines.map((l) => ({
-        sonCodeId: l.sonCodeId,
-        sonCode: l.sonCode.sonCode,
-        materialId: l.materialId,
-        materialCode: l.materialCode,
-        materialDescription: l.materialDescription,
-        bomQty: l.quantity ? q(l.quantity) : null,
-        uom: l.uom ?? l.material.uom,
-        alreadyRequested: q(already.get(l.sonCodeId) ?? ZERO),
-      })) ?? [],
+      wo.pjo.componentRevision?.lines.map((l) => {
+        const n = needOf.get(l.sonCode.sonCode);
+        const requestedSoFar = already.get(l.sonCodeId) ?? ZERO;
+        return {
+          sonCodeId: l.sonCodeId,
+          sonCode: l.sonCode.sonCode,
+          materialId: l.materialId,
+          materialCode: l.materialCode,
+          materialDescription: l.materialDescription,
+          bomQty: l.quantity ? q(l.quantity) : null,
+          uom: l.uom ?? l.material.uom,
+          alreadyRequested: q(requestedSoFar),
+          need: n ? { qpaSource: n.qpaSource, net: n.net, setup: n.setup, running: n.running, total: n.total, formula: n.formula, missing: n.missing } : null,
+          /** What is still to request; null = can't be calculated, enter it by hand. */
+          suggestedQty: n?.total ? q(maxQ(D(n.total).minus(requestedSoFar), ZERO)) : null,
+        };
+      }) ?? [],
   };
 }
 
@@ -91,7 +114,7 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
   await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${input.workOrderId} FOR UPDATE`;
   const wo = await tx.workOrder.findUnique({
     where: { id: input.workOrderId },
-    include: { pjo: { include: { componentRevision: { include: { lines: { include: { material: true } } } } } } },
+    include: { pjo: { include: { componentRevision: { include: { lines: { include: { material: true, sonCode: { select: { sonCode: true } } } } } } } } },
   });
   if (!wo) throw errors.notFound("Job Order");
   if (!ACTIVE_WO.includes(wo.status)) throw errors.rule("WO_NOT_ACTIVE", `${wo.woNo} is ${wo.status.toLowerCase().replace(/_/g, " ")}; material can't be requested for it.`);
@@ -106,6 +129,7 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
     if (seen.has(l.sonCodeId)) throw errors.validation([{ path: `lines.${i}.sonCodeId`, message: "Each Son Code once per MRS" }]);
     seen.add(l.sonCodeId);
   });
+  const needOf = new Map((await requirementOf(tx, wo))?.lines.map((l) => [l.sonCode, l]) ?? []);
   const mrsNo = await nextNumber(tx, "MRS", now);
   const mrs = await tx.materialRequisition.create({
     data: {
@@ -117,6 +141,7 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
       lines: {
         create: input.lines.map((l, i) => {
           const b = bySon.get(l.sonCodeId)!;
+          const n = needOf.get(b.sonCode.sonCode);
           return {
             lineNo: i + 1,
             sonCodeId: b.sonCodeId,
@@ -125,6 +150,7 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
             materialDescription: b.materialDescription,
             uom: b.uom ?? b.material.uom,
             requestedQty: D(l.requestedQty),
+            ...(n?.total ? { calcNetQty: n.net, calcSetupQty: n.setup, calcRunningQty: n.running } : {}),
           };
         }),
       },

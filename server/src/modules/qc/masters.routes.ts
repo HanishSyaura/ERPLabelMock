@@ -59,6 +59,8 @@ const defectSchema = z.object({
   severity: z.enum(["MINOR", "MAJOR", "CRITICAL"]).default("MAJOR"),
   appliesIqc: z.boolean().default(true),
   appliesOqc: z.boolean().default(true),
+  /** Offered on the handheld as the cause of running waste. */
+  appliesProduction: z.boolean().default(true),
   description: text(255),
 });
 const inspTemplateSchema = z.object({
@@ -95,7 +97,7 @@ export function qcMasterRoutes(deps: Deps) {
   r.post("/defects", requirePermission("qc.defect.manage"), async (req, res) => {
     const user = requireUser(req);
     const input = body(req, defectSchema);
-    if (!input.appliesIqc && !input.appliesOqc) throw errors.validation([{ path: "appliesIqc", message: "Choose IQC, OQC or both" }]);
+    if (!input.appliesIqc && !input.appliesOqc && !input.appliesProduction) throw errors.validation([{ path: "appliesIqc", message: "Choose IQC, OQC or production" }]);
     const row = await db.$transaction(async (tx) => {
       if (await tx.defectCode.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This defect code already exists" }]);
       const d = await tx.defectCode.create({ data: { ...input, createdById: user.id, updatedById: user.id } });
@@ -111,7 +113,7 @@ export function qcMasterRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       const before = await tx.defectCode.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Defect");
-      if ((input.appliesIqc ?? before.appliesIqc) === false && (input.appliesOqc ?? before.appliesOqc) === false) throw errors.validation([{ path: "appliesIqc", message: "Choose IQC, OQC or both" }]);
+      if ((input.appliesIqc ?? before.appliesIqc) === false && (input.appliesOqc ?? before.appliesOqc) === false && (input.appliesProduction ?? before.appliesProduction) === false) throw errors.validation([{ path: "appliesIqc", message: "Choose IQC, OQC or production" }]);
       const change = diff(before, input);
       if (!change.changed) return before;
       const d = await tx.defectCode.update({ where: { id }, data: { ...input, updatedById: user.id } });

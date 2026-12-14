@@ -34,6 +34,7 @@ export interface DefectCode {
   severity: Severity;
   appliesIqc: boolean;
   appliesOqc: boolean;
+  appliesProduction: boolean;
   description: string | null;
   status: "ACTIVE" | "INACTIVE";
   findingCount: number;

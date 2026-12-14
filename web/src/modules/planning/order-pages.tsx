@@ -1,18 +1,21 @@
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Barcode, BarcodePrintDialog } from "@/components/barcode";
 import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Select } from "@/components/ui";
 import { api } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
-import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
+import { ConversionPanel } from "@/modules/bom/conversion-panel";
+import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
 import { PjoCompletionCard } from "./completion-pages";
+import { ApproveRejectDialog } from "./approve-reject-dialog";
+import { CorrectOutputDialog } from "./correct-output-dialog";
 import { AuthorizeDialog, ChangeMachineDialog, JobOrderDialog } from "./order-dialogs";
 
 function useListParams() {
@@ -382,7 +385,7 @@ export function JobOrderListPage() {
   );
 }
 
-type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess };
+type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess } | { kind: "reject"; step: WoProcess };
 
 export function JobOrderDetailPage() {
   const { id = "" } = useParams();
@@ -395,7 +398,7 @@ export function JobOrderDetailPage() {
 function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "journey" ? "journey" : "route";
+  const tab = params.get("tab") === "journey" ? "journey" : params.get("tab") === "conversion" ? "conversion" : "route";
   const [dialog, setDialog] = useState<WoDialog | null>(null);
   const close = () => (setDialog(null), refetch());
   const workable = ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.status);
@@ -477,9 +480,12 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         tabs={[
           { id: "route", label: "Process route & quantities" },
           { id: "journey", label: "Production journey" },
+          { id: "conversion", label: "Unit conversion" },
         ]}
       />
-      {tab === "route" ? (
+      {tab === "conversion" ? (
+        <ConversionPanel path={`/planning/work-orders/${wo.id}/conversion`} initialQty={wo.quantity} uom={wo.uom} />
+      ) : tab === "route" ? (
         <div className="space-y-2">
           {wo.processes.map((p) => (
             <RouteStep
@@ -487,6 +493,8 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
               step={p}
               uom={wo.uom}
               current={p.seq === wo.currentSeq}
+              open={workable || wo.status === "ON_HOLD"}
+              onApproveReject={can("shopfloor.reject.approve") ? () => setDialog({ kind: "reject", step: p }) : undefined}
               onAuthorize={workable && can("shopfloor.process.authorize") ? () => setDialog({ kind: "authorize", step: p }) : undefined}
               onChange={
                 (workable || wo.status === "ON_HOLD") && !!p.assignedMachine && p.status !== "COMPLETED" && p.status !== "RUNNING" && !p.pendingMachineChange && (can("shopfloor.machine.change") || can("shopfloor.machine.change.approve"))
@@ -502,6 +510,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
 
       {dialog?.kind === "edit" && <JobOrderDialog wo={wo} onClose={close} />}
       {dialog?.kind === "authorize" && <AuthorizeDialog step={dialog.step} onClose={close} />}
+      {dialog?.kind === "reject" && <ApproveRejectDialog step={dialog.step} uom={wo.uom} onClose={close} />}
       {dialog?.kind === "change" && <ChangeMachineDialog step={dialog.step} canApprove={can("shopfloor.machine.change.approve")} onClose={close} />}
       {dialog?.kind === "barcode" && (
         <BarcodePrintDialog title={`Job Order barcode – ${wo.woNo}`} onClose={() => setDialog(null)}>
@@ -552,8 +561,10 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
   );
 }
 
-function RouteStep({ step, uom, current, onAuthorize, onChange }: { step: WoProcess; uom: string; current: boolean; onAuthorize?: () => void; onChange?: () => void }) {
+function RouteStep({ step, uom, current, open, onAuthorize, onChange, onApproveReject }: { step: WoProcess; uom: string; current: boolean; open: boolean; onAuthorize?: () => void; onChange?: () => void; onApproveReject?: () => void }) {
   const qty = step.quantities;
+  const reject = step.rejectLimit;
+  const made = Number(qty.good) + Number(qty.reject) > 0;
   const pct = Number(qty.target) ? Math.min(100, Math.round((Number(qty.good) / Number(qty.target)) * 100)) : 0;
   return (
     <div className={`rounded-lg border bg-surface p-3 ${current ? "border-primary/50" : "border-line"}`}>
@@ -594,10 +605,33 @@ function RouteStep({ step, uom, current, onAuthorize, onChange }: { step: WoProc
             <p className="text-[11px] text-muted uppercase">{label}</p>
             <p className="font-semibold tabular-nums">
               {v} {v !== "—" ? <span className="text-xs font-normal text-muted">{uom}</span> : null}
+              {label === "Reject" && made && <span className={`text-xs font-normal ${open && reject.level === "HOLD" ? "text-danger" : reject.level === "WARN" ? "text-warning" : "text-muted"}`}> ({reject.pct}%)</span>}
             </p>
           </div>
         ))}
       </div>
+      {open && reject.level === "HOLD" && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">
+          <p className="min-w-0 flex-1 basis-64">
+            Reject {reject.pct}% is above the {Number(reject.approvedPct) > Number(reject.approvalPct) ? `approved ${reject.approvedPct}%` : `${reject.approvalPct}% limit`}. No new Check In on this process or the next one until a supervisor approves it.
+          </p>
+          {onApproveReject && (
+            <Button size="sm" onClick={onApproveReject}>
+              Approve reject
+            </Button>
+          )}
+        </div>
+      )}
+      {open && reject.level === "WARN" && (
+        <p className="mt-2 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning">
+          Reject {reject.pct}% is above the {reject.warnPct}% warning.{reject.approvalPct ? ` Above ${reject.approvalPct}% it needs a supervisor's approval.` : ""}
+        </p>
+      )}
+      {reject.level === "APPROVED" && (
+        <p className="mt-2 text-xs text-muted">
+          Reject approved up to {reject.approvedPct}% (limit {reject.approvalPct}%). Reason in Production journey.
+        </p>
+      )}
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-neutral-soft" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${step.process.name} progress`}>
         <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
       </div>
@@ -605,8 +639,79 @@ function RouteStep({ step, uom, current, onAuthorize, onChange }: { step: WoProc
   );
 }
 
+const PLANNED_WASTE = ["MATRIX", "TRIM"];
+
+/** What a session lost, by type and cause. */
+function WasteList({ session, uom }: { session: Journey["sessions"][number]; uom: string }) {
+  return (
+    <ul className="space-y-1 rounded-md bg-surface-2 px-3 py-2 text-xs" aria-label={`Waste of ${session.sessionNo}`}>
+      {session.waste.map((x) => {
+        const planned = PLANNED_WASTE.includes(x.type);
+        return (
+          <li key={x.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="w-16 shrink-0 font-semibold">{humanize(x.type)}</span>
+            <span className="tabular-nums">{planned ? `${x.qty} ${x.unit}` : `${x.rejectQty} ${uom}`}</span>
+            {planned && <span className="text-muted">planned, not a reject</span>}
+            {x.defect && (
+              <span>
+                {x.defect.code} – {x.defect.name}
+              </span>
+            )}
+            {x.formula && <span className="text-muted">measured {x.qty} {x.unit}: {x.formula}</span>}
+            {x.remark && <span className="text-muted">“{x.remark}”</span>}
+          </li>
+        );
+      })}
+      {Number(session.unexplainedReject) > 0 && (
+        <li className="text-warning">
+          {session.unexplainedReject} {uom} reject: cause not recorded
+        </li>
+      )}
+    </ul>
+  );
+}
+
+const ENTRY_KIND: Record<OutputEntry["kind"], string> = { INTERIM: "Record output", CHECKOUT: "Check Out", BREAKDOWN: "Breakdown", CORRECTION: "Correction" };
+
+/** A session's recorded entries, with what was corrected and why. */
+function EntryList({ session, uom, onCorrect }: { session: Journey["sessions"][number]; uom: string; onCorrect?: (e: OutputEntry) => void }) {
+  const corrected = session.entries.filter((e) => e.correction).length;
+  return (
+    <details className="text-xs" open={corrected > 0 || undefined}>
+      <summary className="w-fit cursor-pointer rounded py-1 text-muted hover:text-text">
+        {session.entries.length} output {session.entries.length === 1 ? "entry" : "entries"}
+        {corrected > 0 ? `, ${corrected} corrected` : ""}
+      </summary>
+      <ul className="mt-1 divide-y divide-line rounded-md border border-line" aria-label={`Output entries of ${session.sessionNo}`}>
+        {session.entries.map((e) => (
+          <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+            <span className="whitespace-nowrap text-muted">{formatDateTime(e.recordedAt)}</span>
+            <span className="w-24 shrink-0">{ENTRY_KIND[e.kind]}</span>
+            <span className={`tabular-nums ${e.correction ? "text-muted line-through" : "font-semibold"}`}>
+              {e.goodQty} good / {e.rejectQty} reject {uom}
+            </span>
+            {e.correction && (
+              <span className="min-w-0 flex-1 basis-64">
+                {Number(e.correction.goodQty) || Number(e.correction.rejectQty) ? `Corrected to ${e.correction.goodQty} good / ${e.correction.rejectQty} reject` : "Cancelled"} by {e.correction.by ?? "—"}, {formatDateTime(e.correction.at)} <span className="text-muted">“{e.correction.reason}”</span>
+              </span>
+            )}
+            {!e.correction && onCorrect && (
+              <Button size="sm" className="ml-auto" onClick={() => onCorrect(e)} aria-label={`Correct ${e.goodQty} good / ${e.rejectQty} reject`}>
+                Correct
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function JourneyView({ wo }: { wo: WoView }) {
   const j = useJourney(wo.id);
+  const { can } = useAuth();
+  const [correcting, setCorrecting] = useState<{ entry: OutputEntry; sessionNo: string; process: string } | null>(null);
+  const canCorrect = can("shopfloor.output.correct") && ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"].includes(wo.status);
   if (j.isPending) return <LoadingState />;
   if (j.error) return <ErrorState error={j.error} onRetry={() => void j.refetch()} />;
   if (!j.data.sessions.length && !j.data.machineChanges.length) return <p className="py-8 text-center text-sm text-muted">No production yet.</p>;
@@ -616,6 +721,7 @@ function JourneyView({ wo }: { wo: WoView }) {
         const sessions = j.data.sessions.filter((s) => s.woProcessId === p.id);
         const changes = j.data.machineChanges.filter((c) => c.woProcessId === p.id);
         const breakdowns = j.data.breakdowns.filter((b) => b.woProcessId === p.id);
+        const approvals = j.data.rejectApprovals.filter((x) => x.woProcessId === p.id);
         if (!sessions.length && !changes.length) return null;
         return (
           <Card key={p.id} title={`${p.seq}. ${p.process.name}`}>
@@ -635,28 +741,43 @@ function JourneyView({ wo }: { wo: WoView }) {
                 </thead>
                 <tbody className="divide-y divide-line">
                   {sessions.map((s) => (
-                    <tr key={s.id}>
-                      <td className="px-4 py-2 font-medium whitespace-nowrap">{s.sessionNo}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{s.machine.code}</td>
-                      <td className="px-3 py-2">{s.operator}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(s.checkInAt)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(s.checkOutAt)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{s.goodQty}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{s.rejectQty}</td>
-                      <td className="px-3 py-2">
-                        <StatusBadge kind="session" value={s.status} /> <span className="text-xs text-muted">{s.checkOutType ? checkoutLabel(s.checkOutType) : ""}</span>
-                        {s.remarks && <span className="block text-xs text-muted">“{s.remarks}”</span>}
-                      </td>
-                    </tr>
+                    <Fragment key={s.id}>
+                      <tr>
+                        <td className="px-4 py-2 font-medium whitespace-nowrap">{s.sessionNo}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{s.machine.code}</td>
+                        <td className="px-3 py-2">{s.operator}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(s.checkInAt)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(s.checkOutAt)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{s.goodQty}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{s.rejectQty}</td>
+                        <td className="px-3 py-2">
+                          <StatusBadge kind="session" value={s.status} /> <span className="text-xs text-muted">{s.checkOutType ? checkoutLabel(s.checkOutType) : ""}</span>
+                          {s.remarks && <span className="block text-xs text-muted">“{s.remarks}”</span>}
+                        </td>
+                      </tr>
+                      {s.entries.length > 0 && (
+                        <tr className="!border-t-0">
+                          <td colSpan={8} className="space-y-1 px-4 pb-3">
+                            {(s.waste.length > 0 || Number(s.unexplainedReject) > 0) && <WasteList session={s} uom={wo.uom} />}
+                            <EntryList session={s} uom={wo.uom} onCorrect={canCorrect ? (entry) => setCorrecting({ entry, sessionNo: s.sessionNo, process: p.process.name }) : undefined} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
-            {(changes.length > 0 || breakdowns.length > 0) && (
+            {(changes.length > 0 || breakdowns.length > 0 || approvals.length > 0) && (
               <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
                 {breakdowns.map((b) => (
                   <li key={b.id}>
                     <Badge tone="danger">Breakdown</Badge> {b.breakdownNo} on {b.machine.code} · {b.reason.replace(/_/g, " ").toLowerCase()} · {formatDateTime(b.reportedAt)} by {b.reportedBy} · <StatusBadge kind="breakdown" value={b.status} />
+                  </li>
+                ))}
+                {approvals.map((x) => (
+                  <li key={x.id}>
+                    <Badge tone="warning">Reject approved</Badge> up to {x.maxPct}% (limit {x.limitPct}%) at {x.rejectQty} reject / {x.goodQty} good, {x.pct}% · “{x.reason}” · {x.by ?? "—"}, {formatDateTime(x.at)}
                   </li>
                 ))}
                 {changes.map((c) => (
@@ -670,6 +791,7 @@ function JourneyView({ wo }: { wo: WoView }) {
           </Card>
         );
       })}
+      {correcting && <CorrectOutputDialog wo={wo} {...correcting} onClose={() => setCorrecting(null)} />}
     </div>
   );
 }

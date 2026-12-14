@@ -12,6 +12,7 @@ import { bomRoutes } from "./modules/bom/bom.routes";
 import { productRoutes } from "./modules/bom/product.routes";
 import { bomFileRoutes } from "./modules/bom/files.routes";
 import { materialRoutes } from "./modules/bom/materials.routes";
+import { colourStandardRoutes } from "./modules/masterdata/colour-standards.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
 import { partTaxonomyRoutes } from "./modules/masterdata/parts.routes";
 import { qcMasterRoutes } from "./modules/qc/masters.routes";
@@ -87,6 +88,7 @@ export function createApp(deps: Deps) {
     ["/materials", materialRoutes(deps)],
     ["/parts", partTaxonomyRoutes(deps)],
     ["/die-cuts", dieCutRoutes(deps)],
+    ["/colour-standards", colourStandardRoutes(deps)],
     ["/products", productRoutes(deps)],
     ["/planning", planningMasterRoutes(deps)],
     ["/planning", orderRoutes(deps)],

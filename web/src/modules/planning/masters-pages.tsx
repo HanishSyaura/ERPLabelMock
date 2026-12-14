@@ -30,6 +30,13 @@ export function ProcessPage() {
     { key: "name", header: "Process Name", cell: (p) => p.name },
     { key: "desc", header: "Description", hideOnMobile: true, cell: (p) => p.description ?? <span className="text-muted">—</span> },
     { key: "cats", header: "Machine categories", hideOnMobile: true, cell: (p) => p.categoryCount },
+    {
+      key: "reject",
+      header: "Reject limit",
+      hideOnMobile: true,
+      className: "tabular-nums",
+      cell: (p) => [p.rejectWarnPct && `Warn ${p.rejectWarnPct}%`, p.rejectApprovalPct && `Approve ${p.rejectApprovalPct}%`].filter(Boolean).join(" · ") || <span className="text-muted">Not set</span>,
+    },
     { key: "status", header: "Status", cell: (p) => <StatusBadge kind="record" value={p.status} /> },
     ...(manage
       ? [
@@ -64,13 +71,13 @@ const Empty = ({ text }: { text: string }) => <p className="px-4 py-12 text-cent
 
 function ProcessDialog({ process, onClose }: { process: Process | null; onClose: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0) });
+  const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "" });
   const { field, handle } = useFormError();
-  const save = usePlanningMutation(() =>
-    process
-      ? api.patch(`/planning/processes/${process.id}`, { name: form.name, description: form.description, sequence: Number(form.sequence) || 0 })
-      : api.post("/planning/processes", { ...form, sequence: Number(form.sequence) || 0 }),
-  );
+  const save = usePlanningMutation(() => {
+    const { code, ...rest } = form;
+    const payload = { ...rest, sequence: Number(form.sequence) || 0, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
+    return process ? api.patch(`/planning/processes/${process.id}`, payload) : api.post("/planning/processes", { ...payload, code });
+  });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, { onSuccess: () => (toast.success("Process saved."), onClose()), onError: handle });
@@ -87,6 +94,18 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           {(p) => <Input {...p} inputMode="numeric" value={form.sequence} onChange={set("sequence")} />}
         </Field>
         <Field label="Description" className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
+        <fieldset className="grid gap-4 border-t border-line pt-4 sm:col-span-2 sm:grid-cols-2">
+          <legend className="float-left mb-1 w-full text-sm font-medium sm:col-span-2">Reject limit</legend>
+          <p className="clear-both text-xs text-muted sm:col-span-2">
+            Includes set-up waste. Measured against the Job Order target while the process runs, and against everything it made once completed. A change applies to open Job Orders at once. Empty means no limit.
+          </p>
+          <Field label="Warn above (%)" error={field("rejectWarnPct")} hint="Shows a warning; work continues">
+            {(p) => <Input {...p} inputMode="decimal" value={form.rejectWarnPct} onChange={set("rejectWarnPct")} />}
+          </Field>
+          <Field label="Supervisor approval above (%)" error={field("rejectApprovalPct")} hint="No new Check In until approved">
+            {(p) => <Input {...p} inputMode="decimal" value={form.rejectApprovalPct} onChange={set("rejectApprovalPct")} />}
+          </Field>
+        </fieldset>
       </form>
     </Dialog>
   );

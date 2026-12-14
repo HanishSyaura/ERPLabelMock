@@ -1,7 +1,7 @@
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
@@ -12,6 +12,7 @@ import { newTxnId, useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
+import { allowanceText, BOM_QTY_WARNING, groupQty, needParts, type MaterialNeed } from "@/modules/bom/material-need";
 import { useMachines, usePlanningMutation, type WoRow } from "./api";
 import {
   MOVEMENT_LABEL,
@@ -289,9 +290,15 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState("");
   const [wo, setWo] = useState<WoRow | null>(null);
   const jobs = useQuery({ queryKey: ["planning", "wos", "mrs-pick", q], queryFn: () => api.list<WoRow>(`/planning/work-orders${qs({ q, pageSize: 8 })}`) });
-  const template = useQuery({ queryKey: ["planning", "mrs-template", wo?.id], queryFn: () => api.get<MrsTemplate>(`/material/work-orders/${wo!.id}/mrs-template`), enabled: !!wo });
+  const template = useQuery({ queryKey: ["planning", "mrs-template", wo?.id], queryFn: () => api.get<MrsTemplate>(`/material/work-orders/${wo!.id}/mrs-template`), enabled: !!wo, gcTime: 0 });
   const [qty, setQty] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState("");
+  // Start once per Job Order from what the Master Card calculates; a later refetch must not undo the planner's changes.
+  useEffect(() => {
+    if (template.data) setQty(Object.fromEntries(template.data.lines.filter((l) => Number(l.suggestedQty) > 0 && l.need?.qpaSource !== "BOM").map((l) => [l.sonCodeId, l.suggestedQty!])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [template.data?.workOrder.id]);
+  const need = template.data?.requirement;
   const { field, handle } = useFormError();
   const lines = Object.entries(qty)
     .filter(([, v]) => v.trim() !== "")
@@ -366,8 +373,9 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                           {l.sonCode} · {l.materialCode}
                         </p>
                         <p className="text-xs text-muted">
-                          {l.materialDescription} · BOM qty {l.bomQty ?? "—"} · already requested {l.alreadyRequested}
+                          {l.materialDescription} · {need ? "" : `BOM qty ${l.bomQty ?? "—"} · `}already requested {l.alreadyRequested}
                         </p>
+                        {l.need && <NeedText need={l.need} uom={l.uom} />}
                       </div>
                       <div className="flex items-center gap-2">
                         <Input inputMode="decimal" placeholder="Request" value={qty[l.sonCodeId] ?? ""} onChange={(e) => setQty((s) => ({ ...s, [l.sonCodeId]: e.target.value }))} aria-label={`Request ${l.materialCode}`} aria-invalid={!!field(`lines.${i}.requestedQty`)} />
@@ -380,7 +388,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                   <thead className="bg-surface-2 text-xs text-muted">
                     <tr>
                       <th className="px-2 py-1.5">Son Code / material</th>
-                      <th className="px-2 py-1.5 text-right">BOM qty</th>
+                      <th className="px-2 py-1.5 text-right">{need ? "Needed" : "BOM qty"}</th>
                       <th className="px-2 py-1.5 text-right">Already requested</th>
                       <th className="px-2 py-1.5">Request</th>
                     </tr>
@@ -394,7 +402,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                           </p>
                           <p className="text-xs text-muted">{l.materialDescription}</p>
                         </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.bomQty ?? "—"}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{need ? <NeedText need={l.need} uom={l.uom} /> : (l.bomQty ?? "—")}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{l.alreadyRequested}</td>
                         <td className="px-2 py-1.5">
                           <div className="flex items-center gap-1">
@@ -406,7 +414,11 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                     ))}
                   </tbody>
                 </table>
-                <p className="px-2 py-1.5 text-xs text-muted">The BOM quantity basis (per label, per 1,000 or per order) is not confirmed yet, so the request is entered by the planner.</p>
+                <p className="border-t border-line px-2 py-1.5 text-xs text-muted">
+                  {!need
+                    ? "This order has no Master Card to calculate from. The BOM quantity basis (per label, per 1,000 or per order) is not confirmed yet, so the request is entered by the planner."
+                    : `Needed = QPA × quantity from Master Card Rev ${String(need.masterCard.revisionNo).padStart(2, "0")}${need.allowance.length ? ` + waste allowance (${allowanceText(need.allowance)})` : "; the card has no waste allowance"}. The request starts at what is needed less what is already requested.`}
+                </p>
               </div>
             )}
             {field("lines") && <p className="text-xs text-danger">{field("lines")}</p>}
@@ -417,6 +429,25 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
     </Dialog>
   );
 }
+
+/** What a Son Code needs, or why it can't be calculated. */
+function NeedText({ need, uom }: { need: MaterialNeed | null; uom: string }) {
+  if (!need) return <>—</>;
+  if (need.total === null) return <p className="text-xs text-warning">{need.formula}. Enter the request by hand.</p>;
+  const parts = needParts(need);
+  return (
+    <div title={need.formula}>
+      <p className="text-sm font-medium tabular-nums">
+        {groupQty(need.total)} <span className="text-xs font-normal text-muted">{uom}</span>
+      </p>
+      {parts && <p className="text-xs text-muted tabular-nums">{parts}</p>}
+      {need.qpaSource === "BOM" && <p className="text-xs text-warning">{BOM_QTY_WARNING}</p>}
+    </div>
+  );
+}
+
+/** Calculation kept on an MRS line, for the whole Job Order. */
+const calculatedText = (c: MrsLineView["calculated"]) => (c ? `Needed ${groupQty(c.total)}${needParts(c) ? ` = ${needParts(c)}` : ""}` : "");
 
 export function MrsListPage() {
   const { can } = useAuth();
@@ -567,6 +598,7 @@ export function MrsDetailPage() {
                 </div>
                 <p className="mt-1 text-xs text-muted">
                   Unit {l.uom}
+                  {l.calculated && <span> · {calculatedText(l.calculated)}</span>}
                   {Number(l.remainingToIssue) > 0 && <span className="text-warning"> · {l.remainingToIssue} still to issue</span>}
                 </p>
                 {acts.length > 0 && (
@@ -608,6 +640,7 @@ export function MrsDetailPage() {
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">
                     {l.requested} <span className="text-xs text-muted">{l.uom}</span>
+                    {l.calculated && <p className="text-xs text-muted">{calculatedText(l.calculated)}</p>}
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">
                     {l.issued}

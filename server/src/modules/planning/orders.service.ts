@@ -7,6 +7,7 @@ import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { productionSnapshot } from "../bom/bom.service";
 import { cardSnapshot } from "../bom/product.service";
+import { rejectHold } from "../shopfloor/reject-limit";
 import { recomputeMachine, resumedStatus } from "../shopfloor/state";
 
 /**
@@ -319,6 +320,11 @@ export async function completeWorkOrder(tx: Tx, a: Actor, id: string, note: stri
   if (open.length) {
     const names = await tx.process.findMany({ where: { id: { in: open.map((p) => p.processId) } }, select: { name: true } });
     throw errors.rule("PROCESSES_OPEN", `Not every process is completed yet: ${names.map((n) => n.name).join(", ")}.`);
+  }
+  const limits = new Map((await tx.process.findMany({ where: { id: { in: wo.processes.map((p) => p.processId) } } })).map((p) => [p.id, p]));
+  for (const p of wo.processes) {
+    const held = rejectHold(limits.get(p.processId)!.name, limits.get(p.processId)!, p, wo.quantity);
+    if (held) throw errors.rule(held.code, held.message);
   }
   const last = wo.processes[wo.processes.length - 1]!;
   const short = D(last.goodQty).lessThan(D(wo.quantity));

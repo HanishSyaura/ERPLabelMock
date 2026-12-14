@@ -72,6 +72,8 @@ BOM reference", and the immutability triggers guarantee it can't drift.
 | `work_order_processes` | Route step: process, status, assigned machine, supervisor authorisations (partial transfer, split, extra qty), running good / reject totals |
 | `production_sessions` | One Check In → Check Out cycle: Job Order step, machine, operator, times, status, Check Out type, session totals, devices |
 | `production_outputs` | Append-only output entries (interim / at Check Out / at breakdown), per machine and operator |
+| `production_corrections` | Append-only supervisor corrections: the entry corrected (once), reason, who, when; its REVERSAL / CORRECTION rows in `production_outputs` point back with `correction_id` |
+| `reject_approvals` | Append-only supervisor approvals above a process's reject limit (`processes.reject_approval_pct`): figures at that moment, limit, approved up to %, reason, who, when; the latest % is kept on `work_order_processes.approved_reject_pct` |
 | `machine_breakdowns` | Breakdown record, maintenance, release with safety confirmation |
 | `machine_changes` | Machine change requests / approvals with previous machine output and outstanding quantity |
 | `shopfloor_transactions` | Idempotency keys with the stored response |
@@ -111,6 +113,8 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail,
 | `part_groups` | Part Group Master: code (immutable), name unique within its category |
 | `materials` | Part Master: + category_id, group_id (group must belong to the category, checked in the API) and optional spec columns (stock_form, width_mm, length_m, thickness_micron, gsm, face_finish, adhesive, liner, core_id_mm, colour, system, supplier_name, supplier_part_no, shelf_life_days, certifications). The old free-text category column was migrated to part_categories and dropped. |
 | `die_cuts` | Die Cut Master: die no. (immutable), type, cut, shape, label width/height, corner radius, across/around, gaps (3 decimals), gear teeth, repeat, condition, location, supplier, status |
+| `colour_standards` | Colour Standard Master: code (immutable), name, reference, customer (text), remarks, status, `current_rev_no` |
+| `colour_standard_revisions` | Target per revision (unique standard + revision): L*, a*, b* (2 decimals), ΔE2000 tolerance (null = not agreed), illuminant, observer, geometry, measurement mode, backing, instrument, target source, substrate (part id with code and description at that time), change note. Append-only: triggers reject UPDATE / DELETE |
 
 ## Pre-Plan, material and order completion
 
@@ -119,7 +123,7 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail,
 | `schedule_entries` | Retired with Pre-Plan (2026-11-23), kept for history; no code reads or writes it. Was: Job Order step on a machine for a day, with sequence and planned quantity (unique step / machine / day) |
 | `reason_codes` | Reasons per movement type (additional issue, reject, scrap); code immutable |
 | `material_requisitions` | MRS per Job Order: number, status, closed when the PJO is completed |
-| `mrs_lines` | MRS line from the frozen BOM revision: material snapshot, requested quantity and running totals (issued, additional, returned, rejected, scrapped) |
+| `mrs_lines` | MRS line from the frozen BOM revision: material snapshot, requested quantity and running totals (issued, additional, returned, rejected, scrapped). `calc_net_qty` / `calc_setup_qty` / `calc_running_qty` = need of the whole Job Order from the frozen Master Card when the MRS was raised (null = not calculated) |
 | `material_transactions` | Append-only movements: issue, additional issue, return, reject, scrap (lot ref, reason, machine / process for scrap) |
 | `production_job_orders` + | `closed_at`, `closed_by`, `closure_note`, `closure_override` (Production Order Complete Utility) |
 

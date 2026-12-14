@@ -12,6 +12,9 @@ import { ArtworkThumb } from "@/modules/bom/artwork";
 import type { MachineStatus, Quantities, WoView } from "@/modules/planning/api";
 import { ModuleBand } from "./handheld-home";
 import { ScanBox } from "./scan-box";
+import { useShopfloorReference, useWasteReady, wastePayload, type WasteDraft } from "@/modules/shopfloor/waste";
+import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
+import { WasteEditor } from "./waste-editor";
 
 /**
  * Handheld app (/hh). Mobile-first, scanner-first. Same API and server rules
@@ -50,7 +53,7 @@ interface Dashboard {
     machineGood: string;
     machineReject: string;
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
-    process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; allowSplit: boolean };
+    process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; rejectLimit: RejectLimit; allowSplit: boolean };
   } | null;
   today: { good: string; reject: string };
   pausedWork: { woProcessId: string; workOrderId: string; woNo: string; woStatus: string; process: string; good: string }[];
@@ -162,7 +165,8 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[] } | null;
+type Panel = { kind: "output" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+type Notice = ReturnType<typeof rejectNotice>;
 
 export function HandheldMachine() {
   const { machineId = "" } = useParams();
@@ -180,13 +184,14 @@ export function HandheldMachine() {
   const d = dash.data;
   const m = d.machine;
   const cur = d.current;
+  const reject = cur ? rejectNotice(cur.process.name, cur.process.rejectLimit) : null;
   const canWork = cur ? cur.isMine || can("shopfloor.session.supervise") : false;
 
   if (panel?.kind === "result") {
-    return <ResultPanel ok={panel.ok} title={panel.title} lines={panel.lines} onDone={() => (setPanel(null), void refresh())} />;
+    return <ResultPanel ok={panel.ok} title={panel.title} lines={panel.lines} notice={panel.notice} onDone={() => (setPanel(null), void refresh())} />;
   }
-  if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Output saved", lines })} />;
-  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
+  if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines, notice) => setPanel({ kind: "result", ok: true, title: "Output saved", lines, notice })} />;
+  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines, notice) => setPanel({ kind: "result", ok: true, title, lines, notice })} />;
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -229,6 +234,7 @@ export function HandheldMachine() {
             <Big label="Outstanding" value={cur.process.quantities.outstanding} unit={cur.workOrder.uom} />
           </div>
           <Progress good={cur.process.quantities.good} target={cur.process.quantities.target} />
+          {reject && <Alert tone={reject.tone}>{reject.text}</Alert>}
           <p className="text-sm text-muted">
             Started {formatDateTime(cur.checkInAt)} by {cur.operator} · {cur.sessionNo}
           </p>
@@ -414,24 +420,23 @@ export function HandheldWorkOrder() {
 
 type Session = NonNullable<Dashboard["current"]>;
 
-function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[]) => void }) {
+function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[], notice: Notice) => void }) {
   const [good, setGood] = useState("");
-  const [reject, setReject] = useState("");
-  const [reason, setReason] = useState("");
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
   const tx = useTransaction();
   const save = () =>
-    tx.run(`/shopfloor/sessions/${session.sessionId}/outputs`, { goodQty: good || 0, rejectQty: reject || 0, rejectReason: reason || null }, (r: { sessionGood: string; sessionReject: string }) =>
-      onDone([`+${good || 0} good, +${reject || 0} reject`, `This session now: ${r.sessionGood} good / ${r.sessionReject} reject`]),
+    tx.run(`/shopfloor/sessions/${session.sessionId}/outputs`, { goodQty: good || 0, waste: wastePayload(waste) }, (r: { addedReject: string; sessionGood: string; sessionReject: string; rejectLimit: RejectLimit }) =>
+      onDone([`+${good || 0} good, +${r.addedReject} reject`, `This session now: ${r.sessionGood} good / ${r.sessionReject} reject`], rejectNotice(session.process.name, r.rejectLimit)),
     );
   return (
     <FormScreen title="Record output" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
       <QtyInput label="Good quantity (add)" value={good} onChange={setGood} unit={session.workOrder.uom} autoFocus />
-      <QtyInput label="Reject quantity (add)" value={reject} onChange={setReject} unit={session.workOrder.uom} />
-      {Number(reject) > 0 && <TextInput label="Reject reason" value={reason} onChange={setReason} />}
+      <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
       <p className="text-sm text-muted">
         Session so far: {session.machineGood} good / {session.machineReject} reject. Can still add {session.process.quantities.available} {session.workOrder.uom}.
       </p>
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!Number(good) && !Number(reject)} onClick={save}>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={(!Number(good) && !waste.length) || !wasteReady} onClick={save}>
         Save output
       </TxButton>
       <TxError tx={tx} onRetry={save} />
@@ -447,11 +452,14 @@ interface AltMachine {
   note: string | null;
 }
 
-function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[]) => void }) {
+function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[], notice: Notice) => void }) {
   const { can } = useAuth();
   const [type, setType] = useState<(typeof CHECKOUT_TYPES)[number]["value"] | null>(null);
   const [good, setGood] = useState(session.machineGood);
-  const [reject, setReject] = useState(session.machineReject);
+  // What this form was opened with: the server refuses it if a supervisor corrected the output since.
+  const [recordedGood] = useState(session.machineGood);
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
   const [remarks, setRemarks] = useState("");
   const [toMachineId, setTo] = useState("");
   const [changeReason, setChangeReason] = useState("");
@@ -470,22 +478,22 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
   const submit = () =>
     tx.run(
       `/shopfloor/sessions/${session.sessionId}/check-out`,
-      { type, totalGood: good || 0, totalReject: reject || 0, remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, breakdownReason: breakdownReason || null },
-      (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null }) =>
+      { type, totalGood: good || 0, recordedGood, waste: wastePayload(waste), remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, breakdownReason: breakdownReason || null },
+      (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null; rejectLimit: RejectLimit }) =>
         onDone("Production ended", [
           `${session.workOrder.woNo} – ${checkoutLabel(type)}`,
           `This session: ${r.sessionGood} good / ${r.sessionReject} reject`,
           `Process total: ${r.processGood} · outstanding ${r.outstanding}`,
           ...(r.breakdownNo ? [`Breakdown ${r.breakdownNo} recorded. Machine blocked until released.`] : []),
           ...(r.machineChange ? [r.machineChange.status === "APPROVED" ? "Machine change applied. Check In on the new machine." : "Machine change waiting for supervisor approval."] : []),
-        ]),
+        ], rejectNotice(session.process.name, r.rejectLimit)),
     );
 
   return (
     <FormScreen title="Check Out – end work" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
       <QtyInput label="Total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
-      <QtyInput label="Total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
-      <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject (totals can't be lower).</p>
+      <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject. The good total can't be lower; add only waste that isn't recorded yet.</p>
+      <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
       <fieldset className="space-y-2">
         <legend className="mb-1 text-base font-semibold">Check Out type</legend>
         {types.map((t) => (
@@ -520,7 +528,7 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
       )}
       {type === "MACHINE_BREAKDOWN" && <ReasonTiles reasons={reasons} value={breakdownReason} onChange={setBreakdownReason} />}
       <TextInput label={type === "COMPLETED" && processGoodAfter < target ? "Reason (required)" : "Remarks"} value={remarks} onChange={setRemarks} />
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!type} onClick={submit}>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!type || !wasteReady} onClick={submit}>
         Confirm Check Out
       </TxButton>
       <TxError tx={tx} onRetry={submit} />
@@ -533,10 +541,12 @@ function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashbo
   const [reason, setReason] = useState("");
   const [remarks, setRemarks] = useState("");
   const [good, setGood] = useState(session?.machineGood ?? "");
-  const [reject, setReject] = useState(session?.machineReject ?? "");
+  const [recordedGood] = useState(session?.machineGood);
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
   const tx = useTransaction();
   const submit = () =>
-    tx.run(`/shopfloor/machines/${machine.id}/breakdowns`, { reason, remarks: remarks || null, ...(session ? { totalGood: good || 0, totalReject: reject || 0 } : {}) }, (r: { breakdownNo: string; sessionNo: string | null; outstanding: string | null }) =>
+    tx.run(`/shopfloor/machines/${machine.id}/breakdowns`, { reason, remarks: remarks || null, ...(session ? { totalGood: good || 0, recordedGood, waste: wastePayload(waste) } : {}) }, (r: { breakdownNo: string; sessionNo: string | null; outstanding: string | null }) =>
       onDone([`${r.breakdownNo} on ${machine.code}`, ...(r.sessionNo ? [`Session ${r.sessionNo} ended with your latest output. Outstanding ${r.outstanding}.`] : []), "The machine is blocked until maintenance releases it."]),
     );
   return (
@@ -544,13 +554,14 @@ function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashbo
       {session && (
         <>
           <QtyInput label="Latest total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
-          <QtyInput label="Latest total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
+          <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject.</p>
+          <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
         </>
       )}
       <ReasonTiles reasons={reasons} value={reason} onChange={setReason} />
       <TextInput label="What happened" value={remarks} onChange={setRemarks} />
       <Alert tone="warning">Stop the machine and follow the factory's safety procedure. This report records the breakdown; it doesn't replace physical safety steps.</Alert>
-      <TxButton tx={tx} size="xl" variant="danger" className="w-full" disabled={!reason} onClick={submit}>
+      <TxButton tx={tx} size="xl" variant="danger" className="w-full" disabled={!reason || !wasteReady} onClick={submit}>
         Report breakdown
       </TxButton>
       <TxError tx={tx} onRetry={submit} />
@@ -663,10 +674,7 @@ export function TxError({ tx, onRetry }: { tx: Tx; onRetry: () => void }) {
 // Small UI pieces
 // ---------------------------------------------------------------------------
 
-function useReference() {
-  const ref = useQuery({ queryKey: ["hh", "reference"], queryFn: () => api.get<{ breakdownReasons: { code: string; label: string }[] }>("/shopfloor/reference"), staleTime: Infinity });
-  return ref.data?.breakdownReasons ?? [];
-}
+const useReference = () => useShopfloorReference().data?.breakdownReasons ?? [];
 
 function ReasonTiles({ reasons, value, onChange }: { reasons: { code: string; label: string }[]; value: string; onChange: (v: string) => void }) {
   return (
@@ -775,7 +783,7 @@ export function Alert({ tone, children }: { tone: "danger" | "warning" | "info";
   );
 }
 
-export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: string; lines: string[]; onDone: () => void }) {
+export function ResultPanel({ ok, title, lines, notice, onDone }: { ok: boolean; title: string; lines: string[]; notice?: Notice; onDone: () => void }) {
   return (
     <div className={cn("flex flex-col items-center gap-4 rounded-2xl p-6 text-center", ok ? "bg-success-soft" : "bg-danger-soft")} role="status">
       {ok ? <CheckCircle2 className="size-16 text-success" /> : <XCircle className="size-16 text-danger" />}
@@ -785,6 +793,7 @@ export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: 
           <p key={i}>{l}</p>
         ))}
       </div>
+      {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
       <Button size="xl" variant="primary" className="w-full" onClick={onDone} autoFocus>
         OK
       </Button>

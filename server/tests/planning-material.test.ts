@@ -98,7 +98,7 @@ describe("Daily Job Information and PJO stages", () => {
     daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
     expect(daily.planned).toHaveLength(0);
     expect(daily.inProgress[0]).toMatchObject({ stage: "IN_PROGRESS", running: true, machine: { code: "FX-01" }, current: { name: "Printing" } });
-    await w.admin.post(`/shopfloor/sessions/${s}/check-out`, { type: "COMPLETED", totalGood: 1000, totalReject: 4, clientTxnId: txn() }).expect(200);
+    await w.admin.post(`/shopfloor/sessions/${s}/check-out`, { type: "COMPLETED", totalGood: 1000, waste: [{ type: "SETUP", qty: 4, unit: "PCS" }], clientTxnId: txn() }).expect(200);
     daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
     expect(daily.inProgress[0]).toMatchObject({ running: false, steps: { done: 1, total: 2 }, current: { name: "Slitting" }, outputToday: { good: "1000", reject: "4" } });
     stages = (await w.planner.get("/planning/production-job-orders?stage=in_progress").expect(200)).body;
