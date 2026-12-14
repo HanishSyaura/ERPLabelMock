@@ -7,7 +7,7 @@ import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, typ
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -88,7 +88,7 @@ function InspectionList({ type }: { type: QcType }) {
       className: "text-right",
       cell: (i) => (
         <span className="whitespace-nowrap tabular-nums">
-          {i.qty} {i.uom}
+          {formatQty(i.qty)} {i.uom}
         </span>
       ),
     },
@@ -101,7 +101,7 @@ function InspectionList({ type }: { type: QcType }) {
         title={TITLE[type]}
         description={
           type === "IQC"
-            ? "Check In puts a received part lot on QC hold; Check Out records the checks and releases it, or holds it for a supervisor's disposition."
+            ? "Check In a delivered lot to hold it for QC. Check Out with the results to release it."
             : "Check In offers a Job Order's finished labels to QC; Check Out records the checks. Released lots can get shipping labels; reworked lots are reinspected."
         }
         crumbs={[{ label: "QC" }, { label: TITLE[type] }]}
@@ -117,16 +117,11 @@ function InspectionList({ type }: { type: QcType }) {
         value={view}
         onChange={(id) => set({ view: id === "open" ? "" : id })}
         tabs={[
-          { id: "open", label: <>Open {counts && <span className="ml-1 rounded-full bg-surface-2 px-1.5 text-xs tabular-nums">{counts.inInspection + counts.pendingDisposition}</span>}</> },
+          { id: "open", label: <>Open {counts && <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts.inInspection + counts.pendingDisposition}</span>}</> },
           { id: "closed", label: "Closed" },
           { id: "all", label: "All" },
         ]}
       />
-      {counts && counts.pendingDisposition > 0 && view === "open" && (
-        <p className="mb-3 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning">
-          {counts.pendingDisposition} lot{counts.pendingDisposition === 1 ? "" : "s"} failed and wait{counts.pendingDisposition === 1 ? "s" : ""} for a QC supervisor's disposition.
-        </p>
-      )}
       <DataTable
         columns={columns}
         rows={list.data?.data}
@@ -269,7 +264,7 @@ export function OqcCheckInDialog({ onClose, onCreated }: { onClose: () => void; 
               <option value="">Choose…</option>
               {candidates.data?.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.woNo} · {c.fatherCode} · {c.availableQty} {c.uom} waiting
+                  {c.woNo} · {c.fatherCode} · {formatQty(c.availableQty)} {c.uom} waiting
                 </option>
               ))}
             </Select>
@@ -400,12 +395,12 @@ function InspectionDetailPage({ type }: { type: QcType }) {
               </>
             )}
             <Info label="Quantity">
-              {i.qty} {i.uom}
+              {formatQty(i.qty)} {i.uom}
               {i.sampleSize ? ` · sample ${i.sampleSize}` : " · 100 %"}
             </Info>
             {i.goodQty !== null && (
               <Info label="Good / reject">
-                {i.goodQty} / {i.rejectQty} {i.uom}
+                {formatQty(i.goodQty)} / {formatQty(i.rejectQty)} {i.uom}
               </Info>
             )}
             <Info label="Checked in">
@@ -425,7 +420,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
             {i.remarks && <Info label="Remarks">{i.remarks}</Info>}
             {type === "OQC" && (i.status === "PASSED" || i.status === "ACCEPTED") && (
               <Info label="Labelled">
-                {i.labelledQty} of {i.releasedQty} {i.uom}
+                {formatQty(i.labelledQty)} of {formatQty(i.releasedQty)} {i.uom}
               </Info>
             )}
           </dl>
@@ -442,7 +437,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
                   Carton {l.cartonNo} / {l.cartonCount}
                 </span>
                 <span className="tabular-nums">
-                  {l.qty} {l.uom}
+                  {formatQty(l.qty)} {l.uom}
                 </span>
                 <span className="flex-1" />
                 {l.status === "VOID" ? <Badge tone="neutral">Void</Badge> : <Badge tone={l.printCount ? "success" : "warning"}>{l.printCount ? `Printed ×${l.printCount}` : "Not printed"}</Badge>}
@@ -489,7 +484,7 @@ function ResultsCard({ i }: { i: InspectionDetail }) {
                   <span className="font-medium">{d.code}</span> {d.name}
                   <StatusBadge kind="severity" value={d.severity} />
                   <span className="flex-1" />
-                  <span className="tabular-nums">× {d.qty}</span>
+                  <span className="tabular-nums">× {formatQty(d.qty)}</span>
                   {d.remark && <span className="w-full text-xs text-muted">{d.remark}</span>}
                 </li>
               ))}

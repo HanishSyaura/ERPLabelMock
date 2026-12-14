@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ErrorState, LoadingState } from "@/components/common";
@@ -9,9 +10,9 @@ import { newTxnId } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { CheckOutForm, CutQueueNotice, EligibleList, OutputForm, type Dashboard } from "@/modules/handheld/handheld-app";
-import { usePlanningMutation, type WoView } from "@/modules/planning/api";
+import { usePlanningMutation, type WoProcess, type WoView } from "@/modules/planning/api";
 import { MovementDialog } from "@/modules/planning/material-pages";
-import { ChangeMachineDialog } from "@/modules/planning/order-dialogs";
+import { AuthorizedWork, AuthorizeDialog, ChangeMachineDialog } from "@/modules/planning/order-dialogs";
 import { MOVEMENT_LABEL, MOVEMENT_PERMISSION, type MovementType } from "@/modules/planning/ops-api";
 import { OutputSummary, type Change } from "@/modules/shopfloor/monitor-pages";
 import { useMachineDash } from "./machine-flows";
@@ -22,7 +23,7 @@ const machineValue = (d: Dashboard) => (
     {d.machine.code} – {d.machine.name} <StatusBadge kind="machine" value={d.machine.status} />
     {d.current && (
       <span className="text-xs font-normal text-muted">
-        {d.current.workOrder.woNo} · {d.current.process.name} · {d.current.machineGood} good / {d.current.machineReject} reject
+        {d.current.workOrder.woNo} · {d.current.process.name} · {formatQty(d.current.machineGood)} good / {formatQty(d.current.machineReject)} reject
       </span>
     )}
   </span>
@@ -35,7 +36,7 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
-  if (unavailable(d.machine.status)) return <p className="rounded-lg border border-line bg-surface p-4 text-sm">The machine is {d.machine.status.toLowerCase()}; no Check In until it is released.</p>;
+  if (unavailable(d.machine.status)) return <p className="rounded-md edge bg-surface p-4 text-sm">The machine is {d.machine.status.toLowerCase()}; no Check In until it is released.</p>;
   if (d.blockers.length)
     return (
       <Card title="Can't Check In now">
@@ -194,7 +195,7 @@ export function OutputFlow({ flow }: { flow: SystemFlow }) {
               ))}
             </StepResult>
           ) : !d.current ? (
-            <p className="rounded-lg border border-line bg-surface p-4 text-sm">No Job Order is running on {d.machine.code}. Check In first (Production flow).</p>
+            <p className="rounded-md edge bg-surface p-4 text-sm">No Job Order is running on {d.machine.code}. Check In first (Production flow).</p>
           ) : (
             <Card>
               <OutputForm session={d.current} onCancel={() => p.set({ step: "machine" })} onDone={(lines) => (setSaved(lines), void dash.refetch())} />
@@ -214,6 +215,87 @@ export function OutputFlow({ flow }: { flow: SystemFlow }) {
           </EmbeddedStep>
           <StepNav onBack={() => p.set({ step: machineId ? null : "machine" })} onNext={() => p.set({ step: "end" })} nextLabel="Finish" />
         </>
+      )}
+    </FlowShell>
+  );
+}
+
+// ----- Authorise (partial transfer, split production, extra quantity) -------------------
+
+/** Where a step stands, in words a supervisor can decide on. */
+function situation(x: WoProcess, previous: WoProcess | undefined, uom: string) {
+  const { good, target, available } = x.quantities;
+  if (x.status === "COMPLETED") return "Finished.";
+  if (x.cutQueue?.status === "WAITING") return `Stopped at ${formatQty(good)} ${uom}: ${x.cutQueue.urgentWoNo} goes first.`;
+  if (x.status === "RUNNING") return `Running${x.assignedMachine ? ` on ${x.assignedMachine.code}` : ""}: ${formatQty(good)} of ${formatQty(target)} ${uom}. ${x.allowSplit ? "A second machine may join." : "No other machine may join yet."}`;
+  if (previous && previous.status !== "COMPLETED") {
+    if (!x.allowPartialTransfer) return `Can't start: ${previous.process.name} is not finished (${formatQty(previous.quantities.good)} ${uom} made).`;
+    return Number(available) > 0 ? `May start on the ${formatQty(available)} ${uom} already made.` : `May start when ${previous.process.name} has output.`;
+  }
+  return Number(available) > 0 ? `Ready to run: ${formatQty(available)} ${uom}.` : "Reached its limit. More needs extra quantity.";
+}
+
+export function AuthoriseFlow({ flow }: { flow: SystemFlow }) {
+  const p = useFlowParams();
+  const woId = p.get("wo");
+  const wo = useQuery({ queryKey: ["planning", "wos", "detail", woId], queryFn: () => api.get<WoView>(`/planning/work-orders/${woId}`), enabled: !!woId });
+  const proc = wo.data?.processes.find((x) => x.id === p.get("proc")) ?? null;
+  const before = (x: WoProcess) => [...(wo.data?.processes ?? [])].reverse().find((y) => y.seq < x.seq);
+  const step = proc ? p.get("step") || "job-order" : "job-order";
+  const done = step === "work";
+  return (
+    <FlowShell flow={flow} current={step} finished={done} onSelect={(s) => p.set({ step: s })} locked={(s) => s !== "job-order" && (!proc || s === "work")}>
+      {step === "job-order" &&
+        (!woId ? (
+          <JobOrderPicker status="RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED" onPick={(w) => p.set({ wo: w.id, proc: null })} />
+        ) : wo.isPending ? (
+          <LoadingState />
+        ) : wo.error ? (
+          <ErrorState error={wo.error} onRetry={() => void wo.refetch()} />
+        ) : (
+          <>
+            <Picked label="Job Order" value={`${wo.data.woNo}, ${formatQty(wo.data.quantity)} ${wo.data.uom}`} onChange={() => p.set({ wo: null, proc: null })} />
+            <Card title="Which step needs it?">
+              <ul className="divide-y divide-line">
+                {wo.data.processes.map((x) => (
+                  <li key={x.id}>
+                    <button
+                      disabled={x.status === "COMPLETED"}
+                      onClick={() => p.set({ proc: x.id, step: "allow" })}
+                      className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">
+                          {x.seq}. {x.process.name}
+                        </span>
+                        <span className="block text-sm text-muted">{situation(x, before(x), wo.data.uom)}</span>
+                      </span>
+                      <StatusBadge kind="process" value={x.status} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </>
+        ))}
+      {step === "allow" && proc && (
+        <InlineStep>
+          <AuthorizeDialog key={proc.id} wo={wo.data!} step={proc} onClose={() => p.set({ step: "job-order" })} onDone={() => void wo.refetch().then(() => p.set({ step: "work" }))} />
+        </InlineStep>
+      )}
+      {done && proc && (
+        <FlowEnd
+          flow={flow}
+          title={`${wo.data!.woNo}: ${proc.process.name} authorisation saved`}
+          actions={<Button onClick={() => p.set({ step: null, wo: null, proc: null })}>Another Job Order</Button>}
+        >
+          <p className="mb-3">{situation(proc, before(proc), wo.data!.uom)} Run the schedule again so the plan shows it.</p>
+          {(proc.allowPartialTransfer || proc.allowSplit || Number(proc.extraAllowedQty) > 0) && (
+            <div className="text-text">
+              <AuthorizedWork step={proc} previous={before(proc)} />
+            </div>
+          )}
+        </FlowEnd>
       )}
     </FlowShell>
   );
@@ -248,7 +330,7 @@ function Decision({ flow, woId, onDone, onAgain }: { flow: SystemFlow; woId: str
         <Card key={c.id} title={`${c.woNo} · ${c.process}: ${c.from?.code ?? "—"} → ${c.to?.code ?? "—"}`}>
           <p className="text-sm">{c.reason}</p>
           <p className="text-xs text-muted">
-            Outstanding {c.outstandingQty} · previous machine {c.prevMachineGood} good / {c.prevMachineReject} reject · {c.requestedBy}
+            Outstanding {formatQty(c.outstandingQty)} · previous machine {formatQty(c.prevMachineGood)} good / {formatQty(c.prevMachineReject)} reject · {c.requestedBy}
           </p>
           {can("shopfloor.machine.change.approve") ? (
             <>
@@ -318,7 +400,7 @@ export function MachineChangeFlow({ flow }: { flow: SystemFlow }) {
                           {x.seq}. {x.process.name}
                         </span>
                         <span className="block text-xs text-muted">
-                          {x.assignedMachine ? `On ${x.assignedMachine.code}` : "No machine yet"} · outstanding {x.quantities.outstanding}
+                          {x.assignedMachine ? `On ${x.assignedMachine.code}` : x.plannedMachine ? `Planned on ${x.plannedMachine.code}` : "No machine yet"} · outstanding {formatQty(x.quantities.outstanding)}
                           {x.pendingMachineChange ? " · change waiting for approval" : ""}
                         </span>
                       </span>
@@ -367,7 +449,7 @@ export function MaterialMovementFlow({ flow }: { flow: SystemFlow }) {
           {MOVE_TYPES.map((t) => {
             const ok = can(MOVEMENT_PERMISSION[t]);
             return (
-              <button key={t} disabled={!ok} onClick={() => (setSaved(null), p.set({ type: t, step: null }))} className="rounded-lg border border-line bg-surface p-4 text-left hover:border-primary hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50">
+              <button key={t} disabled={!ok} onClick={() => (setSaved(null), p.set({ type: t, step: null }))} className="rounded-md edge bg-surface p-4 text-left hover:border-primary hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50">
                 <span className="block font-semibold">{MOVEMENT_LABEL[t]}</span>
                 <span className="block text-sm text-muted">
                   {t === "ADDITIONAL_ISSUE"

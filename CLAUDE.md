@@ -17,6 +17,8 @@ npm --workspace server run db:migrate:dev   # create/apply migrations (commit th
 npm --workspace server run db:seed          # reference data (idempotent, any environment)
 npm --workspace server run db:seed:dev      # DEV ONLY role test accounts
 npm --workspace server run db:seed:demo     # DEV ONLY demo data for every module (through the API; safe to rerun)
+npm --workspace server run db:seed:cut-queue # DEV ONLY today's cut queue story on the Machine Schedule (once per day)
+npm --workspace server run db:seed:breakdown # DEV ONLY machine breaks down mid-job, nothing decided yet (rerun = start again)
 npm --workspace server run bootstrap:admin -- --username … --name "…"
 ```
 
@@ -52,7 +54,7 @@ Run typecheck, test and build before declaring work done.
   page: the four material registers are tabs of Planning › Material Movement
   (`?type=`); orders are completed from the PJO page (no utility menu).
   Card sections live in the revisioned `spec` JSON (header, AFRF-CS, die cut
-  spec, `bomDetail`, `processDetail`, `printingMachines`). QPA is computed only
+  spec, `bomDetail`, `processDetail`). QPA is computed only
   in `server/src/modules/bom/qpa.ts` and returned with its formula text – never
   re-implement it in the web. Location Qty / reorder / DO hold are manual until
   the WMS integration. `requireIqc` blocks issuing lots without a passed IQC.
@@ -75,6 +77,14 @@ Run typecheck, test and build before declaring work done.
   (tables split by row with repeated headings); print and PDF (html-to-image +
   jsPDF, loaded on demand) use the same pages. Paper colours are the fixed
   `.doc-paper` tokens (always light). Shipping labels keep their own label templates.
+- **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
+  print through a label template of their type (System › Label Templates): fields,
+  order, caption, size, barcode, company / logo, title, bottom line; one default per
+  type. Fields per type: `server/src/modules/qc/label-fields.ts` and
+  `web/src/modules/labels/config.ts` (keep them the same). `LabelPaper` is the only
+  drawing of a label (black on white, text as large as fits), `printLabels()` the only
+  way to print one. Machine / Job Order barcodes always hold the scanned code.
+  Shipping labels freeze values and look when made.
 - **Dashboard (2026-11-24):** an operational page, not module navigation (no
   module shortcuts; the sidebar is the only menu). `GET /dashboard?period=today|7d|30d&processId=`
   (`server/src/modules/documents/dashboard.routes.ts`) counts everything live per
@@ -94,6 +104,72 @@ Run typecheck, test and build before declaring work done.
   alert until returned). Order completion is blocked while an OQC lot of its
   Job Orders is in inspection or on hold; rework not reinspected is a warning.
   `server/tests/workflow-gaps.test.ts`.
+- **Paging:** the user chooses the rows per page under any table (default
+  10, one choice for every table, kept in the browser; `PAGE_SIZES` in
+  `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
+  `pageSize` for a table, and always pass one for a list to pick from. Every `DataTable` is paged: pass `page` / `pageCount` /
+  `total` / `onPage` for server paging (lists that keep growing), otherwise it
+  pages the rows itself. Hand-written tables use `<Paged>`. Tables with form
+  inputs or a line to pick stay on one page.
+- **Neobrutalism style (2026-12-08, whole app):** tokens and utilities in
+  `web/src/index.css`. `edge` + `lift` for page-level boxes; lines inside a box
+  stay `border-line`. Filled areas use `*-fill` / `action` with `on-fill` text
+  (always black). Sentence case, plain words. Quantities on screen go through
+  `formatQty()` (not in inputs or printed labels). The Master Card page is
+  read-only; `?mc=edit&step=` opens the draft form (moving on saves, leaving
+  unsaved asks).
+- **Machine Schedule timeline (2026-12-08):** `schedule-timeline.tsx` shows one
+  day by default: real sessions left of now, the applied plan right of it, by
+  machine (grouped by process) or by Job Order. Hover = details, click =
+  `WipDialog` (progress per process and the cut queue), never a page jump.
+  `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
+  A day is a working day of the Shift Calendar (`boardDays()`): first shift to
+  the end of the last, so a night shift stays with the day it starts on.
+- **Production time (2026-12-08, user request):** no production in a break,
+  during a breakdown or outside the shifts. `workedSpans()` (`calendar.rules.ts`)
+  is the one rule for sessions: timeline, session list and utilisation use it
+  through `workedTime()`. Overtime counts when somebody checked in or out in it.
+  The board draws server spans only (`worked`, `expected.parts`): planned steps
+  at the time expected now (`liveForecast()`), `waiting` steps without a bar.
+- **Notifications (2026-12-08, user request):** what waits for somebody
+  (machine down, cut queue, draft plan, overdue, hold, QC decision …) is shown in
+  the notification pane (bell, `web/src/modules/notifications`), never as a
+  banner on a page or the dashboard. `GET /dashboard/notifications` = dashboard
+  alerts + `notifications.service.ts`; add new ones there. Messages about the
+  record or form on screen stay on that page.
+- **Delivery check (2026-12-08):** `delivery.service.ts`
+  (`GET /planning/schedule/delivery`, nothing stored) replays the applied plan
+  from now with real progress and lists why each open Job Order can be late
+  (issue = cause + next action + link). Add causes there, never in the page.
+  Scheduler rules behind it: `expectedOutput()` (a short step carries on to the
+  next), later jobs fill idle machine time, one die never on two Job Orders at
+  once (`Process.usesDie`), late = last step + `finishHours` (QC and packing,
+  kept from the applied run).
+- **Machine down on the schedule (2026-12-08):** `openDowntime()` is the one
+  source (board `downtime`, delivery `down`, scheduler `availableFrom`).
+  `machine_breakdowns.expected_ready_at` (`shopfloor.breakdown.release`) lets
+  auto schedule plan on a broken machine from then and choose waiting or
+  moving; none or passed = the machine is not used. A started step stays tied
+  to its machine until Change Machine, so the delivery forecast (`stay`) waits.
+- **Machine choice (2026-12-08, user request):** a Master Card step names a
+  machine *category* only (blank = any machine that can do the process), never a
+  machine. Auto schedule picks the machine in that category that finishes the
+  step earliest (`machinesFor()` in `schedule.rules.ts`); a step already started
+  or moved by a person keeps its machine. Setup time and
+  speed live only in Master Data › Machine, not on the card.
+- **A Job Order step belongs to a machine (2026-12-09, user request):**
+  `machine-lock.ts` is the one rule: started / moved → that machine; in the
+  applied plan → the planned machine; else the Master Card's category. Any other
+  machine needs a machine change: everybody on the floor may request
+  (`shopfloor.machine.change`), an approver decides; an approver's own change
+  applies at once. Split production lifts the lock. Scanning a job on another
+  machine returns `eligibility.change`, so the handheld offers the request there
+  (`/hh/changes` = requests and decisions).
+- **Authorise a step (2026-12-08):** `AuthorizeDialog` (Job Order page and the
+  `authorise` user journey) allows partial transfer, split and extra quantity.
+  Auto schedule follows the first two (`readyAt` / `addSecondMachine` in
+  `schedule.rules.ts`): at most one added machine, so a step can have more than
+  one schedule operation (one per machine). Extra quantity is never planned.
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

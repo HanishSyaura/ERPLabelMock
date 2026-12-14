@@ -1,18 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Lock, Siren, Wand2 } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
-import { ConfirmDialog, DataTable, ErrorState, LoadingState, PageHeader, SearchInput, type Column } from "@/components/common";
+import { AlertTriangle, ChevronLeft, ChevronRight, Lock, Siren, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
+import { DataTable, ErrorState, LoadingState, Paged, PageHeader, SearchInput, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { useFormError } from "@/lib/use-form-error";
-import { cn, formatDate, formatDateTime } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { usePlanningMutation, type Priority, type WoRow } from "./api";
+import { DeliveryCheck, useDelivery } from "./delivery-check";
 import { localDay, shiftDay } from "./ops-api";
-import { hours, REASON_LABEL, useCutOptions, useScheduleBoard, useScheduleRun, type BoardInterruption, type CutOption, type ScheduleOp, type ScheduleRun } from "./schedule-api";
+import { hours, REASON_LABEL, useCutOptions, useScheduleBoard, useScheduleRun, type CutOption, type ScheduleOp, type ScheduleRun } from "./schedule-api";
+import { moved, ms, Timeline, when } from "./schedule-timeline";
+import { WipDialog } from "./wip-dialog";
 
 /**
  * Planning › Machine Schedule: the applied
@@ -20,20 +23,6 @@ import { hours, REASON_LABEL, useCutOptions, useScheduleBoard, useScheduleRun, t
  * Every calculation is a draft the planner reviews before applying.
  */
 
-/** Bar colour = how the job got its place: normal schedule, cut queue, or pushed later by a cut queue. */
-const QUEUE: Record<ScheduleOp["queue"], { bar: string; swatch: string; label: string }> = {
-  NORMAL: { bar: "border-primary bg-primary-soft", swatch: "border-primary bg-primary-soft", label: "Normal schedule" },
-  CUT_QUEUE: { bar: "border-danger bg-danger-soft cut-queue-stripes", swatch: "border-danger bg-danger-soft cut-queue-stripes", label: "Cut queue (urgent insert)" },
-  RESUME: { bar: "border-info bg-info-soft", swatch: "border-info bg-info-soft", label: "Rest of a job stopped for a cut queue" },
-  PUSHED: { bar: "border-warning bg-warning-soft", swatch: "border-warning bg-warning-soft", label: "Pushed later by the cut queue" },
-};
-/** Priority = the thick left edge of the bar. */
-const PRIO_EDGE: Record<Priority, string> = {
-  URGENT: "border-l-4 border-l-danger",
-  HIGH: "border-l-4 border-l-warning",
-  NORMAL: "",
-  LOW: "border-l-4 border-l-muted",
-};
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: false });
 const lateText = (min: number | null) => (min ? `${hours(min)} late` : null);
 const shiftText = (min: number | null) => (min === null ? "—" : min === 0 ? "No change" : `${min > 0 ? "+" : "−"}${hours(Math.abs(min))}`);
@@ -43,7 +32,7 @@ export function MachineSchedulePage() {
     <>
       <PageHeader
         title="Machine Schedule"
-        description="The applied production plan per machine. Auto schedule plans every open step; urgent insert puts one Job Order at the front of the queue."
+        description="What each machine made, runs now and runs next. Click a bar to see the progress of its Job Order."
         crumbs={[{ label: "Planning" }, { label: "Machine Schedule" }]}
       />
       <ScheduleBoard />
@@ -53,12 +42,25 @@ export function MachineSchedulePage() {
 
 function ScheduleBoard() {
   const { can } = useAuth();
-  const [from, setFrom] = useState(localDay());
-  const [days, setDays] = useState(3);
-  const board = useScheduleBoard(from, days);
+  // Nothing picked = the working day of now (at 02:00 that is still yesterday's night shift).
+  const [picked, setFrom] = useState<string | undefined>();
+  const [days, setDays] = useState(1);
+  const board = useScheduleBoard(picked, days);
+  const from = picked ?? board.data?.range.from ?? localDay();
   const [review, setReview] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"auto" | "urgent" | null>(null);
+  const [wip, setWip] = useState<string | null>(null);
   const run = board.data?.run ?? null;
+  // Notifications open Auto schedule, a draft or a Job Order here.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (![...params.keys()].length) return;
+    if (params.get("open") === "auto" && can("planning.schedule.manage")) setDialog("auto");
+    if (params.get("review")) setReview(params.get("review"));
+    if (params.get("wo")) setWip(params.get("wo"));
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
 
   return (
     <div className="space-y-4">
@@ -71,8 +73,8 @@ function ScheduleBoard() {
           <option value="3">3 days</option>
           <option value="7">7 days</option>
         </Select>
-        {from !== localDay() && (
-          <Button size="sm" onClick={() => setFrom(localDay())}>
+        {picked && (
+          <Button size="sm" onClick={() => setFrom(undefined)}>
             Today
           </Button>
         )}
@@ -89,20 +91,6 @@ function ScheduleBoard() {
         )}
       </div>
 
-      {board.data?.drafts.map((d) => (
-        <div key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-sm">
-          <CalendarClock className="size-4 text-warning" />
-          <span className="min-w-0 flex-1">
-            Draft {d.runNo} ({d.kind === "URGENT_INSERT" ? "urgent insert" : "auto schedule"}) calculated {formatDateTime(d.createdAt)} is waiting for a decision.
-          </span>
-          <Button size="sm" onClick={() => setReview(d.id)}>
-            Review
-          </Button>
-        </div>
-      ))}
-
-      {board.data?.interruptions.filter((i) => i.open).map((i) => <CutQueueBanner key={i.id} cut={i} />)}
-
       {board.isPending ? (
         <LoadingState />
       ) : board.error ? (
@@ -110,54 +98,16 @@ function ScheduleBoard() {
       ) : (
         <>
           <RunStrip run={run} />
-          <Timeline board={board.data!} />
-          {run && <OperationList run={run} />}
+          <DeliveryCheck onOpen={setWip} />
+          <Timeline board={board.data!} onOpen={setWip} />
+          {run && <OperationList run={run} onOpen={setWip} />}
         </>
       )}
 
       {dialog === "auto" && <AutoDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
       {dialog === "urgent" && <UrgentDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
+      {wip && <WipDialog workOrderId={wip} runId={run?.id ?? null} interruptions={board.data?.interruptions ?? []} onOpen={setWip} onClose={() => setWip(null)} />}
       {review && <ReviewDialog id={review} onClose={() => setReview(null)} />}
-    </div>
-  );
-}
-
-/** A running job that makes way for an urgent one: where it stands, and cancel. */
-function CutQueueBanner({ cut }: { cut: BoardInterruption }) {
-  const { can } = useAuth();
-  const toast = useToast();
-  const [asking, setAsking] = useState(false);
-  const cancel = usePlanningMutation(() => api.post(`/planning/schedule/interruptions/${cut.id}/cancel`));
-  const after = cut.resumeMachine.id === cut.machine.id ? `on ${cut.machine.code} after ${cut.urgentWoNo}` : `on ${cut.resumeMachine.code}`;
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-info bg-info-soft px-3 py-2 text-sm">
-      <Siren className="size-4 text-danger" />
-      <span className="min-w-0 flex-1">
-        {cut.status === "REQUESTED" ? (
-          <>
-            <b>{cut.urgentWoNo}</b> cuts the queue on {cut.machine.code}: waiting for the operator to check out <b>{cut.woNo}</b>. It then continues {after}.
-          </>
-        ) : (
-          <>
-            <b>{cut.woNo}</b> paused – cut queue by <b>{cut.urgentWoNo}</b>. {cut.sessionGood} {cut.uom} made before the stop; the remaining {cut.remaining} {cut.uom} {cut.held ? `continue ${after}` : `can continue on ${cut.resumeMachine.code} now`}.
-          </>
-        )}
-      </span>
-      {can("planning.schedule.urgent") && (
-        <Button size="sm" onClick={() => setAsking(true)}>
-          Cancel cut queue
-        </Button>
-      )}
-      <ConfirmDialog
-        open={asking}
-        onClose={() => setAsking(false)}
-        title="Cancel this cut queue?"
-        message={cut.status === "REQUESTED" ? `${cut.woNo} keeps running; ${cut.urgentWoNo} waits for it.` : `${cut.woNo} no longer waits for ${cut.urgentWoNo} and can continue now.`}
-        confirmLabel="Cancel cut queue"
-        tone="danger"
-        busy={cancel.isPending}
-        onConfirm={() => cancel.mutate(undefined, { onSuccess: () => toast.success("Cut queue cancelled. Calculate the schedule again to update the plan."), onError: (e) => (setAsking(false), toast.error(e)) })}
-      />
     </div>
   );
 }
@@ -165,13 +115,13 @@ function CutQueueBanner({ cut }: { cut: BoardInterruption }) {
 export function RunStrip({ run }: { run: ScheduleRun | null }) {
   if (!run)
     return (
-      <div className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">
+      <div className="rounded-md edge bg-surface p-4 text-sm text-muted">
         No schedule applied yet. Set machine speeds (Master Data › Machine) and shifts (Master Data › Shift Calendar), then run Auto schedule.
       </div>
     );
   const s = run.summary;
   const stat = (label: string, value: ReactNode, hint?: string) => (
-    <div className="min-w-0 rounded-lg border border-line bg-surface p-3">
+    <div className="min-w-0 rounded-md edge bg-surface p-3">
       <p className="text-xs text-muted">{label}</p>
       <p className="text-lg font-semibold tabular-nums">{value}</p>
       {hint && <p className="truncate text-xs text-muted">{hint}</p>}
@@ -181,132 +131,13 @@ export function RunStrip({ run }: { run: ScheduleRun | null }) {
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {stat("Applied plan", run.runNo, `${run.kind === "URGENT_INSERT" ? "Urgent insert" : "Auto"} · ${formatDateTime(run.decidedAt)}${run.decidedByName ? ` · ${run.decidedByName}` : ""}`)}
       {stat("Steps planned", s.operationCount, `${s.jobCount} Job Orders · ${s.machinesUsed.length} machines`)}
-      {stat("Late against required date", <span className={cn(s.late.length && "text-danger")}>{s.late.length}</span>, s.late.slice(0, 3).map((l) => l.woNo).join(", ") || "All on time")}
+      {stat("Late when it was calculated", <span className={cn(s.late.length && "text-danger")}>{s.late.length}</span>, s.late.slice(0, 3).map((l) => l.woNo).join(", ") || "All on time")}
       {stat("Not planned", <span className={cn(s.unscheduled.length && "text-warning")}>{s.unscheduled.length}</span>, s.unscheduled.length ? "See the list below" : "Every open step is planned")}
     </div>
   );
 }
 
-function Timeline({ board }: { board: NonNullable<ReturnType<typeof useScheduleBoard>["data"]> }) {
-  const navigate = useNavigate();
-  const start = new Date(board.range.start).getTime();
-  const end = new Date(board.range.end).getTime();
-  const span = end - start;
-  const pos = (iso: string) => ((new Date(iso).getTime() - start) / span) * 100;
-  const now = Date.now();
-  const step = board.range.days === 1 ? 2 : board.range.days === 3 ? 6 : 12;
-  const ticks = useMemo(() => {
-    const t: { at: number; label: string; day: boolean }[] = [];
-    for (let x = start; x < end; x += step * 3_600_000) {
-      const d = new Date(x);
-      t.push({ at: ((x - start) / span) * 100, label: d.getHours() === 0 ? d.toLocaleDateString("en-MY", { weekday: "short", day: "2-digit", month: "short" }) : `${String(d.getHours()).padStart(2, "0")}:00`, day: d.getHours() === 0 });
-    }
-    return t;
-  }, [start, end, span, step]);
-  const ops = board.run?.operations ?? [];
-  return (
-    <Card title="Machine timeline">
-      <div className="overflow-x-auto">
-        <div className="min-w-[720px]">
-          <div className="relative ml-40 h-6 border-b border-line text-xs text-muted">
-            {ticks.map((t) => (
-              <span key={t.at} className={cn("absolute top-0 -translate-x-1/2 whitespace-nowrap", t.day && "font-medium text-text")} style={{ left: `${t.at}%` }}>
-                {t.label}
-              </span>
-            ))}
-          </div>
-          {board.machines.map((m) => {
-            const mine = ops.filter((o) => o.machineId === m.id);
-            return (
-              <div key={m.id} className="flex border-b border-line last:border-b-0">
-                <div className="w-40 shrink-0 py-2 pr-2">
-                  <p className="text-sm font-medium">{m.code}</p>
-                  <p className="truncate text-xs text-muted">{m.name}</p>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    <StatusBadge kind="machine" value={m.status} />
-                    {!m.rateCount && <Badge tone="warning">No speeds</Badge>}
-                  </div>
-                </div>
-                <div className="relative min-h-16 flex-1">
-                  {ticks.map((t) => (
-                    <span key={t.at} className={cn("absolute inset-y-0 border-l", t.day ? "border-line" : "border-line/40")} style={{ left: `${t.at}%` }} aria-hidden />
-                  ))}
-                  {now > start && now < end && <span className="absolute inset-y-0 z-10 border-l-2 border-danger" style={{ left: `${((now - start) / span) * 100}%` }} title="Now" aria-hidden />}
-                  {board.interruptions
-                    .filter((i) => i.machine.id === m.id)
-                    .map((i) => {
-                      const left = Math.max(0, pos(i.segmentStart));
-                      const right = Math.min(100, pos(i.segmentEnd));
-                      if (right <= 0 || left >= 100) return null;
-                      return (
-                        <button
-                          key={i.id}
-                          type="button"
-                          onClick={() => navigate(`/planning/job-order/${i.workOrderId}`)}
-                          className="absolute top-2 bottom-2 min-w-1 overflow-hidden rounded border border-success bg-success-soft px-1 text-left text-xs leading-tight focus-visible:outline-2"
-                          style={{ left: `${left}%`, width: `${Math.max(0.4, right - left)}%` }}
-                          title={`${i.woNo} · ${i.process}\n${i.status === "REQUESTED" ? "Running, to be stopped" : "Made before the stop"} for ${i.urgentWoNo}: ${i.sessionGood} ${i.uom}\n${formatDateTime(i.segmentStart)} → ${i.status === "REQUESTED" ? "now" : formatDateTime(i.segmentEnd)}`}
-                        >
-                          <span className="block truncate font-medium">{i.woNo}</span>
-                          <span className="block truncate text-muted">
-                            {i.sessionGood} {i.uom} done
-                          </span>
-                        </button>
-                      );
-                    })}
-                  {mine.map((o) => {
-                    const left = Math.max(0, pos(o.plannedStart));
-                    const right = Math.min(100, pos(o.plannedEnd));
-                    if (right <= 0 || left >= 100) return null;
-                    const late = o.requiredDate && new Date(o.plannedEnd) > new Date(`${o.requiredDate}T23:59:59`);
-                    return (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => navigate(`/planning/job-order/${o.workOrderId}`)}
-                        className={cn("absolute top-2 bottom-2 min-w-1 overflow-hidden rounded border px-1 text-left text-xs leading-tight focus-visible:outline-2", QUEUE[o.queue].bar, PRIO_EDGE[o.priority], o.frozen && "border-dashed", late && "ring-2 ring-danger")}
-                        style={{ left: `${left}%`, width: `${Math.max(0.4, right - left)}%` }}
-                        title={`#${o.seq} ${o.woNo} · ${o.process}\n${QUEUE[o.queue].label}${o.cutQueue ? ` (${o.cutQueue.runNo}${o.cutQueue.reason ? `: ${o.cutQueue.reason}` : ""})` : ""} · ${o.priority.toLowerCase()} priority\n${formatDateTime(o.plannedStart)} → ${formatDateTime(o.plannedEnd)}\n${o.qty} ${o.uom} · setup ${o.setupMinutes} min + run ${hours(o.runMinutes)}${o.requiredDate ? `\nRequired ${formatDate(o.requiredDate)}` : ""}${o.frozen ? "\nKept (running / frozen)" : ""}`}
-                      >
-                        <span className="flex items-center gap-1 truncate font-medium">
-                          {o.queue === "CUT_QUEUE" && <Siren className="size-3 shrink-0 text-danger" aria-label="Cut queue" />}
-                          {o.woNo}
-                        </span>
-                        <span className="block truncate text-muted">{o.process}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-          {!board.machines.length && <p className="py-8 text-center text-sm text-muted">No active machines.</p>}
-        </div>
-      </div>
-      <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
-        {(Object.keys(QUEUE) as ScheduleOp["queue"][]).map((k) => (
-          <span key={k} className="inline-flex items-center gap-1.5">
-            <span className={cn("inline-block h-3 w-6 rounded-sm border", QUEUE[k].swatch)} aria-hidden />
-            {QUEUE[k].label}
-          </span>
-        ))}
-        <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-3 w-6 rounded-sm border border-success bg-success-soft" aria-hidden />
-          Made before the stop
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-3 w-6 rounded-sm border border-line border-l-4 border-l-danger bg-surface" aria-hidden />
-          Thick left edge = urgent / high priority
-        </span>
-        <span>Dashed = kept (running or frozen)</span>
-        <span>Red ring = finishes after the required date</span>
-        <span>Red line = now</span>
-      </p>
-    </Card>
-  );
-}
-
-function OperationList({ run }: { run: ScheduleRun }) {
+function OperationList({ run, onOpen }: { run: ScheduleRun; onOpen: (workOrderId: string) => void }) {
   const [q, setQ] = useState("");
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -316,7 +147,7 @@ function OperationList({ run }: { run: ScheduleRun }) {
   return (
     <>
       <DataTable
-        columns={opColumns(true)}
+        columns={opColumns(onOpen)}
         rows={rows}
         rowKey={(o) => o.id}
         toolbar={<SearchInput value={q} onChange={setQ} placeholder="Search Job Order, process, Father Code" />}
@@ -327,14 +158,21 @@ function OperationList({ run }: { run: ScheduleRun }) {
   );
 }
 
-function opColumns(link: boolean): Column<ScheduleOp>[] {
+function opColumns(onOpen?: (workOrderId: string) => void): Column<ScheduleOp>[] {
   return [
-    { key: "start", header: "Start", cell: (o) => <span className="whitespace-nowrap tabular-nums">{formatDateTime(o.plannedStart)}</span> },
+    { key: "start", header: "Start", cell: (o) => (
+        <span className="whitespace-nowrap tabular-nums">
+          {formatDateTime(o.plannedStart)}
+          {moved(o) && <span className="block text-xs text-muted">now expected {when(ms(o.expected!.start))}</span>}
+          {o.waiting && <span className="block text-xs text-danger">can't run now</span>}
+        </span>
+      ) },
     { key: "end", header: "End", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap tabular-nums">{time(o.plannedEnd)}{new Date(o.plannedEnd).toDateString() !== new Date(o.plannedStart).toDateString() ? ` (${formatDate(o.plannedEnd)})` : ""}</span> },
     { key: "seq", header: "#", className: "w-10 tabular-nums", cell: (o) => o.seq },
-    { key: "job", header: "Job Order", cell: (o) => (link ? <Link to={`/planning/job-order/${o.workOrderId}`} className="font-medium text-primary hover:underline">{o.woNo}</Link> : <span className="font-medium">{o.woNo}</span>) },
+    { key: "job", header: "Job Order", cell: (o) => (onOpen ? <button type="button" onClick={() => onOpen(o.workOrderId)} className="font-medium whitespace-nowrap text-primary hover:underline">{o.woNo}</button> : <span className="font-medium whitespace-nowrap">{o.woNo}</span>) },
     { key: "step", header: "Step", cell: (o) => `${o.stepSeq}. ${o.process}` },
-    { key: "qty", header: "Qty", className: "text-right", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap tabular-nums">{o.qty} {o.uom}</span> },
+    { key: "machine", header: "Machine", cell: (o) => <span className="whitespace-nowrap">{o.machineCode}</span> },
+    { key: "qty", header: "Qty", className: "text-right", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap tabular-nums">{formatQty(o.qty)} {o.uom}</span> },
     { key: "time", header: "Time", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap">{hours(o.setupMinutes + o.runMinutes)}</span> },
     { key: "prio", header: "Priority", cell: (o) => <StatusBadge kind="priority" value={o.priority} /> },
     {
@@ -344,7 +182,7 @@ function opColumns(link: boolean): Column<ScheduleOp>[] {
       cell: (o) =>
         o.queue === "CUT_QUEUE" ? (
           <span title={o.cutQueue?.reason ?? undefined}>
-            <Badge tone="danger">Cut queue{o.cutQueue ? ` · ${o.cutQueue.runNo}` : ""}</Badge>
+            <Badge tone="danger">Cut queue</Badge>
           </span>
         ) : o.queue === "RESUME" ? (
           <Badge tone="info">Continues after the stop</Badge>
@@ -362,8 +200,9 @@ function opColumns(link: boolean): Column<ScheduleOp>[] {
 export function UnscheduledList({ run }: { run: ScheduleRun }) {
   return (
     <Card title={`Not planned (${run.summary.unscheduled.length})`}>
+      <Paged rows={run.summary.unscheduled}>{(shown) => (
       <ul className="divide-y divide-line text-sm">
-        {run.summary.unscheduled.map((u) => (
+        {shown.map((u) => (
           <li key={u.woProcessId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
             <Link to={`/planning/job-order/${u.workOrderId}`} className="font-medium text-primary hover:underline">
               {u.woNo}
@@ -374,6 +213,7 @@ export function UnscheduledList({ run }: { run: ScheduleRun }) {
           </li>
         ))}
       </ul>
+      )}</Paged>
     </Card>
   );
 }
@@ -395,8 +235,11 @@ function HorizonFields({ form, set, field }: { form: { horizonDays: string; froz
 
 export function AutoDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
   const [form, setForm] = useState({ horizonDays: "14", frozenHours: "0" });
+  // Not changed here: the same as in the applied plan.
+  const [finish, setFinish] = useState<string | null>(null);
+  const applied = useDelivery().data?.finishHours;
   const { field, handle } = useFormError();
-  const run = usePlanningMutation(() => api.post<ScheduleRun>("/planning/schedule/runs", { horizonDays: Number(form.horizonDays), frozenHours: Number(form.frozenHours) }));
+  const run = usePlanningMutation(() => api.post<ScheduleRun>("/planning/schedule/runs", { horizonDays: Number(form.horizonDays), frozenHours: Number(form.frozenHours), finishHours: finish?.trim() ? Number(finish) : undefined }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     run.mutate(undefined, { onSuccess: (r) => onDone(r.id), onError: handle });
@@ -406,7 +249,7 @@ export function AutoDialog({ onClose, onDone }: { onClose: () => void; onDone: (
       open
       onClose={onClose}
       title="Auto schedule"
-      description="Plans every open step of released Job Orders on the machines that can do it: urgent and high priority first, then the earliest required date. You review the result before it is applied."
+      description="Gives every open step of released Job Orders a machine from the category on its Master Card, the one that finishes earliest. Urgent and high priority first, then the earliest required date. You review the result before it is applied."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -418,6 +261,9 @@ export function AutoDialog({ onClose, onDone }: { onClose: () => void; onDone: (
     >
       <form id="auto-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
         <HorizonFields form={form} set={(k, v) => setForm((f) => ({ ...f, [k]: v }))} field={field} />
+        <Field label="QC and packing (working hours)" error={field("finishHours")} hint="Time after the last process before a Job Order is ready. Used to decide what is late." className="sm:col-span-2">
+          {(p) => <Input {...p} inputMode="decimal" value={finish ?? (applied === undefined ? "" : String(applied))} onChange={(e) => setFinish(e.target.value)} />}
+        </Field>
       </form>
     </Dialog>
   );
@@ -486,7 +332,7 @@ export function UrgentDialog({ onClose, onDone }: { onClose: () => void; onDone:
     >
       <UrgentTimes o={o} />
       <li>
-        {o.stopped.woNo}: {o.stopped.remaining} {o.stopped.uom} left, continues {formatDateTime(o.stopped.resumeStart)}, {o.stopped.process} ends <b>{formatDateTime(o.stopped.stepEnd)}</b>
+        {o.stopped.woNo}: {formatQty(o.stopped.remaining)} {o.stopped.uom} left, continues {formatDateTime(o.stopped.resumeStart)}, {o.stopped.process} ends <b>{formatDateTime(o.stopped.stepEnd)}</b>
         {o.stopped.stepEndIfWaiting ? ` (${formatDateTime(o.stopped.stepEndIfWaiting)} if not stopped)` : ""}
       </li>
       <li>Extra setup: {o.stopped.extraSetupMinutes} min</li>
@@ -642,7 +488,7 @@ export function ReviewDialog({ id, onClose }: { id: string; onClose: () => void 
               <span>Finish after the required date: {s!.late.map((l) => `${l.woNo} (${lateText(l.lateMinutes)})`).join(", ")}</span>
             </p>
           )}
-          <DataTable columns={opColumns(false)} rows={[...r!.operations].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart))} rowKey={(o) => o.id} empty={<p className="px-4 py-6 text-center text-sm text-muted">Nothing could be planned.</p>} />
+          <DataTable columns={opColumns()} rows={[...r!.operations].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart))} rowKey={(o) => o.id} empty={<p className="px-4 py-6 text-center text-sm text-muted">Nothing could be planned.</p>} />
           {s!.unscheduled.length > 0 && <UnscheduledList run={r!} />}
         </div>
       )}

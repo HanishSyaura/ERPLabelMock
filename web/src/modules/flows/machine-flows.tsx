@@ -33,7 +33,7 @@ function RescheduleStep({ flow, d, p, onBack }: { flow: SystemFlow; d: Dashboard
       </FlowEnd>
     ) : (
       <>
-        <p className="rounded-lg border border-line bg-surface p-4 text-sm">
+        <p className="rounded-md edge bg-surface p-4 text-sm">
           {d.machine.code} is still {d.machine.status.toLowerCase()}. Ask the planner to run Auto schedule so its waiting steps move.
         </p>
         <StepNav onBack={onBack} />
@@ -133,7 +133,7 @@ export function MaintenanceFlow({ flow }: { flow: SystemFlow }) {
           <Picked label="Machine" value={machineLine(d)} onChange={pick} />
           {(step === "maintenance" || step === "available") &&
             (d.machine.status === "RUNNING" || d.machine.status === "BREAKDOWN" ? (
-              <p className="rounded-lg border border-line bg-surface p-4 text-sm">This machine is {d.machine.status.toLowerCase()}; planned maintenance starts from an available machine.</p>
+              <p className="rounded-md edge bg-surface p-4 text-sm">This machine is {d.machine.status.toLowerCase()}; planned maintenance starts from an available machine.</p>
             ) : (
               <InlineStep>
                 <MachineStatusDialog

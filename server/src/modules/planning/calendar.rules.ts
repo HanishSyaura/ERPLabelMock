@@ -149,6 +149,59 @@ export function overlappingShifts(shifts: ShiftDef[]): [string, string] | null {
   return null;
 }
 
+export interface Span {
+  start: Date;
+  end: Date;
+}
+
+/** Working time between two moments, one span per stretch without a stop. */
+export function workingSpans(windows: WorkWindow[], from: Date, to: Date): Span[] {
+  const out: Span[] = [];
+  for (const w of windows) {
+    const start = w.start > from ? w.start : from;
+    const end = w.end < to ? w.end : to;
+    if (start >= end) continue;
+    const last = out[out.length - 1];
+    if (last && last.end.getTime() === start.getTime()) last.end = end;
+    else out.push({ start, end });
+  }
+  return out;
+}
+
+/** Spans without the parts that lie in a hole. */
+export const cutSpans = (spans: Span[], holes: Span[]): Span[] =>
+  holes.reduce(
+    (list, h) => list.flatMap((s) => (h.end <= s.start || h.start >= s.end ? [s] : [{ start: s.start, end: h.start }, { start: h.end, end: s.end }].filter((x) => x.start < x.end))),
+    spans,
+  );
+
+/**
+ * When a session really produced. From Check In to Check Out, without:
+ *  - time its machine was down;
+ *  - breaks (unless the whole session lies inside the break);
+ *  - time outside the shifts, unless somebody checked in or out during it
+ *    (overtime). `open` = not checked out yet, so its end proves nothing.
+ * Without a shift calendar only the downtime is removed.
+ */
+export function workedSpans(windows: WorkWindow[], from: Date, to: Date, down: Span[] = [], open = false): Span[] {
+  if (from >= to) return [];
+  const holes: Span[] = [];
+  for (let i = 0; windows.length && i <= windows.length; i++) {
+    const before = windows[i - 1];
+    const after = windows[i];
+    const gap = { start: before?.end ?? new Date(-8.64e15), end: after?.start ?? new Date(8.64e15) };
+    if (gap.end <= from || gap.start >= to || gap.start >= gap.end) continue;
+    const isBreak = before && after && before.day === after.day && before.shiftId === after.shiftId;
+    const startedIn = from >= gap.start;
+    if (isBreak ? startedIn && to <= gap.end : startedIn || (!open && to < gap.end)) continue;
+    holes.push(gap);
+  }
+  return cutSpans([{ start: from, end: to }], [...holes, ...down]);
+}
+
+/** Total minutes of the spans. */
+export const spanMinutes = (spans: Span[]) => spans.reduce((t, s) => t + (s.end.getTime() - s.start.getTime()) / 60_000, 0);
+
 /** Net working minutes per day key. */
 export function capacityByDay(windows: WorkWindow[]) {
   const m = new Map<string, number>();

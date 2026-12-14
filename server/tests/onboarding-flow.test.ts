@@ -74,12 +74,12 @@ describe("guided journeys", () => {
       afrfDetail: "d", packingInstruction: "8 rolls / carton", specialInstruction: "s", afrfRemark: "r", labelWidthMm: 80, labelHeightMm: 120, shape: "Rectangle", cornerRadiusMm: 2,
       across: 3, gapAcrossMm: 3, gapAroundMm: 0, coreMm: 76, labelsPerRoll: 2000, winding: "3", maxRollDiameterMm: 300, rollsPerCarton: 8, printMethod: "UV flexo", colours: "CMYK",
       feedLengthMm: 254, feedUps: 6, actualUps: 6, sampleCount: 5, bomDetail: [{ sonCode: added.sonCodes[0], manualQpa: 0.02 }],
-      processDetail: [{ seq: 1, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "m/min" }],
+      processDetail: [{ seq: 1, outputPerPress: 6, noOfPrint: 4 }],
     };
     await a.patch(`/products/${pid}/cards/${card.id}`, { spec, routineId: rt, changeNote: "First issue (product onboarding)" }).expect(200);
     const detail = (await a.get(`/products/${pid}`).expect(200)).body.data;
     expect(detail.draft.releaseProblems).toEqual([]);
-    expect(detail.draft.spec).toMatchObject({ afrfMaterial: "PP white", packingInstruction: "8 rolls / carton", processDetail: [{ seq: 1, speed: 60 }] });
+    expect(detail.draft.spec).toMatchObject({ afrfMaterial: "PP white", packingInstruction: "8 rolls / carton", processDetail: [{ seq: 1, outputPerPress: 6 }] });
     const qpa = detail.draft.qpa.find((l: { sonCode: string }) => l.sonCode === added.sonCodes[0]);
     expect(qpa.qpa).toBe(0.02);
     const m = (await a.get(`/materials/${part.id}`).expect(200)).body.data;

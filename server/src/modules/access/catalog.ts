@@ -177,6 +177,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     description: "Material issue, additional issue, returns and rejects.",
     permissions: [
       "shopfloor.handheld",
+      "shopfloor.machine.change",
       "planning.jo.view",
       "planning.pjo.view",
       "planning.mrs.view",
@@ -196,6 +197,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     description: "Records IQC and OQC inspections and prints labels.",
     permissions: [
       "shopfloor.handheld",
+      "shopfloor.machine.change",
       "bom.view",
       "planning.jo.view",
       "planning.pjo.view",
@@ -213,7 +215,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "QC_SUPERVISOR",
     name: "QC Supervisor",
     description: "All QC functions including dispositions, templates and the Defect Master.",
-    permissions: [...views, ...all("qc."), "shopfloor.handheld", "reports.export"],
+    permissions: [...views, ...all("qc."), "shopfloor.handheld", "shopfloor.machine.change", "reports.export"],
   },
   {
     code: "MANAGEMENT",

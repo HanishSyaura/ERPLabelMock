@@ -151,7 +151,7 @@ export const MOVEMENT_PERMISSION: Record<MovementType, string> = {
 };
 
 export const useDaily = (date: string) => useQuery({ queryKey: ["planning", "daily", date], queryFn: () => api.get<DailyData>(`/planning/daily${qs({ date })}`), placeholderData: (p) => p });
-export const useMrsList = (p: { page: number; q?: string; status?: string; withOnHand?: string; activeJob?: string }) =>
+export const useMrsList = (p: { page: number; pageSize?: number; q?: string; status?: string; withOnHand?: string; activeJob?: string }) =>
   useQuery({ queryKey: ["planning", "mrs", p], queryFn: () => api.list<MrsRow>(`/material/requisitions${qs(p)}`), placeholderData: (prev) => prev });
 export const useMrs = (id: string | null) => useQuery({ queryKey: ["planning", "mrs", "detail", id], queryFn: () => api.get<MrsDetail>(`/material/requisitions/${id}`), enabled: !!id });
 export const useMovements = (p: { page: number; type?: MovementType; q?: string; from?: string; to?: string }) =>

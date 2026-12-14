@@ -6,7 +6,7 @@ import { ConfirmDialog, DataTable, ErrorState, LoadingState, PageHeader, SearchI
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -92,7 +92,7 @@ export function PartCategoryPage() {
     <>
       <PageHeader
         title="Part Category Master"
-        description="What a part is: label stock, film, ink, foil, ribbon, core… The kind decides which specification fields its parts show."
+        description="What a part is, such as label stock, ink or core. The kind decides which fields its parts have."
         crumbs={[{ label: "Master Data" }, { label: "Part Category Master" }]}
         actions={
           manage && (
@@ -375,7 +375,7 @@ export function PartMasterPage() {
     <>
       <PageHeader
         title="Part Master"
-        description="Every item code: label stock, film, ink, varnish, foil, ribbon, core, packaging and the finished labels. Son Codes and the MRS pick raw parts from here; a finished-good part's Artwork No. is its Father Code."
+        description="Every item code: raw materials, packaging and finished labels."
         crumbs={[{ label: "Master Data" }, { label: "Part Master" }]}
       />
       <DataTable
@@ -745,7 +745,7 @@ export function PartDetailPage() {
           </>
         }
       />
-      <div className="mb-4 flex flex-col gap-4 rounded-lg border border-line bg-surface p-4 sm:flex-row sm:items-center">
+      <div className="mb-4 flex flex-col gap-4 rounded-md edge bg-surface p-4 sm:flex-row sm:items-center">
         <ArtworkThumb file={p.image} className="size-20 shrink-0" />
         <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-6 gap-y-2 text-sm lg:grid-cols-5">
           <div>
@@ -962,7 +962,7 @@ function Locations({ part, readOnly }: { part: PartDetail; readOnly: boolean }) 
     { key: "shelf", header: "Shelf", cell: (l) => l.shelfLocation ?? "—" },
     { key: "lot", header: "Lot no.", cell: (l) => l.lotNo ?? "—" },
     { key: "hold", header: "DO hold qty", className: "text-right", cell: (l) => <span className="tabular-nums">{l.doHoldQty}</span> },
-    { key: "qty", header: "Location qty", className: "text-right", cell: (l) => <span className="font-medium tabular-nums">{l.qty}</span> },
+    { key: "qty", header: "Location qty", className: "text-right", cell: (l) => <span className="font-medium tabular-nums">{formatQty(l.qty)}</span> },
     { key: "upd", header: "Updated", hideOnMobile: true, cell: (l) => <span className="text-xs">{l.updatedBy} · {formatDateTime(l.updatedAt)}</span> },
     ...(readOnly
       ? []

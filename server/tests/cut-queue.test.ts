@@ -125,6 +125,10 @@ describe("pause the running job, then continue it", () => {
 
     const board = (await planner.get("/planning/schedule").expect(200)).body.data;
     expect(board.interruptions).toEqual([expect.objectContaining({ woNo: a.woNo, open: false, sessionGood: "45000", machine: expect.objectContaining({ code: "FX-01" }) })]);
+    // The timeline shows the real work: A made 45,000, B ran, A is running again.
+    expect(board.sessions.map((x: { woNo: string; goodQty: string; stoppedFor: string | null }) => [x.woNo, x.goodQty, x.stoppedFor]).sort()).toEqual([[a.woNo, "0", null], [a.woNo, "45000", b.woNo], [b.woNo, "20000", null]]);
+    expect(board.windows.length).toBeGreaterThan(0);
+    expect(board.machines[0].processes).toEqual([expect.objectContaining({ name: "Printing" })]);
     expect((await t.db.auditLog.findMany({ where: { action: "CUT_QUEUE_STOP_REQUESTED" } })).map((x) => x.recordRef)).toEqual([a.woNo]);
   });
 

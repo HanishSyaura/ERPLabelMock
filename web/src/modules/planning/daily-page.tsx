@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { DataTable, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Input } from "@/components/ui";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { dayLabel, localDay, shiftDay, useDaily, type DailyJob } from "./ops-api";
 
 type Section = "planned" | "inProgress" | "completed";
@@ -23,7 +23,7 @@ function StepProgress({ r }: { r: DailyJob }) {
         {r.steps.done} / {r.steps.total} steps
       </p>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+        <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -46,7 +46,7 @@ const labelCell = (r: DailyJob) => (
 );
 const qtyCell = (r: DailyJob) => (
   <span className="whitespace-nowrap tabular-nums">
-    {r.quantity} {r.uom}
+    {formatQty(r.quantity)} {r.uom}
   </span>
 );
 const stepCell = (r: DailyJob) =>
@@ -98,8 +98,8 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
         className: "text-right",
         cell: (r) => (
           <span className="whitespace-nowrap tabular-nums">
-            {r.outputToday.good}
-            {r.outputToday.reject !== "0" && <span className="text-danger"> / {r.outputToday.reject} rej</span>}
+            {formatQty(r.outputToday.good)}
+            {r.outputToday.reject !== "0" && <span className="text-danger"> / {formatQty(r.outputToday.reject)} rej</span>}
           </span>
         ),
       },
@@ -129,7 +129,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
       className: "text-right",
       cell: (r) => (
         <span className="whitespace-nowrap tabular-nums">
-          {r.finishedQty} / {r.quantity} {r.uom}
+          {formatQty(r.finishedQty)} / {formatQty(r.quantity)} {r.uom}
         </span>
       ),
     },
@@ -188,7 +188,7 @@ export function DailyJobsTab() {
               ["Output recorded", daily.data ? [...daily.data.inProgress, ...daily.data.completed].filter((r) => r.outputToday.good !== "0").length : 0, "Job Orders with output on the day"],
             ] as const
           ).map(([label, n, hint]) => (
-            <div key={label} className="min-w-0 rounded-lg border border-line bg-surface p-3">
+            <div key={label} className="min-w-0 rounded-md edge bg-surface p-3">
               <p className="text-xs text-muted">{label}</p>
               <p className="text-xl font-semibold tabular-nums">{n}</p>
               <p className="truncate text-xs text-muted">{hint}</p>
@@ -201,7 +201,7 @@ export function DailyJobsTab() {
           id: s.id,
           label: (
             <>
-              {s.label} <span className="ml-1 rounded-full bg-surface-2 px-1.5 text-xs tabular-nums">{count(s.id) ?? "…"}</span>
+              {s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{count(s.id) ?? "…"}</span>
             </>
           ),
         }))}
@@ -209,6 +209,7 @@ export function DailyJobsTab() {
         onChange={(id) => set({ section: id })}
       />
       <DataTable
+        key={`${date}-${section}`}
         columns={columnsFor(section, today)}
         rows={rows}
         rowKey={(r) => r.id}

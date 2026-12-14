@@ -1,12 +1,13 @@
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Inbox, Search } from "lucide-react";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient, type Query } from "@tanstack/react-query";
+import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { groupTabs } from "@/config/navigation";
-import { ApiError } from "@/lib/api";
+import { ApiError, getPageSize, onPageSize, PAGE_SIZES, setPageSize } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { EmbeddedPage } from "./embed";
-import { Button, Dialog, Input, Spinner } from "./ui";
+import { Button, Dialog, Input, Select, Spinner } from "./ui";
 
 /* ---------- Page header (every page) ---------- */
 export function PageHeader(props: { title: string; description?: string; actions?: ReactNode; crumbs?: { label: string; to?: string }[] }) {
@@ -35,13 +36,13 @@ function GroupTabs() {
   const pages = groupTabs(pathname, can);
   if (pages.length < 2) return null;
   return (
-    <nav aria-label={pages[0]!.group} className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-surface-2 p-1">
+    <nav aria-label={pages[0]!.group} className="mb-4 flex max-w-full gap-2 overflow-x-auto pb-0.5">
       {pages.map((p) => (
         <Link
           key={p.id}
           to={p.path}
           aria-current={p.path === pathname ? "page" : undefined}
-          className={cn("shrink-0 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors", p.path === pathname ? "bg-surface text-primary shadow-sm" : "text-muted hover:text-text")}
+          className={cn("shrink-0 rounded-md border-(length:--edge-w) px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors", p.path === pathname ? "border-edge bg-action text-on-fill" : "border-transparent text-text hover:bg-surface")}
         >
           {p.tab ?? p.label}
         </Link>
@@ -80,7 +81,7 @@ function FullPageHeader({
             ))}
           </nav>
         )}
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl leading-tight font-bold tracking-tight sm:text-[1.75rem]">{title}</h1>
         {description && <p className="mt-1 text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -91,7 +92,7 @@ function FullPageHeader({
 /* ---------- Tabs (state kept by the caller, usually in the URL) ---------- */
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (id: T) => void }) {
   return (
-    <div role="tablist" className="relative mb-4 flex gap-1 overflow-x-auto border-b border-line">
+    <div role="tablist" className="relative mb-4 flex gap-2 overflow-x-auto pb-0.5">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -99,8 +100,8 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: 
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
           className={cn(
-            "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
-            value === t.id ? "border-primary text-primary" : "border-transparent text-muted hover:text-text",
+            "shrink-0 rounded-md border-(length:--edge-w) px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors max-sm:min-h-11",
+            value === t.id ? "border-edge bg-action text-on-fill" : "border-transparent text-text hover:bg-surface",
           )}
         >
           {t.label}
@@ -252,7 +253,7 @@ function MobileRows<T>({ columns, rows, rowKey, onRowClick }: { columns: Column<
               <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
                 {rowsCols.map((c) => (
                   <div key={c.key} className="contents">
-                    <dt className="text-xs text-muted uppercase">{c.header}</dt>
+                    <dt className="text-xs text-muted">{c.header}</dt>
                     <dd className="min-w-0 text-right break-words [&_*]:!text-right">{c.cell(row)}</dd>
                   </div>
                 ))}
@@ -286,9 +287,72 @@ export interface SortState {
   dir: "asc" | "desc";
 }
 
+/* ---------- Paging ---------- */
+const usePageSize = () => useSyncExternalStore(onPageSize, getPageSize);
+const isPagedList = (q: Query) => !!(q.state.data as { meta?: { pageSize?: number } } | undefined)?.meta?.pageSize;
+
+/** "Showing 11–20 of 120", rows per page (for every table), "Page 2 of 12" with previous / next. */
+function Pager({ page, pageCount, total, onPage, className }: { page: number; pageCount: number; total?: number; onPage: (p: number) => void; className?: string }) {
+  const size = usePageSize();
+  const qc = useQueryClient();
+  const change = (n: number) => {
+    setPageSize(n);
+    onPage(1);
+    // Lists already loaded have the old number of rows.
+    qc.removeQueries({ type: "inactive", predicate: isPagedList });
+    void qc.invalidateQueries({ predicate: isPagedList });
+  };
+  return (
+    <div className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm text-muted", className)}>
+      <span>{total === undefined ? "" : total === 0 ? "0 records" : `Showing ${((page - 1) * size + 1).toLocaleString()}–${Math.min(page * size, total).toLocaleString()} of ${total.toLocaleString()}`}</span>
+      <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
+        <label className="flex items-center gap-2 sm:mr-2">
+          Rows per page
+          <Select value={size} onChange={(e) => change(Number(e.target.value))} className="w-auto sm:h-8">
+            {PAGE_SIZES.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <div className="flex items-center gap-1 sm:gap-2">
+        <span className="whitespace-nowrap max-sm:sr-only">
+          Page {page} of {pageCount}
+        </span>
+        <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page" icon={<ChevronLeft className="size-4" />} />
+        <Button size="sm" variant="ghost" disabled={page >= pageCount} onClick={() => onPage(page + 1)} aria-label="Next page" icon={<ChevronRight className="size-4" />} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Pages rows already in the browser. The page is clamped when the list shrinks. */
+function usePaged<T>(rows: T[] | undefined) {
+  const size = usePageSize();
+  const [wanted, setPage] = useState(1);
+  const total = rows?.length ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(wanted, pageCount);
+  return { rows: rows?.slice((page - 1) * size, page * size), page, pageCount, total, setPage };
+}
+
+/** Paging for a hand-written table inside a card; no pager when the rows fit the smallest page. */
+export function Paged<T>({ rows, children }: { rows: T[]; children: (rows: T[]) => ReactNode }) {
+  const p = usePaged(rows);
+  return (
+    <>
+      {children(p.rows ?? [])}
+      {p.total > PAGE_SIZES[0]! && <Pager page={p.page} pageCount={p.pageCount} total={p.total} onPage={p.setPage} className="mt-2 border-t border-line" />}
+    </>
+  );
+}
+
+/** Pass page / pageCount / onPage for a list paged by the server; without them the rows are paged here. */
 export function DataTable<T>({
   columns,
-  rows,
+  rows: allRows,
   rowKey,
   loading,
   error,
@@ -319,13 +383,21 @@ export function DataTable<T>({
   empty?: ReactNode;
   toolbar?: ReactNode;
 }) {
+  const local = usePaged(allRows);
+  const rows = onPage ? allRows : local.rows;
+  // The last row of the last page was handled or removed: step back to a page that exists.
+  const pastEnd = !loading && !error && !!onPage && page !== undefined && pageCount !== undefined && page > pageCount;
+  useEffect(() => {
+    if (pastEnd) onPage!(pageCount!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pastEnd, pageCount]);
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-surface">
-      {toolbar && <div className="flex flex-col gap-2 border-b border-line p-3 sm:flex-row sm:flex-wrap sm:items-center">{toolbar}</div>}
+    <div className="min-w-0 rounded-lg edge lift bg-surface">
+      {toolbar && <div onChange={() => local.setPage(1)} className="flex flex-col gap-2 edge-b p-3 sm:flex-row sm:flex-wrap sm:items-center">{toolbar}</div>}
       {!loading && !error && rows && rows.length > 0 && <MobileRows columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />}
       <div className="relative overflow-x-auto">
         <table className="hidden w-full text-left text-sm sm:table">
-          <thead className="bg-surface-2 text-xs font-medium tracking-wide text-muted uppercase">
+          <thead className="bg-surface-2 text-xs font-medium text-muted">
             <tr>
               {columns.map((c) => {
                 const active = sort?.field === c.sortKey;
@@ -333,7 +405,7 @@ export function DataTable<T>({
                   <th key={c.key} scope="col" className={cn("px-3 py-2.5 whitespace-nowrap", c.hideOnMobile && "hidden sm:table-cell", c.className)}>
                     {c.sortKey && onSort ? (
                       <button
-                        className="inline-flex items-center gap-1 uppercase hover:text-text"
+                        className="inline-flex items-center gap-1 hover:text-text"
                         onClick={() => onSort({ field: c.sortKey!, dir: active && sort?.dir === "asc" ? "desc" : "asc" })}
                         aria-label={`Sort by ${c.header}`}
                       >
@@ -360,7 +432,7 @@ export function DataTable<T>({
                   tabIndex={onRowClick ? 0 : undefined}
                 >
                   {columns.map((c) => (
-                    <td key={c.key} className={cn("px-3 py-2.5 align-middle", c.hideOnMobile && "hidden sm:table-cell", c.className)}>
+                    <td key={c.key} className={cn("px-3 py-2.5 align-middle [&_a]:whitespace-nowrap", c.hideOnMobile && "hidden sm:table-cell", c.className)}>
                       {c.cell(row)}
                     </td>
                   ))}
@@ -372,18 +444,9 @@ export function DataTable<T>({
         {!loading && error ? <ErrorState error={error} onRetry={onRetry} /> : null}
         {!loading && !error && rows?.length === 0 && (empty ?? <EmptyState title="No records found" description="Try a different search or filter." />)}
       </div>
-      {page !== undefined && pageCount !== undefined && onPage && (
-        <div className="flex items-center justify-between gap-3 border-t border-line px-3 py-2 text-sm text-muted">
-          <span>{total !== undefined ? `${total.toLocaleString()} record${total === 1 ? "" : "s"}` : ""}</span>
-          <div className="flex items-center gap-2">
-            <span>
-              Page {page} of {pageCount}
-            </span>
-            <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page" icon={<ChevronLeft className="size-4" />} />
-            <Button size="sm" variant="ghost" disabled={page >= pageCount} onClick={() => onPage(page + 1)} aria-label="Next page" icon={<ChevronRight className="size-4" />} />
-          </div>
-        </div>
-      )}
+      {onPage
+        ? page !== undefined && pageCount !== undefined && <Pager page={page} pageCount={pageCount} total={total} onPage={onPage} className="edge-t" />
+        : !loading && !error && local.total > 0 && <Pager page={local.page} pageCount={local.pageCount} total={local.total} onPage={local.setPage} className="edge-t" />}
     </div>
   );
 }

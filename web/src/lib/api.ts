@@ -89,10 +89,42 @@ function safeJson(text: string): unknown {
   }
 }
 
+/** Rows per table page: one choice for every table, kept in this browser. */
+export const PAGE_SIZES = [5, 10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = 10;
+const PAGE_SIZE_KEY = "mes.pageSize";
+function storedPageSize() {
+  try {
+    const n = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    return PAGE_SIZES.includes(n) ? n : DEFAULT_PAGE_SIZE;
+  } catch {
+    return DEFAULT_PAGE_SIZE;
+  }
+}
+let pageSize = storedPageSize();
+const pageSizeListeners = new Set<() => void>();
+export const getPageSize = () => pageSize;
+export const onPageSize = (fn: () => void) => {
+  pageSizeListeners.add(fn);
+  return () => void pageSizeListeners.delete(fn);
+};
+export function setPageSize(n: number) {
+  pageSize = n;
+  try {
+    localStorage.setItem(PAGE_SIZE_KEY, String(n));
+  } catch {
+    // Private mode: the choice lasts until the page is reloaded.
+  }
+  pageSizeListeners.forEach((fn) => fn());
+}
+
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
-  /** GET a paged list: returns `{ data, meta }`. */
-  list: <T>(path: string) => request<Paged<T>>("GET", path, undefined, true),
+  /**
+   * GET a paged list: returns `{ data, meta }`. A list asked for by page gets the
+   * chosen rows per page; a list to pick from passes its own pageSize.
+   */
+  list: <T>(path: string) => request<Paged<T>>("GET", /[?&]page=/.test(path) && !/[?&]pageSize=/.test(path) ? `${path}&pageSize=${pageSize}` : path, undefined, true),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body ?? {}),
   patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body ?? {}),

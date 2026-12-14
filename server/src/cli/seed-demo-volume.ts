@@ -85,7 +85,7 @@ const PRODUCTS: Product[] = [
 ];
 
 /** [product, quantity, released hours ago, priority, days to required date, start production?, OQC result]. */
-type Oqc = "pass" | "rework" | "hold" | "inspecting" | "none";
+type Oqc = "pass" | "pass, part labelled" | "pass, no labels" | "rework" | "hold" | "inspecting" | "none";
 const JOBS: [string, number, number, Prio, number, boolean, Oqc][] = [
   ["FG-20101", 240000, 290, "NORMAL", 7, true, "pass"],
   ["FG-20301", 600000, 284, "HIGH", 6, true, "pass"],
@@ -98,10 +98,10 @@ const JOBS: [string, number, number, Prio, number, boolean, Oqc][] = [
   ["FG-20402", 250000, 180, "NORMAL", 7, true, "pass"],
   ["FG-20502", 500000, 166, "NORMAL", 6, true, "pass"],
   ["FG-20101", 240000, 150, "NORMAL", 7, true, "pass"],
-  ["FG-20401", 150000, 130, "HIGH", 4, true, "pass"],
+  ["FG-20401", 150000, 130, "HIGH", 4, true, "pass, part labelled"],
   ["FG-20301", 600000, 112, "NORMAL", 7, true, "inspecting"],
-  ["FG-20201", 120000, 94, "NORMAL", 7, true, "pass"],
-  ["FG-20102", 180000, 76, "NORMAL", 6, true, "pass"],
+  ["FG-20201", 120000, 94, "NORMAL", 7, true, "pass, no labels"],
+  ["FG-20102", 180000, 76, "NORMAL", 6, true, "pass, part labelled"],
   ["FG-20202", 80000, 60, "URGENT", 3, true, "none"],
   ["FG-20501", 800000, 46, "NORMAL", 8, true, "none"],
   ["FG-20302", 200000, 30, "NORMAL", 6, true, "none"],
@@ -168,14 +168,9 @@ export async function loadVolume(d: VolumeDeps) {
         dieCutId: dieId(p.die),
         sampleCount: 2,
         processDetail: steps.map((st, k) => {
-          const [c, m] = CAT[st.process.code]!;
-          const std = d.speedOf(m, st.process.code);
-          return { seq: st.seq, machineCategoryId: d.mcat[c], defaultMachineId: d.mach[m], setupMins: std?.[2] ?? 20, outputPerPress: k === 0 ? 6 : null, noOfPrint: k === 0 ? 4 : null, speed: std?.[1] ?? 60, speedUom: "m/min" };
+          const [c] = CAT[st.process.code]!;
+          return { seq: st.seq, machineCategoryId: d.mcat[c], outputPerPress: k === 0 ? 6 : null, noOfPrint: k === 0 ? 4 : null };
         }),
-        printingMachines: [
-          { machineCategoryId: d.mcat.PRESS, machineId: d.mach["FP-01"], noOfPrint: 8, setupMins: 60, outputPerPress: 6, speed: 80 },
-          { machineCategoryId: d.mcat.PRESS, machineId: d.mach["FP-02"], noOfPrint: 6, setupMins: 50, outputPerPress: 6, speed: 70 },
-        ],
       },
       routineId: d.routine[p.routine],
       changeNote: "First issue",
@@ -356,14 +351,16 @@ export async function loadVolume(d: VolumeDeps) {
         if (j.face) await post(`/material/lines/${j.face}/return`, { qty: Math.max(1, Math.round(Number(j.lines[0]!.requested) * 0.01)), lotRef: lotFor(j.lines[0]!.materialCode, i), clientTxnId: txn() });
         if (oqc !== "none") j.oqcId = (await post<{ id: string }>("/qc/oqc", { workOrderId: j.woId, qty: j.good, sampleSize: sampleSize(j.good) })).id;
       });
+    // Part labelled: about half the full cartons, so "Make labels" has a lot to finish.
     const labels = (id: () => string | undefined) => async () => {
       const perCarton = Number(p.spec.labelsPerRoll) * Number(p.spec.rollsPerCarton);
-      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty: j.good, qtyPerCarton: perCarton });
+      const totalQty = oqc === "pass, part labelled" ? Math.min(j.good, Math.max(1, Math.floor(j.good / perCarton / 2)) * perCarton) : j.good;
+      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty, qtyPerCarton: perCarton });
       await post("/qc/labels/print", { ids: r.ids });
     };
-    if (oqc === "pass" && t + 3 * HOUR < now) {
+    if (oqc.startsWith("pass") && t + 3 * HOUR < now) {
       at(t + 2 * HOUR, 1, async () => void (await post(`/qc/inspections/${j.oqcId}/check-out`, { results: passAll(6, 0.8 + (i % 5) * 0.2) })));
-      at(t + 3 * HOUR, 1, labels(() => j.oqcId));
+      if (oqc !== "pass, no labels") at(t + 3 * HOUR, 1, labels(() => j.oqcId));
     }
     if (oqc === "hold" && t + 2 * HOUR < now)
       at(t + 2 * HOUR, 1, async () => {

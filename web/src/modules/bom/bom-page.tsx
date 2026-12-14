@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { DataTable, PageHeader, SearchInput, type Column, type SortState } from "@/components/common";
 import { Badge, Button, Select } from "@/components/ui";
-import { formatDateTime } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { rev, useBoms, type BomRow } from "./api";
 import { ArtworkThumb } from "./artwork";
@@ -20,19 +20,23 @@ export function MasterCardHomePage() {
   const raw = params.get("tab");
   if (raw === "materials") return <Navigate to="/master-data/part-master" replace />;
   if (raw === "products") return <Navigate to="/bom?product=with" replace />;
+  return <LabelList />;
+}
+
+/** One plain answer per label: can production run it? */
+function LabelStatus({ b }: { b: BomRow }) {
+  const p = b.product;
+  if (b.status === "INACTIVE" || p?.status === "INACTIVE") return <Badge>Inactive</Badge>;
+  if (!p) return <Badge tone="warning">No Master Card yet</Badge>;
   return (
-    <>
-      <PageHeader
-        title="Master Card"
-        description="Every label in one list: the Father Code (artwork and label description) with its Son Codes, and the finished-good part's Master Card that production runs from. Open a row for the card; the Father Code link shows the artwork and Son Codes."
-        crumbs={[{ label: "Master Card" }]}
-      />
-      <FatherCodeList />
-    </>
+    <div className="flex flex-wrap gap-1.5 max-sm:justify-end">
+      {p.currentCardRevNo ? <Badge tone="success">Ready for production</Badge> : <Badge tone="warning">Not released yet</Badge>}
+      {p.currentCardRevNo > 0 && p.draftRevNo && <Badge tone="primary">{rev(p.draftRevNo)} in draft</Badge>}
+    </div>
   );
 }
 
-function FatherCodeList() {
+function LabelList() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -58,68 +62,50 @@ function FatherCodeList() {
   );
 
   const columns: Column<BomRow>[] = [
-    { key: "thumb", header: "Artwork", cell: (b) => <ArtworkThumb file={b.artworkFile} /> },
+    { key: "art", header: "Artwork", className: "w-28", cell: (b) => <ArtworkThumb file={b.artworkFile} className="h-16 w-20" /> },
+    {
+      key: "label",
+      header: "Label",
+      sortKey: "labelDescription",
+      cell: (b) => (
+        <div className="min-w-0">
+          <p className="text-base leading-snug font-semibold">{b.product?.name ?? b.labelDescription}</p>
+          {b.product?.customerName && <p className="text-sm text-muted">{b.product.customerName}</p>}
+        </div>
+      ),
+    },
+    { key: "part", header: "Part code", cell: (b) => (b.product ? <span className="font-medium whitespace-nowrap">{b.product.productCode}</span> : <span className="text-muted">None yet</span>) },
     {
       key: "father",
       header: "Father Code",
       sortKey: "fatherCode",
       cell: (b) => (
-        <div className="min-w-0">
-          <Link to={`/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="font-medium whitespace-nowrap text-primary hover:underline">
-            {b.fatherCode}
-          </Link>
-          <p className="max-w-xs truncate text-xs text-muted sm:hidden">{b.labelDescription}</p>
-        </div>
+        <Link to={`/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-primary underline-offset-2 hover:underline" title="Open the artwork and Son Codes">
+          {b.fatherCode}
+        </Link>
       ),
-    },
-    { key: "desc", header: "Label Description", sortKey: "labelDescription", hideOnMobile: true, cell: (b) => <span className="line-clamp-2 max-w-md">{b.labelDescription}</span> },
-    {
-      key: "product",
-      header: "Part / Master Card",
-      cell: (b) =>
-        b.product ? (
-          <div className="min-w-0">
-            <p className="font-medium">{b.product.productCode}</p>
-            <p className="line-clamp-1 max-w-56 text-xs text-muted">{[b.product.name, b.product.customerName].filter(Boolean).join(" · ")}</p>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {b.product.currentCardRevNo ? <Badge tone="success">Card {rev(b.product.currentCardRevNo)}</Badge> : <Badge tone="warning">Card not released</Badge>}
-              {b.product.draftRevNo && <Badge tone="primary">{rev(b.product.draftRevNo)} draft</Badge>}
-              {b.product.status === "INACTIVE" && <Badge tone="neutral">Product inactive</Badge>}
-            </div>
-          </div>
-        ) : (
-          <span className="text-xs text-muted">No finished-good part yet (no Master Card)</span>
-        ),
     },
     { key: "sons", header: "Son Codes", className: "text-center", cell: (b) => <span className="tabular-nums">{b.sonCount}</span> },
-    {
-      key: "rev",
-      header: "Revision",
-      hideOnMobile: true,
-      cell: (b) => (
-        <div className="text-xs whitespace-nowrap">
-          <p>Artwork {rev(b.artworkRevision)}</p>
-          <p className="text-muted">{b.componentRevision ? `BOM ${rev(b.componentRevision)}` : "No components yet"}</p>
-        </div>
-      ),
-    },
-    { key: "status", header: "Status", cell: (b) => <Badge tone={b.status === "ACTIVE" ? "success" : "neutral"}>{b.status === "ACTIVE" ? "Active" : "Inactive"}</Badge> },
-    {
-      key: "updated",
-      header: "Last Updated",
-      sortKey: "updatedAt",
-      hideOnMobile: true,
-      cell: (b) => (
-        <div className="text-xs whitespace-nowrap">
-          <p>{formatDateTime(b.updatedAt)}</p>
-          <p className="text-muted">{b.updatedBy}</p>
-        </div>
-      ),
-    },
+    { key: "state", header: "Status", cell: (b) => <LabelStatus b={b} /> },
+    { key: "updated", header: "Updated", sortKey: "updatedAt", hideOnMobile: true, cell: (b) => <span className="whitespace-nowrap text-muted">{formatDate(b.updatedAt)}</span> },
   ];
 
   return (
     <>
+      <PageHeader
+        title="Master Card"
+        description="Find a label and open it to see its artwork, materials and how it is made."
+        actions={
+          <>
+            {can("bom.create") && <Button onClick={() => setCreating(true)}>New Father Code only</Button>}
+            {can("bom.product.manage") && (
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/bom/new-product")}>
+                New Master Card
+              </Button>
+            )}
+          </>
+        }
+      />
       <DataTable
         columns={columns}
         rows={boms.data?.data}
@@ -136,7 +122,7 @@ function FatherCodeList() {
         onRowClick={(b) => navigate(b.product ? `/bom/master-card/${b.product.id}` : `/bom/${b.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => setParam({ q: v })} placeholder="Father Code, product, customer, Son Code, material" />
+            <SearchInput value={q} onChange={(v) => setParam({ q: v })} placeholder="Label, customer or code" />
             <Select value={product} onChange={(e) => setParam({ product: e.target.value })} className="sm:w-44" aria-label="Product filter">
               <option value="">All labels</option>
               <option value="with">With a Master Card</option>
@@ -147,23 +133,12 @@ function FatherCodeList() {
               <option value="ACTIVE">Active</option>
               <option value="INACTIVE">Inactive</option>
             </Select>
-            <div className="flex-1" />
-            {can("bom.product.manage") && (
-              <Button icon={<Plus className="size-4" />} onClick={() => navigate("/bom/new-product")}>
-                New Master Card
-              </Button>
-            )}
-            {can("bom.create") && (
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-                New Father Code
-              </Button>
-            )}
           </>
         }
         empty={
           <div className="px-4 py-12 text-center">
-            <p className="font-medium">{q || status || product ? "No Father Codes match." : "No Father Codes yet."}</p>
-            <p className="mt-1 text-sm text-muted">{can("bom.create") && !q && !status ? "Create the first one: upload the artwork and enter its label description." : "Try a different search or filter."}</p>
+            <p className="font-medium">{q || status || product ? "No label matches." : "No labels yet."}</p>
+            <p className="mt-1 text-sm text-muted">{q || status || product ? "Try a different search or filter." : "Choose New Master Card to set up the first one, starting from its artwork."}</p>
           </div>
         }
       />

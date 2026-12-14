@@ -98,7 +98,7 @@ export function NewPartJourney() {
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || busy ? undefined : go} locked={(s) => s === "done"} />
       </Card>
-      {errors.form && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
+      {errors.form && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
 
       {step === "type" && (
         <Card title="1. What kind of part?">
@@ -292,7 +292,7 @@ export function NewPartJourney() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button disabled={index === 0 || busy} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>

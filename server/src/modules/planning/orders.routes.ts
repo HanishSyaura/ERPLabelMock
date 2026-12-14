@@ -12,6 +12,7 @@ import { requireUser } from "../../middleware/context";
 import { fileView } from "../bom/files.routes";
 import { UOM_CODES } from "../bom/uom";
 import { openInterruptions } from "../shopfloor/cut-queue.service";
+import { plannedMachines } from "../shopfloor/machine-lock";
 import { processQuantities, qtyView } from "../shopfloor/state";
 import * as svc from "./orders.service";
 
@@ -104,6 +105,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
   const machineIds = wo.processes.map((p) => p.assignedMachineId).filter((x): x is string => !!x);
   const machines = await db.machine.findMany({ where: { id: { in: machineIds } }, select: { id: true, code: true, name: true, status: true } });
   const machineOf = new Map(machines.map((m) => [m.id, m]));
+  const planned = await plannedMachines(db, wo.processes.map((p) => p.id));
   const pending = await db.machineChange.findMany({ where: { workOrderId: id, status: "PENDING" }, select: { woProcessId: true, toMachineId: true, id: true } });
   const cuts = new Map((await openInterruptions(db, { woProcess: { workOrderId: id } })).map((i) => [i.woProcessId, { urgentWoNo: i.urgentWoProcess.workOrder.woNo, status: i.status }]));
   const currentSeq = wo.processes.find((p) => p.status !== "COMPLETED")?.seq ?? null;
@@ -139,6 +141,8 @@ export async function workOrderView(db: DbOrTx, id: string) {
       process: p.process,
       status: p.status,
       assignedMachine: p.assignedMachineId ? (machineOf.get(p.assignedMachineId) ?? null) : null,
+      /** Machine in the applied plan; the step belongs to it until it starts or is moved. */
+      plannedMachine: p.assignedMachineId ? null : (planned.get(p.id)?.[0] ?? null),
       allowPartialTransfer: p.allowPartialTransfer,
       allowSplit: p.allowSplit,
       extraAllowedQty: q(p.extraAllowedQty),

@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { Prisma } from "../../generated/prisma/client";
+import type { Prisma, WorkOrderStatus } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
 import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
@@ -8,10 +8,12 @@ import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { workOrderView } from "../planning/orders.routes";
-import { machinePlan } from "../planning/schedule.service";
+import { cutSpans, spanMinutes, workingSpans, type Span } from "../planning/calendar.rules";
+import { machinePlan, workedTime } from "../planning/schedule.service";
+import { plannedMachines } from "./machine-lock";
 import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import * as svc from "./session.service";
-import { processQuantities, WORKABLE_WO } from "./state";
+import { BLOCKED_MACHINE, processQuantities, WORKABLE_WO } from "./state";
 
 const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
 const qtyIn = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v), "Enter 0 or a positive quantity (max 4 decimals)");
@@ -23,6 +25,8 @@ const text = (max: number) =>
     .optional()
     .nullable()
     .transform((v) => (v ? v : null));
+/** Breakdown and machine change lists: without a page size, callers that act on the whole open list get up to 200. */
+const paging = { page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(200) };
 const range = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() });
 
 export function shopfloorRoutes(deps: Deps) {
@@ -175,6 +179,8 @@ export function shopfloorRoutes(deps: Deps) {
         uom: wo.uom,
         /** Position in the applied schedule on this machine (null = not planned here). */
         plan: plan.get(wo.id) ?? null,
+        /** Moved here by a machine change. */
+        moved: e.step.assignedMachineId === id && !plan.has(wo.id),
       });
       if (out.length >= 30) break;
     }
@@ -194,7 +200,7 @@ export function shopfloorRoutes(deps: Deps) {
       const machine = await db.machine.findUnique({ where: { id: machineId } });
       if (!machine) throw errors.notFound("Machine");
       const e = await svc.workOrderEligibility(db, wo, machine, user);
-      eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers };
+      eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers, change: e.change };
     }
     res.json(ok({ ...view, eligibility }));
   });
@@ -246,8 +252,13 @@ export function shopfloorRoutes(deps: Deps) {
   // ----- Maintenance & machine status ------------------------------------------
   r.post("/breakdowns/:id/maintenance", requirePermission("shopfloor.breakdown.release"), async (req, res) => {
     const { id } = params(req, idParam);
-    const { note } = body(req, z.object({ note: text(500) }));
-    res.json(ok(await db.$transaction((tx) => svc.startMaintenance(tx, actor(req), id, note, deps.now()), svc.SHOPFLOOR_TX)));
+    const { note, expectedReadyAt } = body(req, z.object({ note: text(500), expectedReadyAt: z.iso.datetime().transform((s) => new Date(s)).nullish() }));
+    res.json(ok(await db.$transaction((tx) => svc.startMaintenance(tx, actor(req), id, note, deps.now(), expectedReadyAt), svc.SHOPFLOOR_TX)));
+  });
+  r.put("/breakdowns/:id/expected-ready", requirePermission("shopfloor.breakdown.release"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const { expectedReadyAt } = body(req, z.object({ expectedReadyAt: z.iso.datetime({ message: "Enter the date and time" }).nullable() }));
+    res.json(ok(await db.$transaction((tx) => svc.setExpectedReady(tx, actor(req), id, expectedReadyAt ? new Date(expectedReadyAt) : null, deps.now()), svc.SHOPFLOOR_TX)));
   });
   r.post("/breakdowns/:id/release", requirePermission("shopfloor.breakdown.release"), async (req, res) => {
     const { id } = params(req, idParam);
@@ -354,7 +365,8 @@ export function shopfloorRoutes(deps: Deps) {
       }),
     ]);
     const names = await userNames(rows.map((s) => s.operatorId));
-    const now = deps.now().getTime();
+    const now = deps.now();
+    const worked = await workedTime(db, now, rows.at(-1)?.checkInAt ?? now);
     res.json(
       ok(
         rows.map((s) => ({
@@ -367,7 +379,8 @@ export function shopfloorRoutes(deps: Deps) {
           operator: names.get(s.operatorId) ?? null,
           checkInAt: s.checkInAt,
           checkOutAt: s.checkOutAt,
-          durationMinutes: Math.round(((s.checkOutAt?.getTime() ?? now) - s.checkInAt.getTime()) / 60000),
+          /** Working time: without breaks, downtime and time outside the shifts. */
+          durationMinutes: Math.round(spanMinutes(worked.of(s))),
           status: s.status,
           checkOutType: s.checkOutType,
           goodQty: q(s.goodQty),
@@ -416,8 +429,10 @@ export function shopfloorRoutes(deps: Deps) {
   });
 
   /**
-   * Running hours and breakdown downtime per machine in a period. Utilisation =
-   * running hours / calendar hours of the period (no shift calendar yet).
+   * Running hours and breakdown downtime per machine in a period. Breaks,
+   * downtime and time outside the shifts are not running time; downtime counts
+   * in working time only. Utilisation = running hours / working hours of the
+   * Shift Calendar (calendar hours when the period has no shifts at all).
    */
   r.get("/utilization", MONITOR, async (req, res) => {
     const f = query(req, range);
@@ -425,28 +440,32 @@ export function shopfloorRoutes(deps: Deps) {
     const to = f.to && f.to < now ? f.to : now;
     const from = f.from ?? new Date(to.getTime() - 7 * 86_400_000);
     if (from >= to) throw errors.validation([{ path: "from", message: "The start must be before the end" }]);
-    const periodMs = to.getTime() - from.getTime();
     const [machines, sessions, breakdowns] = await Promise.all([
       db.machine.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, status: true } }),
       db.productionSession.findMany({ where: { checkInAt: { lt: to }, OR: [{ checkOutAt: null }, { checkOutAt: { gt: from } }] }, select: { machineId: true, checkInAt: true, checkOutAt: true } }),
-      db.machineBreakdown.findMany({ where: { reportedAt: { lt: to }, OR: [{ resolvedAt: null }, { resolvedAt: { gt: from } }] }, select: { machineId: true, reportedAt: true, resolvedAt: true } }),
+      db.machineBreakdown.findMany({ where: { reportedAt: { lt: to }, OR: [{ resolvedAt: null }, { resolvedAt: { gt: from } }] }, select: { machineId: true } }),
     ]);
-    const overlap = (s: Date, e: Date | null) => Math.max(0, Math.min((e ?? now).getTime(), to.getTime()) - Math.max(s.getTime(), from.getTime()));
+    const worked = await workedTime(db, now, new Date(Math.min(from.getTime(), ...sessions.map((s) => s.checkInAt.getTime()))));
+    const hasShifts = (await db.shift.count({ where: { status: "ACTIVE" } })) > 0;
+    const period = hasShifts ? workingSpans(worked.windows, from, to) : [{ start: from, end: to }];
+    const periodMinutes = spanMinutes(period);
+    const inPeriod = (spans: Span[]) => spans.map((s) => ({ start: s.start > from ? s.start : from, end: s.end < to ? s.end : to })).filter((s) => s.start < s.end);
+    const hours = (minutes: number) => +(minutes / 60).toFixed(2);
     res.json(
       ok({
         from,
         to,
-        periodHours: +(periodMs / 3_600_000).toFixed(2),
-        basis: "Calendar hours of the period (no shift calendar configured).",
+        periodHours: hours(periodMinutes),
+        basis: hasShifts ? "Working hours of the Shift Calendar, without breaks. Over 100% = overtime." : "Calendar hours (no shifts in the Shift Calendar).",
         machines: machines.map((m) => {
-          const run = sessions.filter((s) => s.machineId === m.id).reduce((t, s) => t + overlap(s.checkInAt, s.checkOutAt), 0);
-          const down = breakdowns.filter((b) => b.machineId === m.id).reduce((t, b) => t + overlap(b.reportedAt, b.resolvedAt), 0);
+          const run = sessions.filter((s) => s.machineId === m.id).reduce((t, s) => t + spanMinutes(inPeriod(worked.of(s))), 0);
+          const down = periodMinutes - spanMinutes(cutSpans(period, worked.down(m.id)));
           return {
             ...m,
-            runningHours: +(run / 3_600_000).toFixed(2),
-            downtimeHours: +(down / 3_600_000).toFixed(2),
+            runningHours: hours(run),
+            downtimeHours: hours(down),
             breakdowns: breakdowns.filter((b) => b.machineId === m.id).length,
-            utilizationPct: periodMs ? +((run / periodMs) * 100).toFixed(1) : null,
+            utilizationPct: periodMinutes ? +((run / periodMinutes) * 100).toFixed(1) : null,
           };
         }),
       }),
@@ -454,17 +473,22 @@ export function shopfloorRoutes(deps: Deps) {
   });
 
   r.get("/breakdowns", requireAnyPermission("shopfloor.output.view", "shopfloor.breakdown.release"), async (req, res) => {
-    const f = query(req, range.extend({ status: z.enum(["OPEN", "UNDER_MAINTENANCE", "RESOLVED"]).optional(), machineId: z.uuid().optional(), open: z.enum(["1"]).optional() }));
-    const rows = await db.machineBreakdown.findMany({
-      where: {
-        ...(f.open ? { status: { not: "RESOLVED" } } : f.status ? { status: f.status } : {}),
-        ...(f.machineId ? { machineId: f.machineId } : {}),
-        ...(f.from || f.to ? { reportedAt: { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) } } : {}),
-      },
-      orderBy: { reportedAt: "desc" },
-      take: 200,
-      include: { machine: { select: { id: true, code: true, name: true } } },
-    });
+    const f = query(req, range.extend({ ...paging, status: z.enum(["OPEN", "UNDER_MAINTENANCE", "RESOLVED"]).optional(), machineId: z.uuid().optional(), open: z.enum(["1"]).optional() }));
+    const where = {
+      ...(f.open ? { status: { not: "RESOLVED" as const } } : f.status ? { status: f.status } : {}),
+      ...(f.machineId ? { machineId: f.machineId } : {}),
+      ...(f.from || f.to ? { reportedAt: { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) } } : {}),
+    };
+    const [total, rows] = await Promise.all([
+      db.machineBreakdown.count({ where }),
+      db.machineBreakdown.findMany({
+        where,
+        orderBy: [{ reportedAt: "desc" }, { id: "desc" }],
+        skip: (f.page - 1) * f.pageSize,
+        take: f.pageSize,
+        include: { machine: { select: { id: true, code: true, name: true } } },
+      }),
+    ]);
     const wos = await db.workOrder.findMany({ where: { id: { in: rows.map((b) => b.workOrderId).filter((x): x is string => !!x) } }, select: { id: true, woNo: true } });
     const names = await userNames(rows.flatMap((b) => [b.reportedById, b.resolvedById, b.maintenanceById]));
     const now = deps.now().getTime();
@@ -482,6 +506,7 @@ export function shopfloorRoutes(deps: Deps) {
           reportedAt: b.reportedAt,
           reportedBy: names.get(b.reportedById) ?? null,
           lastConfirmedGood: b.lastConfirmedGood ? q(b.lastConfirmedGood) : null,
+          expectedReadyAt: b.expectedReadyAt,
           maintenanceNote: b.maintenanceNote,
           maintenanceBy: b.maintenanceById ? (names.get(b.maintenanceById) ?? null) : null,
           resolvedAt: b.resolvedAt,
@@ -490,13 +515,42 @@ export function shopfloorRoutes(deps: Deps) {
           safetyConfirmed: b.safetyConfirmed,
           downtimeMinutes: Math.round(((b.resolvedAt?.getTime() ?? now) - b.reportedAt.getTime()) / 60000),
         })),
+        pageMeta(f.page, f.pageSize, total),
       ),
     );
   });
 
-  r.get("/machine-changes", requireAnyPermission("shopfloor.output.view", "shopfloor.machine.change.approve"), async (req, res) => {
-    const f = query(req, z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional() }));
-    const rows = await db.machineChange.findMany({ where: f.status ? { status: f.status } : {}, orderBy: { requestedAt: "desc" }, take: 200, include: { woProcess: { include: { process: { select: { name: true } }, workOrder: { select: { woNo: true } } } } } });
+  /** Steps that can be moved now: not running, no request open, started on a machine or next up and planned on one. Machines that are down first. */
+  r.get("/machine-changes/candidates", requirePermission("shopfloor.machine.change"), async (_req, res) => {
+    const steps = await db.workOrderProcess.findMany({
+      where: { status: { notIn: ["COMPLETED", "RUNNING"] }, sessions: { none: { status: "RUNNING" } }, changes: { none: { status: "PENDING" } }, workOrder: { status: { in: [...WORKABLE_WO, "ON_HOLD"] as WorkOrderStatus[] } } },
+      include: { process: { select: { name: true } }, workOrder: { include: { processes: true } } },
+    });
+    const machines = new Map((await db.machine.findMany({ where: { id: { in: steps.flatMap((s) => s.assignedMachineId ?? []) } }, select: { id: true, code: true, name: true, status: true } })).map((m) => [m.id, m]));
+    const planned = await plannedMachines(db, steps.map((s) => s.id));
+    const rows = steps.flatMap((s) => {
+      const machine = s.assignedMachineId ? machines.get(s.assignedMachineId) : planned.get(s.id)?.[0];
+      const nextUp = !s.workOrder.processes.some((p) => p.seq < s.seq && p.status !== "COMPLETED");
+      if (!machine || (!s.assignedMachineId && !nextUp)) return [];
+      const qty = processQuantities(s.workOrder, s.workOrder.processes, s);
+      return [{ id: s.id, woNo: s.workOrder.woNo, uom: s.workOrder.uom, process: s.process, assignedMachine: machine, started: !!s.startedAt, down: BLOCKED_MACHINE.has(machine.status), good: q(s.goodQty), quantities: { outstanding: q(qty.outstanding) } }];
+    });
+    res.json(ok(rows.sort((a, b) => Number(b.down) - Number(a.down) || Number(b.started) - Number(a.started) || a.woNo.localeCompare(b.woNo))));
+  });
+
+  r.get("/machine-changes", requireAnyPermission("shopfloor.output.view", "shopfloor.machine.change", "shopfloor.machine.change.approve"), async (req, res) => {
+    const f = query(req, z.object({ ...paging, status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional() }));
+    const where = f.status ? { status: f.status } : {};
+    const [total, rows] = await Promise.all([
+      db.machineChange.count({ where }),
+      db.machineChange.findMany({
+        where,
+        orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
+        skip: (f.page - 1) * f.pageSize,
+        take: f.pageSize,
+        include: { woProcess: { include: { process: { select: { name: true } }, workOrder: { select: { woNo: true } } } } },
+      }),
+    ]);
     const machines = await db.machine.findMany({ where: { id: { in: rows.flatMap((c) => [c.fromMachineId, c.toMachineId]).filter((x): x is string => !!x) } }, select: { id: true, code: true, name: true } });
     const names = await userNames(rows.flatMap((c) => [c.requestedById, c.decidedById]));
     res.json(
@@ -519,6 +573,7 @@ export function shopfloorRoutes(deps: Deps) {
           decidedAt: c.decidedAt,
           decisionNote: c.decisionNote,
         })),
+        pageMeta(f.page, f.pageSize, total),
       ),
     );
   });

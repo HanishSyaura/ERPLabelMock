@@ -1,44 +1,58 @@
-import { Plus, Printer } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Printer } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
-import { Barcode } from "@/components/barcode";
-import { ConfirmDialog, DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DataTable, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
-import { Badge, Button, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { LABEL_FIELDS, labelFieldName, useLabels, useLabelTemplates, useQcMutation, useReadyLots, type LabelData, type LabelField, type LabelTemplate, type ReadyLot, type ShippingLabelRow } from "./api";
+import { DEFAULT_OPTIONS, type LabelContent } from "@/modules/labels/config";
+import { LabelPaper, printLabels } from "@/modules/labels/label-paper";
+import { useLabels, useLabelSummary, useLabelTemplates, useQcMutation, useReadyLots, type LabelData, type ReadyLot, type ShippingLabelRow } from "./api";
 
 type Tab = "ready" | "labels";
 
 /**
  * Shipping Label: label released OQC lots carton by carton, print through the
- * browser (PDF / any printer), reprint with a reason and void.
+ * browser (PDF / any printer), reprint with a reason and void. Opens on the
+ * tab with something to do: Labels when no lot waits for labels.
  * Templates are under System › Templates. Printer language (ZPL / TSPL) is still an open question.
  */
 export function ShippingLabelPage() {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const lot = params.get("lot");
+  const summary = useLabelSummary();
+  const s = summary.data;
+  // Chosen once, so the tab doesn't change under an open dialog when the last lot gets its labels.
+  const [landing, setLanding] = useState<Tab | null>(null);
+  if (!landing && !summary.isPending) setLanding(s?.ready === 0 ? "labels" : "ready");
   const tabs: { id: Tab; label: string }[] = [
-    ...(can("qc.label.generate") ? [{ id: "ready" as const, label: "Ready to label" }] : []),
-    { id: "labels", label: "Labels" },
+    ...(can("qc.label.generate") ? [{ id: "ready" as const, label: s?.ready ? `Ready to label · ${formatQty(s.ready)}` : "Ready to label" }] : []),
+    { id: "labels", label: s?.toPrint ? `Labels · ${formatQty(s.toPrint)} to print` : "Labels" },
   ];
   if (params.get("tab") === "templates") return <Navigate to="/system/label-templates" replace />;
   const raw = params.get("tab") as Tab | null;
-  const tab: Tab = raw && tabs.some((t) => t.id === raw) ? raw : tabs[0]!.id;
+  const known = (t: Tab | null) => (t && tabs.some((x) => x.id === t) ? t : null);
+  const tab = tabs.length === 1 ? "labels" : (known(raw) ?? (lot ? "ready" : landing));
   return (
     <>
       <PageHeader
         title="Shipping Label"
-        description="Carton labels for finished labels that passed OQC. Each label freezes what it prints; reprints need a reason and are audited."
+        description="Print carton labels for lots that passed OQC. Reprinting needs a reason."
         crumbs={[{ label: "QC" }, { label: "Shipping Label" }]}
       />
-      <Tabs tabs={tabs} value={tab} onChange={(id) => setParams(id === tabs[0]!.id ? {} : { tab: id })} />
-      {tab === "ready" ? <ReadyTab preselect={lot} /> : <LabelsTab />}
+      {tab ? (
+        <>
+          <Tabs tabs={tabs} value={tab} onChange={(id) => setParams({ tab: id })} />
+          {tab === "ready" ? <ReadyTab preselect={lot} onPreselectDone={() => setParams({ tab: "ready" }, { replace: true })} /> : <LabelsTab />}
+        </>
+      ) : (
+        <LoadingState />
+      )}
     </>
   );
 }
@@ -47,7 +61,42 @@ export function ShippingLabelPage() {
 // Ready to label
 // ---------------------------------------------------------------------------
 
-function ReadyTab({ preselect }: { preselect: string | null }) {
+/** Nothing to label: say why, with the lots QC still holds. */
+function NoReadyLots() {
+  const { can } = useAuth();
+  const s = useLabelSummary().data;
+  if (!s?.held) return <p className="px-4 py-12 text-center text-sm text-muted">No released OQC lots waiting for labels. Lots appear here once they pass OQC or a supervisor accepts them.</p>;
+  return (
+    <div className="mx-auto max-w-xl px-4 py-8 text-sm">
+      <p className="font-medium">Every released lot has its labels.</p>
+      <p className="mt-1 text-muted">
+        {formatQty(s.held)} OQC lot{s.held === 1 ? " is" : "s are"} still held by QC and can be labelled once released:
+      </p>
+      <ul className="mt-3 divide-y divide-line">
+        {s.heldLots.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+            <span className="min-w-0">
+              {can("qc.oqc.view") ? (
+                <Link to={`/qc/oqc-check-in-out/${l.id}`} className="font-medium text-primary hover:underline">
+                  {l.inspNo}
+                </Link>
+              ) : (
+                <span className="font-medium">{l.inspNo}</span>
+              )}
+              <span className="text-muted">
+                {l.woNo ? ` · ${l.woNo}` : ""} · {formatQty(l.qty)} {l.uom}
+              </span>
+            </span>
+            <StatusBadge kind="qc" value={l.status} />
+          </li>
+        ))}
+      </ul>
+      {s.held > s.heldLots.length && <p className="mt-2 text-muted">The {s.heldLots.length} oldest are listed.</p>}
+    </div>
+  );
+}
+
+function ReadyTab({ preselect, onPreselectDone }: { preselect: string | null; onPreselectDone: () => void }) {
   const ready = useReadyLots();
   const [generating, setGenerating] = useState<ReadyLot | null>(null);
   const [printing, setPrinting] = useState<string[] | null>(null);
@@ -66,9 +115,9 @@ function ReadyTab({ preselect }: { preselect: string | null }) {
       ),
     },
     { key: "status", header: "QC", cell: (l) => <StatusBadge kind="qc" value={l.status} /> },
-    { key: "rel", header: "Released", className: "text-right", cell: (l) => <span className="tabular-nums whitespace-nowrap">{l.releasedQty} {l.uom}</span> },
-    { key: "done", header: "Labelled", className: "text-right", hideOnMobile: true, cell: (l) => <span className="tabular-nums">{l.labelledQty}</span> },
-    { key: "left", header: "To label", className: "text-right", cell: (l) => <span className="font-medium tabular-nums whitespace-nowrap">{l.remainingQty} {l.uom}</span> },
+    { key: "rel", header: "Released", className: "text-right", cell: (l) => <span className="tabular-nums whitespace-nowrap">{formatQty(l.releasedQty)} {l.uom}</span> },
+    { key: "done", header: "Labelled", className: "text-right", hideOnMobile: true, cell: (l) => <span className="tabular-nums">{formatQty(l.labelledQty)}</span> },
+    { key: "left", header: "To label", className: "text-right", cell: (l) => <span className="font-medium tabular-nums whitespace-nowrap">{formatQty(l.remainingQty)} {l.uom}</span> },
     {
       key: "actions",
       header: "",
@@ -98,14 +147,14 @@ function ReadyTab({ preselect }: { preselect: string | null }) {
         error={ready.error}
         onRetry={() => void ready.refetch()}
         onRowClick={setGenerating}
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">No released OQC lots waiting for labels. Lots appear here once they pass OQC or a supervisor accepts them.</p>}
+        empty={<NoReadyLots />}
       />
       {target && !printing && (
         <GenerateDialog
           lot={target}
           onClose={() => {
             setGenerating(null);
-            if (preselect) window.history.replaceState(null, "", "/qc/shipping-label");
+            if (preselect) onPreselectDone();
           }}
           onDone={(ids) => setPrinting(ids)}
         />
@@ -116,6 +165,7 @@ function ReadyTab({ preselect }: { preselect: string | null }) {
           onClose={() => {
             setPrinting(null);
             setGenerating(null);
+            if (preselect) onPreselectDone();
           }}
         />
       )}
@@ -125,7 +175,7 @@ function ReadyTab({ preselect }: { preselect: string | null }) {
 
 export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClose: () => void; onDone: (ids: string[]) => void }) {
   const toast = useToast();
-  const templates = useLabelTemplates("ACTIVE");
+  const templates = useLabelTemplates({ status: "ACTIVE", type: "SHIPPING" });
   const { field, handle } = useFormError();
   const [form, setForm] = useState({ templateId: "", totalQty: lot.remainingQty, qtyPerCarton: "" });
   const cartons = Number(form.qtyPerCarton) > 0 && Number(form.totalQty) > 0 ? Math.ceil(Number(form.totalQty) / Number(form.qtyPerCarton)) : null;
@@ -151,12 +201,12 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
       }
     >
       <form id="gen-labels" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
-        <Field label="Label template" required error={field("templateId")} className="sm:col-span-2" hint={templates.data && !templates.data.length ? "Add a label template first (Label templates tab)." : undefined}>
+        <Field label="Label template" required error={field("templateId")} className="sm:col-span-2" hint={templates.data && !templates.data.length ? "Add a shipping label template first (System › Templates › Labels)." : undefined}>
           {(p) => (
             <Select {...p} value={form.templateId || templates.data?.[0]?.id || ""} onChange={(e) => setForm((f) => ({ ...f, templateId: e.target.value }))}>
               {templates.data?.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.code} – {t.name} ({t.widthMm} × {t.heightMm} mm)
+                  {t.name} ({t.widthMm} × {t.heightMm} mm)
                 </option>
               ))}
             </Select>
@@ -179,12 +229,21 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
 // Labels: list, print, reprint, void
 // ---------------------------------------------------------------------------
 
+type Show = "to-print" | "printed" | "void";
+const SHOW: Record<Show, { label: string; filter: { status?: string; printed?: "yes" | "no" } }> = {
+  "to-print": { label: "To print", filter: { printed: "no" } },
+  printed: { label: "Printed", filter: { printed: "yes" } },
+  void: { label: "Void", filter: { status: "VOID" } },
+};
+
 function LabelsTab() {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const page = Number(params.get("page") ?? 1);
   const q = params.get("q") ?? "";
-  const list = useLabels({ page, q });
+  const raw = params.get("show");
+  const show = raw && raw in SHOW ? (raw as Show) : null;
+  const list = useLabels({ page, q, ...(show ? SHOW[show].filter : {}) });
   const [selected, setSelected] = useState<string[]>([]);
   const [printing, setPrinting] = useState<string[] | null>(null);
   const [voiding, setVoiding] = useState<ShippingLabelRow | null>(null);
@@ -219,7 +278,7 @@ function LabelsTab() {
         </span>
       ),
     },
-    { key: "qty", header: "Qty", className: "text-right", cell: (l) => <span className="tabular-nums whitespace-nowrap">{l.qty} {l.uom}</span> },
+    { key: "qty", header: "Qty", className: "text-right", cell: (l) => <span className="tabular-nums whitespace-nowrap">{formatQty(l.qty)} {l.uom}</span> },
     {
       key: "printed",
       header: "Printed",
@@ -267,13 +326,29 @@ function LabelsTab() {
         toolbar={
           <>
             <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Label no., OQC no., Job Order" />
+            <Select
+              aria-label="Show labels"
+              className="w-auto"
+              value={show ?? ""}
+              onChange={(e) => {
+                setSelected([]);
+                set({ show: e.target.value });
+              }}
+            >
+              <option value="">All labels</option>
+              {(Object.keys(SHOW) as Show[]).map((k) => (
+                <option key={k} value={k}>
+                  {SHOW[k].label}
+                </option>
+              ))}
+            </Select>
             <div className="flex-1" />
             <Button variant="primary" icon={<Printer className="size-4" />} disabled={!selected.length} onClick={() => setPrinting(selected)}>
               Print {selected.length ? `(${selected.length})` : ""}
             </Button>
           </>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q ? "No labels match." : "No labels yet."}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || show ? "No labels match." : "No labels yet."}</p>}
       />
       {printing && (
         <PrintDialog
@@ -289,24 +364,8 @@ function LabelsTab() {
   );
 }
 
-/** One label at its template size, values as frozen when generated. */
-function ShipLabel({ d }: { d: LabelData }) {
-  return (
-    <div className="ship-label flex flex-col justify-between overflow-hidden rounded border border-black bg-white p-2 text-black" style={{ width: `${d.widthMm}mm`, height: `${d.heightMm}mm` }}>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 text-[9pt] leading-tight">
-        {d.fields.map((k: LabelField) => (
-          <div key={k} className="contents">
-            <dt className="font-semibold">{labelFieldName(k)}</dt>
-            <dd className="truncate">{d[k] ?? "—"}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="flex justify-center">
-        <Barcode value={d.barcodeValue} kind={d.barcode === "QR" ? "qrcode" : "code128"} scale={2} height={10} />
-      </div>
-    </div>
-  );
-}
+/** A shipping label as frozen when it was made. */
+const shipLabel = (d: LabelData): LabelContent => ({ type: "SHIPPING", widthMm: d.widthMm, heightMm: d.heightMm, fields: d.fields, values: d as unknown as Record<string, string>, barcode: d.barcode, barcodeValue: d.barcodeValue, options: d.options ?? DEFAULT_OPTIONS, companyName: d.companyName });
 
 export function PrintDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const { can } = useAuth();
@@ -316,11 +375,12 @@ export function PrintDialog({ ids, onClose }: { ids: string[]; onClose: () => vo
   const { field, handle } = useFormError();
   const rows = (labels.data?.data ?? []).filter((l) => ids.includes(l.id));
   const reprint = rows.some((l) => l.printCount > 0);
+  const area = useRef<HTMLDivElement>(null);
   const mark = useQcMutation(() => api.post<{ printed: number; reprinted: number }>("/qc/labels/print", { ids, reason: reason || null }));
   const print = () =>
     mark.mutate(undefined, {
       onSuccess: () => {
-        window.print();
+        if (area.current) printLabels(area.current);
         toast.success(`${ids.length} label${ids.length === 1 ? "" : "s"} sent to print.`);
       },
       onError: handle,
@@ -352,8 +412,8 @@ export function PrintDialog({ ids, onClose }: { ids: string[]; onClose: () => vo
         </div>
       )}
       {rows.length < ids.length && <p className="mb-2 text-sm text-muted">Loading labels…</p>}
-      <div className="print-labels flex flex-wrap gap-3">
-        {rows.map((l) => l.data && <ShipLabel key={l.id} d={l.data} />)}
+      <div ref={area} className="flex flex-wrap justify-center gap-3 rounded-lg bg-surface-2 p-3">
+        {rows.map((l) => l.data && <LabelPaper key={l.id} label={shipLabel(l.data)} />)}
       </div>
     </Dialog>
   );
@@ -390,195 +450,3 @@ function VoidDialog({ label, onClose }: { label: ShippingLabelRow; onClose: () =
   );
 }
 
-// ---------------------------------------------------------------------------
-// Label templates
-// ---------------------------------------------------------------------------
-
-export function LabelTemplatesPage() {
-  return (
-    <>
-      <PageHeader title="Label Templates" description="Shipping label layouts: size, fields and barcode. Labels already generated keep what they printed." crumbs={[{ label: "System" }, { label: "Label Templates" }]} />
-      <TemplateList />
-    </>
-  );
-}
-
-function TemplateList() {
-  const { can } = useAuth();
-  const manage = can("qc.label.template.manage");
-  const list = useLabelTemplates();
-  const [editing, setEditing] = useState<LabelTemplate | "new" | null>(null);
-  const [toggling, setToggling] = useState<LabelTemplate | null>(null);
-  const toast = useToast();
-  const toggle = useQcMutation((t: LabelTemplate) => api.put(`/qc/label-templates/${t.id}/status`, { status: t.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }));
-  const columns: Column<LabelTemplate>[] = [
-    { key: "code", header: "Code", cell: (t) => <span className="font-medium">{t.code}</span> },
-    { key: "name", header: "Template", cell: (t) => t.name },
-    { key: "size", header: "Size", cell: (t) => <span className="whitespace-nowrap tabular-nums">{t.widthMm} × {t.heightMm} mm</span> },
-    { key: "fields", header: "Fields", hideOnMobile: true, cell: (t) => <span className="line-clamp-2 max-w-sm text-xs">{t.fields.map(labelFieldName).join(", ")}</span> },
-    { key: "bc", header: "Barcode", hideOnMobile: true, cell: (t) => `${t.barcode === "QR" ? "QR" : "Code 128"} · ${labelFieldName(t.barcodeField)}` },
-    { key: "status", header: "Status", cell: (t) => <StatusBadge kind="record" value={t.status} /> },
-    ...(manage
-      ? [
-          {
-            key: "actions",
-            header: "",
-            className: "text-right",
-            cell: (t: LabelTemplate) => (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setToggling(t);
-                }}
-              >
-                {t.status === "ACTIVE" ? "Deactivate" : "Activate"}
-              </Button>
-            ),
-          },
-        ]
-      : []),
-  ];
-  return (
-    <>
-      <DataTable
-        columns={columns}
-        rows={list.data}
-        rowKey={(t) => t.id}
-        loading={list.isPending}
-        error={list.error}
-        onRetry={() => void list.refetch()}
-        onRowClick={manage ? setEditing : undefined}
-        toolbar={
-          manage && (
-            <>
-              <div className="flex-1" />
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>
-                New label template
-              </Button>
-            </>
-          )
-        }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">No label templates yet.</p>}
-      />
-      {editing && <LabelTemplateDialog template={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
-      {toggling && (
-        <ConfirmDialog
-          open
-          onClose={() => setToggling(null)}
-          title={`${toggling.status === "ACTIVE" ? "Deactivate" : "Activate"} ${toggling.code}?`}
-          message={toggling.status === "ACTIVE" ? "It can't be used for new labels. Labels already made keep their layout." : "It can be used for new labels again."}
-          confirmLabel={toggling.status === "ACTIVE" ? "Deactivate" : "Activate"}
-          tone={toggling.status === "ACTIVE" ? "danger" : "primary"}
-          busy={toggle.isPending}
-          onConfirm={() => toggle.mutate(toggling, { onSuccess: () => (toast.success(`${toggling.code} updated.`), setToggling(null)), onError: (e) => toast.error(e) })}
-        />
-      )}
-    </>
-  );
-}
-
-const SAMPLE: Record<LabelField, string> = {
-  labelNo: "LBL-2026-0000001",
-  customerName: "Fresh Valley Sdn Bhd",
-  productCode: "FG-10482",
-  productName: "Mango Juice 1L front label",
-  customerPartNo: "FV-MJ1L-F",
-  customerRef: "PO-4471",
-  fatherCode: "BOM-000012",
-  labelDescription: "Mango juice 1L front",
-  pjoNo: "PJO-2026-00031",
-  woNo: "JO-2026-00045",
-  lotNo: "OQC-2026-00012",
-  qty: "2000 PCS",
-  cartonNo: "1 / 6",
-  packedDate: "2026-11-23",
-  inspector: "QC Inspector",
-};
-
-function LabelTemplateDialog({ template, onClose }: { template: LabelTemplate | null; onClose: () => void }) {
-  const toast = useToast();
-  const { field, handle } = useFormError();
-  const [form, setForm] = useState({
-    code: template?.code ?? "",
-    name: template?.name ?? "",
-    widthMm: String(template?.widthMm ?? 100),
-    heightMm: String(template?.heightMm ?? 75),
-    fields: template?.fields ?? (["customerName", "productCode", "customerRef", "woNo", "lotNo", "qty", "cartonNo", "packedDate"] as LabelField[]),
-    barcode: template?.barcode ?? ("CODE128" as "CODE128" | "QR"),
-    barcodeField: template?.barcodeField ?? ("labelNo" as LabelField),
-  });
-  const save = useQcMutation(() => {
-    const { code, ...rest } = form;
-    return template ? api.patch(`/qc/label-templates/${template.id}`, rest) : api.post("/qc/label-templates", { code, ...rest });
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    save.mutate(undefined, { onSuccess: () => (toast.success(template ? `${template.code} saved.` : `Template ${form.code.toUpperCase()} added.`), onClose()), onError: handle });
-  };
-  const flip = (k: LabelField) => setForm((f) => ({ ...f, fields: f.fields.includes(k) ? f.fields.filter((x) => x !== k) : LABEL_FIELDS.map(([x]) => x).filter((x) => x === k || f.fields.includes(x)) }));
-  const preview: LabelData = { ...SAMPLE, fields: form.fields, barcode: form.barcode, barcodeValue: SAMPLE[form.barcodeField], widthMm: Number(form.widthMm) || 100, heightMm: Number(form.heightMm) || 75 };
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      size="lg"
-      title={template ? `Edit ${template.code}` : "New label template"}
-      description={template ? "Labels already made keep the layout they were made with." : undefined}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="lbl-tpl" loading={save.isPending}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form id="lbl-tpl" onSubmit={submit} className="space-y-5" noValidate>
-        <div className="grid gap-4 sm:grid-cols-4">
-          <Field label="Code" required error={field("code")} hint={template ? "Can't be changed." : undefined}>
-            {(p) => <Input {...p} value={form.code} disabled={!!template} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} autoFocus={!template} />}
-          </Field>
-          <Field label="Name" required error={field("name")} className="sm:col-span-3">{(p) => <Input {...p} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}</Field>
-          <Field label="Width (mm)" required error={field("widthMm")}>{(p) => <Input {...p} inputMode="numeric" value={form.widthMm} onChange={(e) => setForm((f) => ({ ...f, widthMm: e.target.value }))} />}</Field>
-          <Field label="Height (mm)" required error={field("heightMm")}>{(p) => <Input {...p} inputMode="numeric" value={form.heightMm} onChange={(e) => setForm((f) => ({ ...f, heightMm: e.target.value }))} />}</Field>
-          <Field label="Barcode" error={field("barcode")}>
-            {(p) => (
-              <Select {...p} value={form.barcode} onChange={(e) => setForm((f) => ({ ...f, barcode: e.target.value as "CODE128" | "QR" }))}>
-                <option value="CODE128">Code 128</option>
-                <option value="QR">QR code</option>
-              </Select>
-            )}
-          </Field>
-          <Field label="Barcode holds" error={field("barcodeField")}>
-            {(p) => (
-              <Select {...p} value={form.barcodeField} onChange={(e) => setForm((f) => ({ ...f, barcodeField: e.target.value as LabelField }))}>
-                {LABEL_FIELDS.map(([k, l]) => (
-                  <option key={k} value={k}>
-                    {l}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </div>
-        <fieldset>
-          <legend className="mb-2 text-sm font-semibold">Printed fields</legend>
-          {field("fields") && <p className="mb-2 text-sm text-danger">{field("fields")}</p>}
-          <div className="grid gap-2 sm:grid-cols-3">
-            {LABEL_FIELDS.map(([k, l]) => (
-              <Checkbox key={k} label={l} checked={form.fields.includes(k)} onChange={() => flip(k)} />
-            ))}
-          </div>
-        </fieldset>
-        <div>
-          <p className="mb-2 text-sm font-semibold">Preview (sample data)</p>
-          <div className="relative overflow-x-auto rounded-lg bg-surface-2 p-3">
-            <ShipLabel d={preview} />
-          </div>
-        </div>
-      </form>
-    </Dialog>
-  );
-}

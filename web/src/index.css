@@ -1,86 +1,104 @@
 @import "tailwindcss";
+@import "@fontsource-variable/dm-sans";
 
 /*
  * Design tokens. Components use these (bg-surface, text-muted, border-line,
- * bg-primary...) - never raw palette classes or hex values.
+ * bg-action...) - never raw palette classes or hex values.
+ *
+ * Neobrutalism style (after github.com/ekmas/neobrutalism-components, MIT):
+ * strong edges, hard shadows, flat colour. Edges and shadows mark boxes and
+ * buttons only; lines inside a box stay quiet (--c-line) so dense data is easy
+ * to read.
  */
 :root {
-  --c-bg: #f4f6f9;
+  --c-bg: #e3edfd;
   --c-surface: #ffffff;
-  --c-surface-2: #f8fafc;
-  --c-line: #dfe3ea;
-  --c-text: #111827;
-  --c-muted: #5b6474;
+  --c-surface-2: #f3f7fe;
+  --c-line: #d3dceb;
+  --c-text: #000000;
+  --c-muted: #4b5568;
   --c-primary: #1d4ed8;
   --c-primary-hover: #1e40af;
-  --c-primary-soft: #e8efff;
-  --c-on-primary: #ffffff;
-  --c-success: #15803d;
-  --c-success-soft: #e7f6ec;
-  --c-warning: #b45309;
-  --c-warning-soft: #fdf3e2;
-  --c-danger: #b91c1c;
-  --c-danger-soft: #fdecec;
-  --c-info: #0e7490;
-  --c-info-soft: #e3f5f8;
-  --c-neutral-soft: #eef1f5;
-  --c-nav: #0f172a;
-  --c-nav-hover: #1e293b;
-  --c-nav-active: #1d4ed8;
-  --c-nav-text: #cbd5e1;
-  --c-nav-muted: #64748b;
+  --c-primary-soft: #cfe0ff;
+  --c-success: #0b5230;
+  --c-success-soft: #8df0bd;
+  --c-warning: #5c4300;
+  --c-warning-soft: #ffe066;
+  --c-danger: #a01216;
+  --c-danger-soft: #ffd0d1;
+  --c-info: #0b4f61;
+  --c-info-soft: #b5ecf8;
+  --c-neutral-soft: #e6ebf4;
   --c-focus: #2563eb;
+  /* Outlines of boxes and buttons, and their hard shadows. */
+  --c-edge: #000000;
+  --edge-w: 2px;
+  --badge-edge-w: 1.5px;
+  --lift: 4px 4px 0 0 var(--c-edge);
+  --press: 3px 3px 0 0 var(--c-edge);
+  --press-x: 3px;
+  /* Filled areas (buttons, bars, status bands): always black text on them. */
+  --c-action: #5294ff;
+  --c-success-fill: #4fdb93;
+  --c-warning-fill: #ffc928;
+  --c-danger-fill: #ff7a7c;
+  --c-info-fill: #62d3ec;
+  --c-on-fill: #000000;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --c-bg: #0b1120;
-    --c-surface: #111827;
-    --c-surface-2: #162032;
-    --c-line: #263244;
-    --c-text: #e5e7eb;
-    --c-muted: #94a3b8;
-    --c-primary: #3b82f6;
-    --c-primary-hover: #60a5fa;
-    --c-primary-soft: #172554;
-    --c-success: #4ade80;
-    --c-success-soft: #052e16;
-    --c-warning: #fbbf24;
-    --c-warning-soft: #3a2504;
-    --c-danger: #f87171;
-    --c-danger-soft: #3b0b0b;
-    --c-info: #22d3ee;
-    --c-info-soft: #083344;
-    --c-neutral-soft: #1f2937;
-    --c-nav: #070b14;
-    --c-nav-hover: #111827;
+    --c-bg: #2a3650;
+    --c-surface: #1a2232;
+    --c-surface-2: #222c40;
+    --c-line: #3a4762;
+    --c-text: #f1f5fb;
+    --c-muted: #a9b6cc;
+    --c-primary: #8ab6ff;
+    --c-primary-hover: #b3cfff;
+    --c-primary-soft: #23365c;
+    --c-success: #6fe8ac;
+    --c-success-soft: #0f3d29;
+    --c-warning: #ffd84d;
+    --c-warning-soft: #453607;
+    --c-danger: #ff9c9c;
+    --c-danger-soft: #4d1d22;
+    --c-info: #7fdcf0;
+    --c-info-soft: #123f4c;
+    --c-neutral-soft: #2c374e;
+    --c-focus: #8ab6ff;
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --c-bg: #0b1120;
-  --c-surface: #111827;
-  --c-surface-2: #162032;
-  --c-line: #263244;
-  --c-text: #e5e7eb;
-  --c-muted: #94a3b8;
-  --c-primary: #3b82f6;
-  --c-primary-hover: #60a5fa;
-  --c-primary-soft: #172554;
-  --c-success: #4ade80;
-  --c-success-soft: #052e16;
-  --c-warning: #fbbf24;
-  --c-warning-soft: #3a2504;
-  --c-danger: #f87171;
-  --c-danger-soft: #3b0b0b;
-  --c-info: #22d3ee;
-  --c-info-soft: #083344;
-  --c-neutral-soft: #1f2937;
-  --c-nav: #070b14;
-  --c-nav-hover: #111827;
+  --c-bg: #2a3650;
+  --c-surface: #1a2232;
+  --c-surface-2: #222c40;
+  --c-line: #3a4762;
+  --c-text: #f1f5fb;
+  --c-muted: #a9b6cc;
+  --c-primary: #8ab6ff;
+  --c-primary-hover: #b3cfff;
+  --c-primary-soft: #23365c;
+  --c-success: #6fe8ac;
+  --c-success-soft: #0f3d29;
+  --c-warning: #ffd84d;
+  --c-warning-soft: #453607;
+  --c-danger: #ff9c9c;
+  --c-danger-soft: #4d1d22;
+  --c-info: #7fdcf0;
+  --c-info-soft: #123f4c;
+  --c-neutral-soft: #2c374e;
+  --c-focus: #8ab6ff;
   color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-x: 0;
+  }
 }
 
 @theme inline {
@@ -93,7 +111,6 @@
   --color-primary: var(--c-primary);
   --color-primary-hover: var(--c-primary-hover);
   --color-primary-soft: var(--c-primary-soft);
-  --color-on-primary: var(--c-on-primary);
   --color-success: var(--c-success);
   --color-success-soft: var(--c-success-soft);
   --color-warning: var(--c-warning);
@@ -103,13 +120,47 @@
   --color-info: var(--c-info);
   --color-info-soft: var(--c-info-soft);
   --color-neutral-soft: var(--c-neutral-soft);
-  --color-nav: var(--c-nav);
-  --color-nav-hover: var(--c-nav-hover);
-  --color-nav-active: var(--c-nav-active);
-  --color-nav-text: var(--c-nav-text);
-  --color-nav-muted: var(--c-nav-muted);
   --color-focus: var(--c-focus);
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-edge: var(--c-edge);
+  --color-action: var(--c-action);
+  --color-success-fill: var(--c-success-fill);
+  --color-warning-fill: var(--c-warning-fill);
+  --color-danger-fill: var(--c-danger-fill);
+  --color-info-fill: var(--c-info-fill);
+  --color-on-fill: var(--c-on-fill);
+}
+
+@theme {
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 5px;
+  --radius-xl: 5px;
+  --radius-2xl: 5px;
+  --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+}
+
+/*
+ * Box treatment shared by buttons, inputs, cards, tables and dialogs.
+ */
+@utility edge {
+  border: var(--edge-w) solid var(--c-edge);
+}
+@utility edge-b {
+  border-bottom: var(--edge-w) solid var(--c-edge);
+}
+@utility edge-t {
+  border-top: var(--edge-w) solid var(--c-edge);
+}
+@utility lift {
+  box-shadow: var(--lift);
+}
+/* Buttons: raised, and pushed into the page on hover / press. */
+@utility press {
+  box-shadow: var(--press);
+  &:not(:disabled):hover {
+    translate: var(--press-x) var(--press-x);
+    box-shadow: none;
+  }
 }
 
 html,
@@ -135,7 +186,7 @@ body {
   --doc-accent-soft: #e8efff;
   color: var(--doc-ink);
   background: #ffffff;
-  font-family: var(--font-sans);
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.35;
   box-sizing: border-box;
   color-scheme: light;
@@ -161,7 +212,7 @@ body {
 .print-docs { display: none; }
 .doc-export { position: fixed; left: -100000px; top: 0; }
 
-/* Printing a barcode label prints only the .print-area. */
+/* Printing: only the page copies (documents and labels), one per sheet. */
 @media print {
   body * {
     visibility: hidden;
@@ -182,30 +233,6 @@ body {
     break-after: page;
     margin: 0;
   }
-  .print-area,
-  .print-area * {
-    visibility: visible;
-  }
-  .print-area {
-    position: fixed;
-    inset: 0;
-    border: 0 !important;
-  }
-  /* Shipping labels: one label per page, at its template size. */
-  .print-labels,
-  .print-labels * {
-    visibility: visible;
-  }
-  .print-labels {
-    position: absolute;
-    left: 0;
-    top: 0;
-    display: block !important;
-  }
-  .print-labels .ship-label {
-    break-after: page;
-    border: 0 !important;
-  }
 }
 
 :focus-visible {
@@ -216,4 +243,40 @@ body {
 /* Machine schedule: a cut-queue (urgent insert) bar is striped so it stands out from the normal plan. */
 .cut-queue-stripes {
   background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--c-danger) 18%, transparent) 6px 12px);
+}
+
+
+/* Printed labels (modules/labels): black on white only, sized in mm, text in em of the fitted size. */
+.label-paper {
+  flex-shrink: 0;
+  background: #fff;
+  color: #000;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1px #9aa3b2, 0 2px 6px rgb(15 23 42 / 0.15);
+  overflow: hidden;
+}
+.label-paper .label-body { display: flex; height: 100%; flex-direction: column; gap: 0.4em; overflow: hidden; line-height: 1.15; }
+.label-paper .label-head { display: flex; align-items: center; gap: 0.5em; border-bottom: 0.5mm solid #000; padding-bottom: 0.3em; }
+.label-paper .label-head img { height: 1.8em; width: auto; }
+.label-paper .label-company { min-width: 0; font-size: 0.85em; font-weight: 700; }
+.label-paper .label-title { margin-left: auto; background: #000; color: #fff; padding: 0.1em 0.45em; font-size: 0.85em; font-weight: 800; white-space: nowrap; }
+/* Nothing shrinks: what doesn't fit overflows, and LabelPaper makes the text smaller. */
+.label-paper .label-body > * { flex-shrink: 0; }
+.label-paper .label-main { display: flex; flex: 1 0 auto; gap: 0.7em; }
+.label-paper .label-fields { display: grid; min-width: 0; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: stretch; column-gap: 0.9em; }
+.label-paper .label-fields > div { min-width: 0; border-bottom: 0.2mm solid #000; padding: 0.2em 0 0.25em; }
+.label-paper .label-fields > div.label-last { border-bottom: 0; }
+.label-paper .label-full { grid-column: 1 / -1; }
+.label-paper dt { font-size: 0.62em; font-weight: 500; }
+.label-paper dd { font-weight: 650; overflow-wrap: anywhere; }
+.label-paper .label-large dd { font-size: 1.85em; font-weight: 800; line-height: 1.05; letter-spacing: -0.01em; }
+.label-paper .label-qr { display: flex; flex-shrink: 0; flex-direction: column; align-items: center; gap: 0.2em; }
+.label-paper .label-bar { display: flex; flex-direction: column; align-items: center; gap: 0.15em; border-top: 0.5mm solid #000; padding-top: 0.35em; }
+.label-paper .label-qr p,
+.label-paper .label-bar p { font-size: 0.8em; font-weight: 650; letter-spacing: 0.04em; overflow-wrap: anywhere; text-align: center; }
+.label-paper [role="img"] svg { display: block; height: 100%; width: 100%; }
+.label-paper .label-foot { border-top: 0.2mm solid #000; padding-top: 0.25em; text-align: center; font-size: 0.7em; font-weight: 600; }
+@media print {
+  .print-docs .label-paper { box-shadow: none; margin: 0; break-after: page; }
 }

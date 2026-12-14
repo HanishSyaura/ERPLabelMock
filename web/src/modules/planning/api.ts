@@ -18,6 +18,7 @@ export interface ProcessRef {
 export interface Process extends ProcessRef {
   description: string | null;
   sequence: number;
+  usesDie: boolean;
   status: RecordStatus;
   categoryCount: number;
 }
@@ -36,7 +37,7 @@ export interface Machine {
   code: string;
   name: string;
   categoryId: string;
-  category: { id: string; code: string; name: string };
+  category: { id: string; code: string; name: string; processes?: string[] };
   description: string | null;
   location: string | null;
   remarks: string | null;
@@ -149,6 +150,8 @@ export interface WoProcess {
   process: { id: string; code: string; name: string };
   status: "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED";
   assignedMachine: { id: string; code: string; name: string; status: MachineStatus } | null;
+  /** Machine in the applied plan (only while no machine is assigned). */
+  plannedMachine: { id: string; code: string; name: string; status: MachineStatus } | null;
   allowPartialTransfer: boolean;
   allowSplit: boolean;
   extraAllowedQty: string;
@@ -224,11 +227,14 @@ export interface Journey {
 export const useProcesses = (status?: RecordStatus) =>
   useQuery({ queryKey: ["planning", "processes", status], queryFn: () => api.get<Process[]>(`/planning/processes${qs({ status })}`) });
 export const useMachineCategories = () => useQuery({ queryKey: ["planning", "categories"], queryFn: () => api.get<MachineCategory[]>("/planning/machine-categories") });
+/** Categories in use that can do a process (plus the one already chosen). */
+export const categoriesFor = (list: MachineCategory[] | undefined, processId: string | undefined, chosen: string) =>
+  (list ?? []).filter((c) => c.id === chosen || (c.status === "ACTIVE" && c.processes.some((p) => p.id === processId)));
 export const useMachines = (p: { q?: string; status?: string; categoryId?: string } = {}) =>
   useQuery({ queryKey: ["planning", "machines", p], queryFn: () => api.get<Machine[]>(`/planning/machines${qs(p)}`) });
 export const useDevices = (enabled = true) => useQuery({ queryKey: ["planning", "devices"], queryFn: () => api.get<Device[]>("/planning/handheld-devices"), enabled });
 export const useRoutines = () => useQuery({ queryKey: ["shopfloor", "routines"], queryFn: () => api.get<Routine[]>("/shopfloor/routines") });
-export const usePjos = (p: { page: number; q?: string; status?: string; stage?: PjoStage }) =>
+export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage }) =>
   useQuery({ queryKey: ["planning", "pjos", p], queryFn: () => api.list<PjoRow>(`/planning/production-job-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const usePjo = (id: string) => useQuery({ queryKey: ["planning", "pjos", "detail", id], queryFn: () => api.get<PjoDetail>(`/planning/production-job-orders/${id}`) });
 export const useWorkOrders = (p: { page: number; q?: string; status?: string; pjoId?: string; due?: string; completedFrom?: string }) =>

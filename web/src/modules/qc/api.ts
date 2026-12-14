@@ -1,3 +1,4 @@
+import type { BarcodeKind, LabelOptions, LabelType } from "@/modules/labels/config";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 
@@ -60,35 +61,18 @@ export interface InspectionTemplate {
   inspectionCount: number;
 }
 
-export const LABEL_FIELDS = [
-  ["labelNo", "Label no."],
-  ["customerName", "Customer"],
-  ["productCode", "Product code"],
-  ["productName", "Product name"],
-  ["customerPartNo", "Customer part no."],
-  ["customerRef", "Customer PO / ref"],
-  ["fatherCode", "Father Code"],
-  ["labelDescription", "Label description"],
-  ["pjoNo", "PJO no."],
-  ["woNo", "Job Order"],
-  ["lotNo", "Lot (OQC no.)"],
-  ["qty", "Quantity"],
-  ["cartonNo", "Carton x / y"],
-  ["packedDate", "Packed date"],
-  ["inspector", "Inspector"],
-] as const;
-export type LabelField = (typeof LABEL_FIELDS)[number][0];
-export const labelFieldName = (k: string) => LABEL_FIELDS.find(([f]) => f === k)?.[1] ?? k;
-
 export interface LabelTemplate {
   id: string;
   code: string;
   name: string;
+  type: LabelType;
   widthMm: number;
   heightMm: number;
-  fields: LabelField[];
-  barcode: "CODE128" | "QR";
-  barcodeField: LabelField;
+  fields: string[];
+  barcode: BarcodeKind;
+  barcodeField: string;
+  options: LabelOptions | null;
+  isDefault: boolean;
   status: "ACTIVE" | "INACTIVE";
 }
 
@@ -138,12 +122,15 @@ export interface ShippingLabelRow {
   inspection?: { id: string; inspNo: string };
   template?: { code: string; name: string };
 }
-export interface LabelData extends Partial<Record<LabelField, string | null>> {
-  fields: LabelField[];
-  barcode: "CODE128" | "QR";
+/** Values and layout frozen when the label was made (older labels have no options or company). */
+export interface LabelData extends Record<string, unknown> {
+  fields: string[];
+  barcode: BarcodeKind;
   barcodeValue: string;
   widthMm: number;
   heightMm: number;
+  options?: LabelOptions | null;
+  companyName?: string | null;
 }
 export interface InspectionDetail extends InspectionRow {
   checks: CheckResult[];
@@ -180,11 +167,20 @@ export interface ReadyLot {
   remainingQty: string;
 }
 
+/** What waits on the Shipping Label page; `ready` is null without permission to make labels. */
+export interface LabelSummary {
+  ready: number | null;
+  toPrint: number;
+  held: number;
+  /** The oldest held lots (at most 20). */
+  heldLots: { id: string; inspNo: string; status: QcStatus; qty: string; uom: string; woNo: string | null }[];
+}
+
 export const useDefects = (p: { status?: string; type?: QcType } = {}) => useQuery({ queryKey: ["qc", "defects", p], queryFn: () => api.get<DefectCode[]>(`/qc/defects${qs(p)}`) });
 export const useInspectionTemplates = (p: { type?: QcType; status?: string } = {}) =>
   useQuery({ queryKey: ["qc", "inspection-templates", p], queryFn: () => api.get<InspectionTemplate[]>(`/qc/inspection-templates${qs(p)}`) });
-export const useLabelTemplates = (status?: string) => useQuery({ queryKey: ["qc", "label-templates", status], queryFn: () => api.get<LabelTemplate[]>(`/qc/label-templates${qs({ status })}`) });
-export const useInspections = (type: QcType, p: { page: number; q?: string; view: string }) =>
+export const useLabelTemplates = (p: { status?: string; type?: LabelType } = {}) => useQuery({ queryKey: ["qc", "label-templates", p], queryFn: () => api.get<LabelTemplate[]>(`/qc/label-templates${qs(p)}`) });
+export const useInspections = (type: QcType, p: { page: number; pageSize?: number; q?: string; view: string }) =>
   useQuery({
     queryKey: ["qc", "inspections", type, p],
     queryFn: () => api.list<InspectionRow>(`/qc/${type.toLowerCase()}${qs(p)}`),
@@ -193,7 +189,8 @@ export const useInspections = (type: QcType, p: { page: number; q?: string; view
 export const useInspection = (id: string) => useQuery({ queryKey: ["qc", "inspection", id], queryFn: () => api.get<InspectionDetail>(`/qc/inspections/${id}`) });
 export const useOqcCandidates = (q: string, enabled = true) => useQuery({ queryKey: ["qc", "oqc-candidates", q], queryFn: () => api.get<OqcCandidate[]>(`/qc/oqc-candidates${qs({ q })}`), enabled });
 export const useReadyLots = (enabled = true) => useQuery({ queryKey: ["qc", "labels-ready"], queryFn: () => api.get<ReadyLot[]>("/qc/labels/ready"), enabled });
-export const useLabels = (p: { page: number; q?: string; status?: string; ids?: string; pageSize?: number }) =>
+export const useLabelSummary = () => useQuery({ queryKey: ["qc", "labels-summary"], queryFn: () => api.get<LabelSummary>("/qc/labels/summary") });
+export const useLabels = (p: { page: number; q?: string; status?: string; printed?: "yes" | "no"; ids?: string; pageSize?: number }) =>
   useQuery({ queryKey: ["qc", "labels", p], queryFn: () => api.list<ShippingLabelRow>(`/qc/labels${qs(p)}`), placeholderData: (prev) => prev });
 
 /** Mutation that refreshes every QC query afterwards. */

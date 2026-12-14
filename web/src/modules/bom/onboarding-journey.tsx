@@ -8,7 +8,7 @@ import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, useDieCuts, usePartCategories, usePartGroups } from "@/modules/master-data/api";
-import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
+import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
@@ -45,12 +45,8 @@ interface Created {
 }
 interface ProcRow {
   machineCategoryId: string;
-  defaultMachineId: string;
-  setupMins: string;
   outputPerPress: string;
   noOfPrint: string;
-  speed: string;
-  speedUom: string;
 }
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
@@ -61,9 +57,8 @@ export function ProductOnboardingPage() {
   const qc = useQueryClient();
   const uoms = useUoms();
   const routines = useRoutines();
-  const dies = useDieCuts({ page: 1, status: "ACTIVE" });
+  const dies = useDieCuts({ page: 1, pageSize: 100, status: "ACTIVE" });
   const cats = useMachineCategories();
-  const machines = useMachines();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("artwork");
   // 1
@@ -99,7 +94,7 @@ export function ProductOnboardingPage() {
   const existingSons = artMode === "existing" ? (existingDetail.data?.components ?? []) : [];
   const newSons = sons.filter((s) => s.material);
   const routine = routines.data?.find((r) => r.id === routineId);
-  const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, process: s.process.name })) ?? [], [routine]);
+  const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) ?? [], [routine]);
   const die = dies.data?.data.find((d) => d.id === dieCutId);
 
   const check = (s: StepId): Record<string, string> => {
@@ -215,8 +210,8 @@ export function ProductOnboardingPage() {
         .map((st) => {
           const r = proc[st.seq];
           if (!r) return null;
-          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, defaultMachineId: r.defaultMachineId || null, setupMins: num(r.setupMins) ?? null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, speed: num(r.speed) ?? null, speedUom: r.speedUom || null };
-          return row.machineCategoryId || row.defaultMachineId || row.setupMins != null || row.speed != null || row.outputPerPress != null || row.noOfPrint != null ? row : null;
+          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null };
+          return row.machineCategoryId || row.outputPerPress != null || row.noOfPrint != null ? row : null;
         })
         .filter(Boolean);
       if (processDetail.length) specOut.processDetail = processDetail;
@@ -257,14 +252,14 @@ export function ProductOnboardingPage() {
   );
   const fieldset = (title: string, label = title) => (
     <fieldset key={title} className="mb-5">
-      <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{label}</legend>
+      <legend className="mb-2 text-[0.9375rem] font-semibold">{label}</legend>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{group(title).fields.map(specField)}</div>
     </fieldset>
   );
 
   return (
     <>
-      <PageHeader title="New product" description="Set up a new label product from artwork to a Master Card ready for production orders. Every record gets the data it needs." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New product" }]} />
+      <PageHeader title="New Master Card" description="Set up a new label in 7 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || running ? undefined : go} locked={(s) => s === "done"} />
       </Card>
@@ -278,7 +273,7 @@ export function ProductOnboardingPage() {
                 ["existing", "Existing Father Code", "A Father Code that no finished-good part uses yet"],
               ] as const
             ).map(([id, label, hint]) => (
-              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-primary bg-primary-soft" : "border-line"}`}>
+              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-edge bg-primary-soft" : "border-line"}`}>
                 <input type="radio" name="art" checked={artMode === id} onChange={() => setArtMode(id)} className="mt-0.5" />
                 <span>
                   <span className="block font-medium">{label}</span>
@@ -420,7 +415,7 @@ export function ProductOnboardingPage() {
       {step === "process" && (
         <Card title="6. Material spec and process detail">
           <fieldset className="mb-5">
-            <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Die Cut Spec</legend>
+            <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Die Cut Code" className="sm:col-span-2" hint="Feed length and Feed UPS default from the die.">
                 {(p) => (
@@ -443,7 +438,7 @@ export function ProductOnboardingPage() {
             )}
           </fieldset>
           <fieldset>
-            <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Process Detail</legend>
+            <legend className="mb-2 text-[0.9375rem] font-semibold">Process Detail</legend>
             <Field label="Routing (Routine Code)" hint="The process route new Job Orders use.">
               {(p) => (
                 <Select {...p} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
@@ -458,43 +453,28 @@ export function ProductOnboardingPage() {
             </Field>
             <ul className="mt-3 space-y-3">
               {routeSteps.map((st) => {
-                const r = proc[st.seq] ?? { machineCategoryId: "", defaultMachineId: "", setupMins: "", outputPerPress: "", noOfPrint: "", speed: "", speedUom: "m/min" };
+                const r = proc[st.seq] ?? { machineCategoryId: "", outputPerPress: "", noOfPrint: "" };
                 const setR = (patch: Partial<ProcRow>) => setProc((m) => ({ ...m, [st.seq]: { ...r, ...patch } }));
                 return (
                   <li key={st.seq} className="rounded-md border border-line p-3">
                     <p className="mb-2 text-sm font-medium">
                       {st.seq}. {st.process}
                     </p>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-                      <Field label="Machine category">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <Field className="col-span-2" label="Machine category">
                         {(p) => (
-                          <Select {...p} value={r.machineCategoryId} onChange={(e) => setR({ machineCategoryId: e.target.value, defaultMachineId: "" })}>
-                            <option value="">—</option>
-                            {cats.data?.map((c) => (
+                          <Select {...p} value={r.machineCategoryId} onChange={(e) => setR({ machineCategoryId: e.target.value })}>
+                            <option value="">Any machine</option>
+                            {categoriesFor(cats.data, st.processId, r.machineCategoryId).map((c) => (
                               <option key={c.id} value={c.id}>
-                                {c.code}
+                                {c.code} – {c.name}
                               </option>
                             ))}
                           </Select>
                         )}
                       </Field>
-                      <Field label="Default machine">
-                        {(p) => (
-                          <Select {...p} value={r.defaultMachineId} onChange={(e) => setR({ defaultMachineId: e.target.value })}>
-                            <option value="">—</option>
-                            {machines.data?.filter((m) => m.isActive && (!r.machineCategoryId || m.categoryId === r.machineCategoryId)).map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.code}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
-                      </Field>
-                      <Field label="Setup (min)">{(p) => <Input {...p} inputMode="decimal" value={r.setupMins} onChange={(e) => setR({ setupMins: e.target.value })} />}</Field>
                       <Field label="Output / press">{(p) => <Input {...p} inputMode="decimal" value={r.outputPerPress} onChange={(e) => setR({ outputPerPress: e.target.value })} />}</Field>
                       <Field label="No. of print">{(p) => <Input {...p} inputMode="numeric" value={r.noOfPrint} onChange={(e) => setR({ noOfPrint: e.target.value })} />}</Field>
-                      <Field label="Speed">{(p) => <Input {...p} inputMode="decimal" value={r.speed} onChange={(e) => setR({ speed: e.target.value })} />}</Field>
-                      <Field label="Speed UOM">{(p) => <Input {...p} value={r.speedUom} onChange={(e) => setR({ speedUom: e.target.value })} />}</Field>
                     </div>
                   </li>
                 );
@@ -594,12 +574,12 @@ export function ProductOnboardingPage() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="edge sticky bottom-0 z-10 mt-5 flex flex-wrap items-center gap-2 rounded-lg bg-surface px-4 py-3">
           <Button disabled={index === 0 || !!running} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>
           <span className="text-xs text-muted">
-            Step {index + 1} of 7 · {steps[index]!.label}
+            Step {index + 1} of 7
           </span>
           <div className="flex-1" />
           {step === "review" ? (

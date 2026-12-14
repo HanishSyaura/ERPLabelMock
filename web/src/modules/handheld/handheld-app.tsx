@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardList, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Navigate, Outlet, useNavigate, useParams } from "react-router";
-import { checkoutLabel, CHECKOUT_TYPES, StatusBadge } from "@/components/status";
+import { Navigate, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
+import { checkoutLabel, CHECKOUT_TYPES, StatusBadge, statusLabel } from "@/components/status";
 import { Badge, Button, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { ArtworkThumb } from "@/modules/bom/artwork";
 import type { MachineStatus, Quantities, WoView } from "@/modules/planning/api";
@@ -61,12 +61,12 @@ export interface Dashboard {
 }
 
 const STATUS_BANNER: Record<MachineStatus, string> = {
-  AVAILABLE: "bg-success text-on-primary",
-  RUNNING: "bg-primary text-on-primary",
-  IDLE: "bg-info text-on-primary",
-  BREAKDOWN: "bg-danger text-on-primary",
-  MAINTENANCE: "bg-warning text-on-primary",
-  OFFLINE: "bg-muted text-on-primary",
+  AVAILABLE: "bg-success-fill text-on-fill",
+  RUNNING: "bg-action text-on-fill",
+  IDLE: "bg-info-fill text-on-fill",
+  BREAKDOWN: "bg-danger-fill text-on-fill",
+  MAINTENANCE: "bg-warning-fill text-on-fill",
+  OFFLINE: "bg-neutral-soft text-text",
 };
 
 // ---------------------------------------------------------------------------
@@ -93,13 +93,13 @@ export function HandheldShell() {
   }
   return (
     <div className="mx-auto flex min-h-full max-w-xl flex-col bg-bg">
-      <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-nav px-4 py-3 text-on-primary">
-        <a href="/hh?home=1" className="grid size-10 place-items-center rounded-lg bg-nav-active text-lg font-bold" aria-label="Modules">L</a>
+      <header className="sticky top-0 z-20 flex items-center gap-3 edge-b bg-surface px-4 py-3">
+        <a href="/hh?home=1" className="grid size-10 place-items-center rounded-md edge bg-action text-lg font-bold text-on-fill" aria-label="Modules">L</a>
         <div className="min-w-0 flex-1 leading-tight">
           <p className="truncate font-semibold">{session.user.fullName}</p>
-          <p className="text-xs text-nav-text">{session.user.employeeNo ?? session.user.username}</p>
+          <p className="text-xs text-muted">{session.user.employeeNo ?? session.user.username}</p>
         </div>
-        <button onClick={() => void signOut()} className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm hover:bg-nav-hover" aria-label="Sign out">
+        <button onClick={() => void signOut()} className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm hover:bg-neutral-soft" aria-label="Sign out">
           <LogOut className="size-5" /> Sign out
         </button>
       </header>
@@ -133,9 +133,9 @@ function HandheldLogin() {
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 p-6">
       <div className="flex items-center gap-3">
-        <span className="grid size-12 place-items-center rounded-xl bg-primary text-xl font-bold text-on-primary">L</span>
+        <span className="grid size-12 place-items-center rounded-md edge bg-action text-xl font-bold text-on-fill">L</span>
         <div>
-          <h1 className="text-xl font-semibold">Label MES Handheld</h1>
+          <h1 className="text-2xl font-bold">Label MES Handheld</h1>
           <p className="text-sm text-muted">Machine work and material moves</p>
         </div>
       </div>
@@ -143,11 +143,11 @@ function HandheldLogin() {
         {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-base text-danger">{error}</p>}
         <label className="block">
           <span className="mb-1 block text-base font-medium">Employee no. / username</span>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg" placeholder="Scan badge or type" />
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" placeholder="Scan badge or type" />
         </label>
         <label className="block">
           <span className="mb-1 block text-base font-medium">Password</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg" />
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
         </label>
         <Button type="submit" variant="primary" size="xl" className="w-full" loading={busy}>
           Sign in
@@ -202,7 +202,7 @@ export function CutQueueNotice({ d, onStop, onStart }: { d: Dashboard; onStop?: 
       {resume.map((r) => (
         <Alert key={r.id} tone="info">
           <p className="text-lg font-bold">
-            Continue {r.woNo}: {r.remaining} {r.uom} left
+            Continue {r.woNo}: {formatQty(r.remaining)} {r.uom} left
           </p>
           <p>
             Stopped on {r.machine.code} for {r.urgentWoNo}.{r.approvalPending ? " The move to this machine waits for a supervisor." : d.current ? " Start it after the job running now." : ""}
@@ -251,18 +251,16 @@ export function HandheldMachine() {
   return (
     <div className="space-y-4">
       <ModuleBand module="production" title={`Machine ${m.code}`} onBack={() => navigate("/hh/module/production")} />
-      <div className={cn("rounded-2xl p-4", STATUS_BANNER[m.status])}>
+      <div className={cn("rounded-md edge lift p-4", STATUS_BANNER[m.status])}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-2xl font-bold">{m.code}</p>
-            <p className="text-sm opacity-90">
-              {m.name} · {m.category.name}
-            </p>
+            <p className="text-base">{m.name}</p>
           </div>
-          <span className="rounded-full bg-white/20 px-3 py-1 text-sm font-semibold uppercase">{m.status}</span>
+          <span className="text-xl font-bold">{statusLabel("machine", m.status)}</span>
         </div>
-        <p className="mt-2 text-sm opacity-90">
-          Today on this machine: {d.today.good} good · {d.today.reject} reject
+        <p className="mt-2 text-base">
+          Today: {formatQty(d.today.good)} good, {formatQty(d.today.reject)} reject
         </p>
       </div>
 
@@ -275,17 +273,17 @@ export function HandheldMachine() {
       {!cur && d.blockers.filter((b) => b.code !== "MACHINE_BLOCKED").map((b) => <Alert key={b.code} tone="danger">{b.message}</Alert>)}
 
       {cur ? (
-        <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+        <section className="space-y-3 rounded-md edge lift bg-surface p-4">
           <WoHeader pjo={cur.workOrder.pjo} woNo={cur.workOrder.woNo} process={`${cur.process.seq}/${cur.process.routeLength} ${cur.process.name}`} />
           <div className="grid grid-cols-2 gap-2">
-            <Big label="This machine – good" value={cur.machineGood} unit={cur.workOrder.uom} strong />
-            <Big label="This machine – reject" value={cur.machineReject} unit={cur.workOrder.uom} />
-            <Big label="Process total good" value={cur.process.quantities.good} unit={`of ${cur.process.quantities.target}`} />
-            <Big label="Outstanding" value={cur.process.quantities.outstanding} unit={cur.workOrder.uom} />
+            <Big label="Good on this machine" value={cur.machineGood} unit={cur.workOrder.uom} strong />
+            <Big label="Reject on this machine" value={cur.machineReject} unit={cur.workOrder.uom} />
+            <Big label="Good, all machines" value={cur.process.quantities.good} unit={`of ${formatQty(cur.process.quantities.target)}`} />
+            <Big label="Still to make" value={cur.process.quantities.outstanding} unit={cur.workOrder.uom} />
           </div>
           <Progress good={cur.process.quantities.good} target={cur.process.quantities.target} />
           <p className="text-sm text-muted">
-            Started {formatDateTime(cur.checkInAt)} by {cur.operator} · {cur.sessionNo}
+            Started {formatDateTime(cur.checkInAt)} by {cur.operator}
           </p>
           {canWork ? (
             <div className="grid gap-2">
@@ -293,7 +291,7 @@ export function HandheldMachine() {
                 Record output
               </Button>
               <Button size="xl" variant="primary" icon={<Square className="size-6" />} onClick={() => setPanel({ kind: "checkout" })}>
-                CHECK OUT – END WORK
+                Check Out (end work)
               </Button>
             </div>
           ) : (
@@ -309,7 +307,7 @@ export function HandheldMachine() {
             <ScanBox label="Scan the Job Order barcode" placeholder="e.g. JO-2026-00001" onScan={scanWo} />
             {scanError && <Alert tone="danger">{scanError}</Alert>}
             <Button size="lg" className="w-full" onClick={() => setListOpen((o) => !o)}>
-              {listOpen ? "Hide list" : "Choose from eligible Job Orders"}
+              {listOpen ? "Hide list" : "Choose from a list"}
             </Button>
             {listOpen && <EligibleList machineId={m.id} onPick={scanWo} />}
           </section>
@@ -320,11 +318,11 @@ export function HandheldMachine() {
         <section className="space-y-2">
           <h3 className="text-base font-semibold">Paused work on this machine</h3>
           {d.pausedWork.map((p) => (
-            <div key={p.woProcessId} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
+            <div key={p.woProcessId} className="flex items-center gap-3 rounded-md edge bg-surface p-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{p.woNo}</p>
                 <p className="text-sm text-muted">
-                  {p.process} · {p.good} good so far {p.woStatus === "ON_HOLD" ? "· ON HOLD" : ""}
+                  {p.process}, {formatQty(p.good)} good so far{p.woStatus === "ON_HOLD" ? ", on hold" : ""}
                 </p>
                 {p.cutQueueBy && <p className="text-sm text-danger">Paused – cut queue by {p.cutQueueBy}</p>}
               </div>
@@ -333,7 +331,7 @@ export function HandheldMachine() {
                   Resume
                 </Button>
               )}
-              {(m.status === "BREAKDOWN" || m.status === "MAINTENANCE") && can("shopfloor.machine.change") && (
+              {can("shopfloor.machine.change") && (
                 <Button size="lg" onClick={() => navigate(`/hh/m/${m.id}/change/${p.woProcessId}?wo=${encodeURIComponent(p.woNo)}`)}>
                   Change machine
                 </Button>
@@ -365,7 +363,7 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
   const list = useQuery({
     queryKey: ["hh", "eligible", machineId],
     queryFn: () =>
-      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null }[]>(
+      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null; moved: boolean }[]>(
         `/shopfloor/machines/${machineId}/eligible-work-orders`,
       ),
   });
@@ -377,20 +375,20 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
     <div className="space-y-2">
       {firstPlanned && <p className="text-sm text-muted">In the order of the production schedule for this machine. Planned jobs come first.</p>}
       {list.data.map((w) => (
-        <button key={w.id} onClick={() => onPick(w.woNo, w.id)} className={`block w-full rounded-xl border bg-surface p-3 text-left active:bg-primary-soft ${w === firstPlanned ? "border-primary" : "border-line"}`}>
+        <button key={w.id} onClick={() => onPick(w.woNo, w.id)} className={`block w-full rounded-md edge p-3 text-left active:bg-primary-soft ${w === firstPlanned ? "lift bg-primary-soft" : "bg-surface"}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-lg font-semibold">{w.woNo}</span>
             <span className="flex items-center gap-1">
-              {w.plan ? <Badge tone={w === firstPlanned ? "primary" : "neutral"}>{w === firstPlanned ? "Next · " : ""}Plan #{w.plan.seq}</Badge> : firstPlanned && <Badge tone="warning">Not planned here</Badge>}
+              {w.plan ? <Badge tone={w === firstPlanned ? "primary" : "neutral"}>{w === firstPlanned ? "Do this next" : `Plan ${w.plan.seq}`}</Badge> : w.moved ? <Badge tone="info">Moved here</Badge> : firstPlanned && <Badge tone="warning">Not planned here</Badge>}
               <StatusBadge kind="priority" value={w.priority} />
             </span>
           </div>
           <p className="text-sm">
-            {w.fatherCode} · {w.process}
+            {w.process}, {w.fatherCode}
           </p>
           <p className="truncate text-sm text-muted">{w.labelDescription}</p>
           <p className="text-sm">
-            Available {w.available} {w.uom} · outstanding {w.outstanding}
+            {formatQty(w.available)} {w.uom} ready to run, {formatQty(w.outstanding)} still to make
           </p>
         </button>
       ))}
@@ -403,12 +401,13 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
 // ---------------------------------------------------------------------------
 
 export function HandheldWorkOrder() {
+  const { can } = useAuth();
   const { machineId = "", woNo = "" } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const scan = useQuery({
     queryKey: ["hh", "wo", woNo, machineId],
-    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[] } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
+    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
     retry: false,
   });
   const tx = useTransaction();
@@ -429,7 +428,7 @@ export function HandheldWorkOrder() {
   return (
     <div className="space-y-4">
       <BackLink onClick={() => navigate(`/hh/m/${machineId}`)} />
-      <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+      <section className="space-y-3 rounded-md edge lift bg-surface p-4">
         <WoHeader pjo={wo.pjo} woNo={wo.woNo} process={step ? `${step.seq}/${wo.processes.length} ${step.process.name}` : "—"} />
         <div className="flex flex-wrap gap-2">
           <StatusBadge kind="wo" value={wo.status} />
@@ -438,9 +437,9 @@ export function HandheldWorkOrder() {
         {step && (
           <div className="grid grid-cols-2 gap-2">
             <Big label="Target" value={step.quantities.target} unit={wo.uom} />
-            <Big label="Available now" value={step.quantities.available} unit={wo.uom} strong />
+            <Big label="Ready to run now" value={step.quantities.available} unit={wo.uom} strong />
             <Big label="Good so far" value={step.quantities.good} unit={wo.uom} />
-            <Big label="Outstanding" value={step.quantities.outstanding} unit={wo.uom} />
+            <Big label="Still to make" value={step.quantities.outstanding} unit={wo.uom} />
           </div>
         )}
         <ol className="space-y-1 text-sm">
@@ -448,6 +447,7 @@ export function HandheldWorkOrder() {
             <li key={p.id} className={cn("flex items-center justify-between rounded-lg px-2 py-1", p.id === step?.id && "bg-primary-soft")}>
               <span>
                 {p.seq}. {p.process.name}
+                {(p.assignedMachine ?? p.plannedMachine) && <span className="text-muted"> on {(p.assignedMachine ?? p.plannedMachine)!.code}</span>}
               </span>
               <StatusBadge kind="process" value={p.status} />
             </li>
@@ -456,7 +456,7 @@ export function HandheldWorkOrder() {
       </section>
       {e.canStart ? (
         <TxButton tx={tx} size="xl" variant="primary" className="w-full" icon={<Play className="size-6" />} onClick={checkIn}>
-          CHECK IN – START WORK
+          Check In (start work)
         </TxButton>
       ) : (
         <div className="space-y-2">
@@ -465,6 +465,17 @@ export function HandheldWorkOrder() {
               {b.message}
             </Alert>
           ))}
+          {e.change && can("shopfloor.machine.change") && <RunHere key={e.change.woProcessId} woNo={wo.woNo} woProcessId={e.change.woProcessId} machineId={machineId} onDone={() => void scan.refetch()} />}
+          {can("shopfloor.machine.change") && e.blockers.some((b) => b.code === "CHANGE_PENDING") && (
+            <Button size="lg" className="w-full" onClick={() => navigate("/hh/changes")}>
+              {can("shopfloor.machine.change.approve") ? "Approve or reject it" : "See the request"}
+            </Button>
+          )}
+          {can("shopfloor.process.authorize") && e.blockers.some((b) => b.code === "PREVIOUS_NOT_DONE" || b.code === "ALREADY_RUNNING") && (
+            <Button size="lg" className="w-full" onClick={() => navigate(`/flows/authorise?wo=${wo.id}`)}>
+              Authorise (supervisor)
+            </Button>
+          )}
         </div>
       )}
       <TxError tx={tx} onRetry={checkIn} />
@@ -493,7 +504,7 @@ export function OutputForm({ session, onCancel, onDone }: { session: Session; on
       <QtyInput label="Reject quantity (add)" value={reject} onChange={setReject} unit={session.workOrder.uom} />
       {Number(reject) > 0 && <TextInput label="Reject reason" value={reason} onChange={setReason} />}
       <p className="text-sm text-muted">
-        Session so far: {session.machineGood} good / {session.machineReject} reject. Can still add {session.process.quantities.available} {session.workOrder.uom}.
+        Session so far: {formatQty(session.machineGood)} good / {formatQty(session.machineReject)} reject. Can still add {formatQty(session.process.quantities.available)} {session.workOrder.uom}.
       </p>
       <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!Number(good) && !Number(reject)} onClick={save}>
         Save output
@@ -547,7 +558,7 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
     );
 
   return (
-    <FormScreen title="Check Out – end work" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
+    <FormScreen title="Check Out (end work)" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
       {cut && (
         <Alert tone="danger">
           Stopping for {cut.urgentWoNo}. Key in the real count; the rest continues {cut.action === "MOVE" ? `on ${cut.resumeMachine.code}` : "here afterwards"}.
@@ -555,15 +566,15 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
       )}
       <QtyInput label="Total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
       <QtyInput label="Total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
-      <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject (totals can't be lower).</p>
+      <p className="text-sm text-muted">Already recorded: {formatQty(session.machineGood)} good / {formatQty(session.machineReject)} reject (totals can't be lower).</p>
       <fieldset className="space-y-2">
-        <legend className="mb-1 text-base font-semibold">Check Out type</legend>
+        <legend className="mb-1 text-base font-semibold">Why are you stopping?</legend>
         {types.map((t) => (
           <button
             key={t.value}
             type="button"
             onClick={() => setType(t.value)}
-            className={cn("block w-full rounded-xl border-2 p-3 text-left", type === t.value ? "border-primary bg-primary-soft" : "border-line bg-surface")}
+            className={cn("block w-full rounded-xl border-2 p-3 text-left", type === t.value ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}
             aria-pressed={type === t.value}
           >
             <span className="flex items-center gap-2 text-lg font-semibold">
@@ -579,7 +590,7 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
         <div className="space-y-2">
           <p className="text-base font-semibold">Continue on</p>
           {alts.data?.map((m) => (
-            <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", toMachineId === m.id ? "border-primary bg-primary-soft" : "border-line bg-surface")}>
+            <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", toMachineId === m.id ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}>
               <span className="text-lg font-semibold">{m.code}</span> <span className="text-muted">{m.name}</span>
               {m.note && <span className="block text-sm text-muted">{m.note}</span>}
             </button>
@@ -628,12 +639,34 @@ export function BreakdownForm({ machine, session, onCancel, onDone }: { machine:
   );
 }
 
-/** Change Machine for paused work on a broken-down machine. */
+/** The scanned job belongs to another machine: ask to run it on this one. */
+function RunHere({ woNo, woProcessId, machineId, onDone }: { woNo: string; woProcessId: string; machineId: string; onDone: () => void }) {
+  const { can } = useAuth();
+  const [reason, setReason] = useState("");
+  const tx = useTransaction();
+  const approver = can("shopfloor.machine.change.approve");
+  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: machineId, reason }, onDone);
+  return (
+    <section className="space-y-3 rounded-md edge lift bg-surface p-4">
+      <p className="text-lg font-bold">Run {woNo} here instead?</p>
+      <TextInput label="Reason" value={reason} onChange={setReason} />
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!reason.trim()} onClick={submit}>
+        {approver ? "Move it to this machine" : "Request machine change"}
+      </TxButton>
+      {!approver && <p className="text-sm text-muted">A supervisor must approve before you can Check In.</p>}
+      <TxError tx={tx} onRetry={submit} />
+    </section>
+  );
+}
+
+/** Change Machine for work that is stopped or not started. */
 export function HandheldChangeMachine() {
   const { machineId = "", woProcessId = "" } = useParams();
   const navigate = useNavigate();
   const { can } = useAuth();
-  const woNo = new URLSearchParams(window.location.search).get("wo") ?? "";
+  const [query] = useSearchParams();
+  const woNo = query.get("wo") ?? "";
+  const back = query.get("back") === "changes" ? "/hh/changes" : `/hh/m/${machineId}`;
   const alts = useQuery({ queryKey: ["hh", "alts", woProcessId], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${woProcessId}/alternative-machines`) });
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
@@ -646,14 +679,14 @@ export function HandheldChangeMachine() {
         ok
         title={done === "APPROVED" ? "Machine changed" : "Change requested"}
         lines={[woNo, done === "APPROVED" ? "Go to the new machine, scan it and the Job Order, then Check In." : "A supervisor must approve the change before work can start on the new machine."]}
-        onDone={() => navigate(`/hh/m/${machineId}`, { replace: true })}
+        onDone={() => navigate(back, { replace: true })}
       />
     );
   }
   return (
-    <FormScreen title={`Change machine – ${woNo}`} subtitle={can("shopfloor.machine.change.approve") ? "Applies immediately" : "Needs supervisor approval"} onCancel={() => navigate(`/hh/m/${machineId}`)}>
+    <FormScreen title={`Change machine – ${woNo}`} subtitle={can("shopfloor.machine.change.approve") ? "Applies immediately" : "Needs supervisor approval"} onCancel={() => navigate(back)}>
       {alts.data?.map((m) => (
-        <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", to === m.id ? "border-primary bg-primary-soft" : "border-line bg-surface")}>
+        <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", to === m.id ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}>
           <span className="text-lg font-semibold">{m.code}</span> <span className="text-muted">{m.name}</span>
           {m.note && <span className="block text-sm text-muted">{m.note}</span>}
         </button>
@@ -744,7 +777,7 @@ function ReasonTiles({ reasons, value, onChange }: { reasons: { code: string; la
       <legend className="mb-2 text-base font-semibold">Breakdown reason</legend>
       <div className="grid grid-cols-2 gap-2">
         {reasons.map((r) => (
-          <button key={r.code} type="button" onClick={() => onChange(r.code)} aria-pressed={value === r.code} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", value === r.code ? "border-danger bg-danger-soft text-danger" : "border-line bg-surface")}>
+          <button key={r.code} type="button" onClick={() => onChange(r.code)} aria-pressed={value === r.code} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", value === r.code ? "border-edge bg-danger-fill text-on-fill" : "border-edge bg-surface")}>
             {r.label}
           </button>
         ))}
@@ -761,7 +794,7 @@ function WoHeader({ pjo, woNo, process }: { pjo: WoView["pjo"]; woNo: string; pr
         <p className="text-2xl font-bold">{woNo}</p>
         <p className="text-base font-medium">{process}</p>
         <p className="text-sm text-muted">
-          {pjo.pjoNo} · {pjo.fatherCode} · Art Rev {String(pjo.artworkRevision).padStart(2, "0")}
+          {pjo.fatherCode}, Artwork Rev {String(pjo.artworkRevision).padStart(2, "0")}
         </p>
         <p className="line-clamp-2 text-sm">{pjo.labelDescription}</p>
       </div>
@@ -771,9 +804,9 @@ function WoHeader({ pjo, woNo, process }: { pjo: WoView["pjo"]; woNo: string; pr
 
 const Big = ({ label, value, unit, strong }: { label: string; value: string; unit?: string; strong?: boolean }) => (
   <div className={cn("rounded-xl px-3 py-2", strong ? "bg-primary-soft" : "bg-surface-2")}>
-    <p className="text-xs text-muted uppercase">{label}</p>
+    <p className="text-xs text-muted">{label}</p>
     <p className="text-2xl font-bold tabular-nums">
-      {value} <span className="text-sm font-normal text-muted">{unit}</span>
+      {formatQty(value)} <span className="text-sm font-normal text-muted">{unit}</span>
     </p>
   </div>
 );
@@ -782,8 +815,8 @@ function Progress({ good, target }: { good: string; target: string }) {
   const pct = Number(target) ? Math.min(100, Math.round((Number(good) / Number(target)) * 100)) : 0;
   return (
     <div>
-      <div className="h-3 overflow-hidden rounded-full bg-neutral-soft" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Process progress">
-        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+      <div className="h-5 overflow-hidden rounded-md edge bg-surface" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Process progress">
+        <div className="h-full bg-action" style={{ width: `${pct}%` }} />
       </div>
       <p className="mt-1 text-right text-sm text-muted">{pct}% of target</p>
     </div>
@@ -800,7 +833,7 @@ export function QtyInput({ label, value, onChange, unit, autoFocus }: { label: s
           onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
           inputMode="decimal"
           autoFocus={autoFocus}
-          className="h-14 min-w-0 flex-1 rounded-xl border border-line bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
+          className="h-14 min-w-0 flex-1 rounded-md edge bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
         />
         <span className="w-14 text-base text-muted">{unit}</span>
       </div>
@@ -812,7 +845,7 @@ export function TextInput({ label, value, onChange }: { label: string; value: st
   return (
     <label className="block">
       <span className="mb-1 block text-base font-medium">{label}</span>
-      <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
     </label>
   );
 }
@@ -831,15 +864,15 @@ export function FormScreen({ title, subtitle, onCancel, children }: { title: str
 }
 
 export const BackLink = ({ onClick, label = "Back" }: { onClick: () => void; label?: string }) => (
-  <button onClick={onClick} className="flex items-center gap-1 py-1 text-base font-medium text-primary">
+  <button onClick={onClick} className="flex min-h-11 items-center gap-1 text-base font-medium text-primary">
     <ArrowLeft className="size-5" /> {label}
   </button>
 );
 
 export function Alert({ tone, children }: { tone: "danger" | "warning" | "info"; children: ReactNode }) {
-  const cls = { danger: "border-danger/50 bg-danger-soft text-danger", warning: "border-warning/50 bg-warning-soft text-warning", info: "border-info/50 bg-info-soft text-info" }[tone];
+  const cls = { danger: "bg-danger-soft text-danger", warning: "bg-warning-soft text-warning", info: "bg-info-soft text-info" }[tone];
   return (
-    <div role={tone === "danger" ? "alert" : "status"} className={cn("rounded-xl border-2 p-3 text-base", cls)}>
+    <div role={tone === "danger" ? "alert" : "status"} className={cn("rounded-md edge p-3 text-base", cls)}>
       {children}
     </div>
   );
@@ -847,7 +880,7 @@ export function Alert({ tone, children }: { tone: "danger" | "warning" | "info";
 
 export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: string; lines: string[]; onDone: () => void }) {
   return (
-    <div className={cn("flex flex-col items-center gap-4 rounded-2xl p-6 text-center", ok ? "bg-success-soft" : "bg-danger-soft")} role="status">
+    <div className={cn("flex flex-col items-center gap-4 rounded-md edge lift p-6 text-center", ok ? "bg-success-soft" : "bg-danger-soft")} role="status">
       {ok ? <CheckCircle2 className="size-16 text-success" /> : <XCircle className="size-16 text-danger" />}
       <p className="text-2xl font-bold">{title}</p>
       <div className="space-y-1 text-lg">
@@ -864,7 +897,7 @@ export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: 
 
 export function ErrorPanel({ message, onRetry, retryLabel = "Try again" }: { message: string; onRetry: () => void; retryLabel?: string }) {
   return (
-    <div className="space-y-4 rounded-2xl bg-danger-soft p-6 text-center">
+    <div className="space-y-4 rounded-md edge lift bg-danger-soft p-6 text-center">
       <XCircle className="mx-auto size-14 text-danger" />
       <p className="text-lg">{message}</p>
       <Button size="xl" className="w-full" onClick={onRetry}>

@@ -37,7 +37,7 @@ export function planningMasterRoutes(deps: Deps) {
   const MANAGE = requirePermission("planning.master.manage");
 
   // ----- Process ---------------------------------------------------------
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0) });
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), usesDie: z.boolean().optional() });
   r.get("/processes", VIEW, async (req, res) => {
     const q = query(req, listSchema);
     const rows = await db.process.findMany({
@@ -194,7 +194,7 @@ export function planningMasterRoutes(deps: Deps) {
       },
       orderBy: { code: "asc" },
       include: {
-        category: { select: { id: true, code: true, name: true, processes: { select: { processId: true } } } },
+        category: { select: { id: true, code: true, name: true, processes: { select: { processId: true, process: { select: { name: true, sequence: true } } } } } },
         devices: { select: { id: true, name: true } },
         processRates: { select: { processId: true } },
       },
@@ -203,7 +203,8 @@ export function planningMasterRoutes(deps: Deps) {
       ok(
         rows.map(({ processRates, category: { processes, ...category }, ...m }) => {
           const ids = new Set(processes.map((p) => p.processId));
-          return { ...m, category, processCount: ids.size, rateCount: processRates.filter((x) => ids.has(x.processId)).length };
+          const names = [...processes].sort((a, b) => a.process.sequence - b.process.sequence).map((p) => p.process.name);
+          return { ...m, category: { ...category, processes: names }, processCount: ids.size, rateCount: processRates.filter((x) => ids.has(x.processId)).length };
         }),
       ),
     );

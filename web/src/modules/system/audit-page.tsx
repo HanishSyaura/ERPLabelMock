@@ -36,7 +36,6 @@ export function AuditPage() {
       api.list<AuditRow>(
         `/audit${qs({
           ...f,
-          pageSize: 50,
           // date inputs are local days: send the whole day
           from: f.from ? new Date(`${f.from}T00:00:00`).toISOString() : undefined,
           to: f.to ? new Date(`${f.to}T23:59:59.999`).toISOString() : undefined,
@@ -68,7 +67,7 @@ export function AuditPage() {
     <>
       <PageHeader
         title="Audit Trail"
-        description="Append-only record of sign-ins and sensitive changes. Entries can't be edited or deleted."
+        description="Who signed in and who changed what. Entries can't be edited or deleted."
         crumbs={[{ label: "System" }, { label: "Audit Trail" }]}
       />
       <DataTable
@@ -144,7 +143,7 @@ export function AuditPage() {
                 ] as const
               ).map(([label, value]) => (
                 <div key={label} className="min-w-0">
-                  <p className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">{label}</p>
+                  <p className="mb-1 text-xs font-semibold text-muted">{label}</p>
                   <pre className="overflow-x-auto rounded-md bg-surface-2 p-3 text-xs">{value == null ? "—" : JSON.stringify(value, null, 2)}</pre>
                 </div>
               ))}

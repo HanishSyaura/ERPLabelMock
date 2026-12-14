@@ -45,7 +45,7 @@ export async function openInterruptions(db: DbOrTx, where: Prisma.QueueInterrupt
   });
 }
 
-function interruptionView(i: Interruption) {
+export function interruptionView(i: Interruption) {
   const wo = i.woProcess.workOrder;
   return {
     id: i.id,

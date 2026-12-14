@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { DASHBOARD, JOURNEYS, NAV_MODULES, canSeePage, type NavModule, locateNav } from "@/config/navigation";
 import { cn } from "@/lib/utils";
+import { NotificationBell } from "@/modules/notifications/bell";
 import { useAuth } from "@/stores/auth";
 import { GlobalSearch } from "./global-search";
 import { Badge } from "./ui";
@@ -54,8 +55,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const isOpen = (m: NavModule) => open[m.id] ?? m.pages.some((p) => pathname === p.path || pathname.startsWith(p.path + "/"));
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(
-      "flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition-colors",
-      isActive ? "bg-nav-active font-medium text-on-primary" : "text-nav-text hover:bg-nav-hover",
+      "flex items-center gap-2 rounded-md border-(length:--edge-w) px-2.5 py-1.5 text-sm",
+      isActive ? "border-edge bg-action font-semibold text-on-fill" : "border-transparent hover:bg-neutral-soft",
     );
 
   const group = (m: NavModule) =>
@@ -63,7 +64,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <NavLink
         key={m.id}
         to={m.pages[0].path}
-        className={() => cn("flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold transition-colors", m.pages[0]!.id === activeId ? "bg-nav-active text-on-primary" : "text-nav-text hover:bg-nav-hover")}
+        className={() => cn("flex items-center gap-2 rounded-md border-(length:--edge-w) px-2.5 py-1.5 text-sm font-semibold", m.pages[0]!.id === activeId ? "border-edge bg-action text-on-fill" : "border-transparent hover:bg-neutral-soft")}
         onClick={onNavigate}
       >
         <m.icon className="size-4 shrink-0" />
@@ -73,7 +74,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     <div key={m.id}>
       <button
         onClick={() => setOpen((o) => ({ ...o, [m.id]: !isOpen(m) }))}
-        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-nav-text hover:bg-nav-hover"
+        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-neutral-soft"
         aria-expanded={isOpen(m)}
       >
         <m.icon className="size-4 shrink-0" />
@@ -81,12 +82,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <ChevronDown className={cn("size-4 transition-transform", isOpen(m) ? "" : "-rotate-90")} />
       </button>
       {isOpen(m) && (
-        <div className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l border-nav-hover pl-2">
+        <div className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l-2 border-line pl-2">
           {/* Grouped pages are one item: it opens the first one the user may see. */}
           {m.pages.filter((p, i, all) => !p.group || all.findIndex((x) => x.group === p.group) === i).map((p) => (
             <NavLink key={p.id} to={p.path} className={() => linkClass({ isActive: p.id === activeId || (!!p.group && p.group === active?.group) })} onClick={onNavigate}>
               <span className="min-w-0 flex-1 truncate">{p.group ?? p.label}</span>
-              {!p.built && <span className="text-[10px] text-nav-muted">P{p.phase}</span>}
+              {!p.built && <span className="text-[10px] text-muted">P{p.phase}</span>}
             </NavLink>
           ))}
         </div>
@@ -95,12 +96,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   );
 
   return (
-    <nav className="flex h-full flex-col bg-nav" aria-label="Main">
-      <Link to="/" className="flex h-14 shrink-0 items-center gap-2 border-b border-nav-hover px-4" onClick={onNavigate}>
-        <span className="grid size-8 place-items-center rounded-md bg-nav-active text-sm font-bold text-on-primary">L</span>
+    <nav className="flex h-full flex-col border-r-(length:--edge-w) border-edge bg-surface" aria-label="Main">
+      <Link to="/" className="flex h-14 shrink-0 items-center gap-2.5 edge-b px-4" onClick={onNavigate}>
+        <span className="grid size-8 place-items-center rounded-md edge bg-action text-sm font-bold text-on-fill">L</span>
         <span className="leading-tight">
-          <span className="block text-sm font-semibold text-on-primary">Label MES</span>
-          <span className="block text-[11px] text-nav-muted">Manufacturing</span>
+          <span className="block text-base font-bold">Label MES</span>
         </span>
       </Link>
       <div className="flex-1 space-y-1 overflow-y-auto p-3">
@@ -113,13 +113,13 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <div className="pt-2">
           {business.filter((m) => !AFTER_HANDHELD.has(m.id)).map(group)}
           {can("shopfloor.handheld") && (
-            <a href="/hh" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-nav-text hover:bg-nav-hover">
+            <a href="/hh" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-neutral-soft">
               <ScanLine className="size-4 shrink-0" /> Handheld app
             </a>
           )}
           {business.filter((m) => AFTER_HANDHELD.has(m.id)).map(group)}
         </div>
-        {supporting.length > 0 && <div className="mt-3 border-t border-nav-hover pt-3">{supporting.map(group)}</div>}
+        {supporting.length > 0 && <div className="mt-3 border-t-2 border-line pt-3">{supporting.map(group)}</div>}
       </div>
     </nav>
   );
@@ -138,7 +138,7 @@ function UserMenu() {
   return (
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-neutral-soft" aria-haspopup="menu" aria-expanded={open}>
-        <span className="grid size-8 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary">{initials}</span>
+        <span className="grid size-8 place-items-center rounded-full edge bg-warning-fill text-xs font-bold text-on-fill">{initials}</span>
         <span className="hidden text-left leading-tight sm:block">
           <span className="block text-sm font-medium">{session.user.fullName}</span>
           <span className="block text-xs text-muted">{session.user.username}</span>
@@ -148,7 +148,7 @@ function UserMenu() {
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div role="menu" className="absolute right-0 z-40 mt-1 w-64 rounded-lg border border-line bg-surface p-1 shadow-lg">
+          <div role="menu" className="absolute right-0 z-40 mt-1 w-64 rounded-md edge lift bg-surface p-1">
             <div className="border-b border-line px-3 py-2">
               <p className="text-sm font-medium">{session.user.fullName}</p>
               <div className="mt-1 flex flex-wrap gap-1">
@@ -184,26 +184,27 @@ export function AppShell() {
           <div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} />
           <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw]">
             <Sidebar onNavigate={() => setDrawer(false)} />
-            <button className="absolute top-3 -right-11 rounded-md bg-surface p-2" onClick={() => setDrawer(false)} aria-label="Close menu">
+            <button className="absolute top-3 -right-12 rounded-md edge bg-surface p-2" onClick={() => setDrawer(false)} aria-label="Close menu">
               <X className="size-5" />
             </button>
           </aside>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-2 sm:px-4">
+        <header className="flex h-14 shrink-0 items-center gap-2 edge-b bg-surface px-2 sm:px-4">
           <button className="rounded-md p-2 hover:bg-neutral-soft lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu">
             <Menu className="size-5" />
           </button>
           <div className="min-w-0 flex-1">
             <GlobalSearch />
           </div>
+          <NotificationBell />
           <button onClick={theme.toggle} className="rounded-md p-2 text-muted hover:bg-neutral-soft hover:text-text" aria-label="Toggle dark mode">
             {theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>
           <UserMenu />
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        <main className={"min-h-0 flex-1 overflow-y-auto"}>
           <div className="mx-auto max-w-7xl px-3 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
             <Outlet />
           </div>

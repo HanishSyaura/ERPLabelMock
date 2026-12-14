@@ -99,6 +99,7 @@ export interface ScheduleOp {
   stepStatus: string;
   process: string;
   machineId: string;
+  machineCode: string;
   seq: number;
   plannedStart: string;
   plannedEnd: string;
@@ -110,6 +111,22 @@ export interface ScheduleOp {
   /** NORMAL = planned in turn; CUT_QUEUE = put at the front by an urgent insert; RESUME = rest of a job stopped for it; PUSHED = moved later by this urgent run. */
   queue: "NORMAL" | "CUT_QUEUE" | "RESUME" | "PUSHED";
   cutQueue: { runNo: string; reason: string | null } | null;
+  /** Started and stopped before it was finished (whole step). */
+  stopped: { at: string; breakdown: boolean; madeQty: string; leftQty: string } | null;
+  /** Board only: when it runs if the plan goes on from now. */
+  expected: Expected | null;
+  /** Board only: still to do, but it can't run on its planned machine now. */
+  waiting: boolean;
+}
+
+export interface Span {
+  start: string;
+  end: string;
+}
+/** Working parts: no breaks, downtime or time outside the shifts. */
+export interface Expected extends Span {
+  machineId: string;
+  parts: Span[];
 }
 
 export interface JobImpact {
@@ -134,6 +151,7 @@ export interface RunSummary {
   unscheduled: { workOrderId: string; woNo: string; woProcessId: string; process: string; reason: UnscheduledReason; detail: string }[];
   horizonDays: number;
   frozenHours: number;
+  finishHours?: number;
   basedOnRunId: string | null;
   impact?: JobImpact[];
 }
@@ -219,15 +237,47 @@ export const useCutOptions = (input: { workOrderId: string; horizonDays: number;
     retry: false,
   });
 
+/** Real work on a machine (Check In to Check Out; no Check Out = running now). */
+export interface BoardSession {
+  id: string;
+  workOrderId: string;
+  woNo: string;
+  fatherCode: string;
+  customerRef: string | null;
+  woProcessId: string;
+  stepSeq: number;
+  process: string;
+  machineId: string;
+  checkInAt: string;
+  checkOutAt: string | null;
+  goodQty: string;
+  rejectQty: string;
+  uom: string;
+  /** Job Order that cut the queue here. */
+  stoppedFor: string | null;
+  /** When it really produced. */
+  worked: Span[];
+  /** The rest, while it is running. */
+  expected: Expected | null;
+}
+
 export interface ScheduleBoard {
   range: { from: string; days: number; start: string; end: string };
-  machines: { id: string; code: string; name: string; status: MachineStatus; category: { name: string }; rateCount: number }[];
+  machines: { id: string; code: string; name: string; status: MachineStatus; category: { name: string }; processes: { name: string; sequence: number }[]; rateCount: number }[];
+  /** Working time in the range (shifts minus breaks). */
+  windows: { start: string; end: string }[];
+  /** Shifts of the Shift Calendar in the range; a night shift belongs to the day it starts on. */
+  shifts: { day: string; code: string; start: string; end: string; netMinutes: number; breaks: { name: string; start: string; end: string }[] }[];
+  sessions: BoardSession[];
+  /** Times machines were down. Open without `to` = not known when it is back. */
+  downtime: { machineId: string; reason: string; from: string; to: string | null; open: boolean; estimated: boolean }[];
   run: ScheduleRun | null;
   drafts: { id: string; runNo: string; kind: RunKind; createdAt: string }[];
   interruptions: BoardInterruption[];
 }
 
-export const useScheduleBoard = (from: string, days: number) =>
+/** No `from` = the working day of now. */
+export const useScheduleBoard = (from: string | undefined, days: number) =>
   useQuery({ queryKey: ["planning", "schedule", from, days], queryFn: () => api.get<ScheduleBoard>(`/planning/schedule${qs({ from, days })}`), refetchInterval: 60_000 });
 
 export const useScheduleRun = (id: string | null) =>

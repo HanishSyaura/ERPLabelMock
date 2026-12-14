@@ -50,7 +50,7 @@ const IqcReceivingJourney = lazyNamed(() => import("@/modules/qc/iqc-journey"), 
 const NewPjoJourneyPage = lazyNamed(() => import("@/modules/planning/new-pjo-journey"), "NewPjoJourneyPage");
 const MachineSchedulePage = lazyNamed(() => import("@/modules/planning/schedule-page"), "MachineSchedulePage");
 const HandheldDevicePage = lazyNamed(masters, "HandheldDevicePage");
-const LabelTemplatesPage = lazyNamed(() => import("@/modules/qc/label-pages"), "LabelTemplatesPage");
+const LabelTemplatesPage = lazyNamed(() => import("@/modules/labels/templates-page"), "LabelTemplatesPage");
 const JobOrderListPage = lazyNamed(orders, "JobOrderListPage");
 const JobOrderDetailPage = lazyNamed(orders, "JobOrderDetailPage");
 const MrsListPage = lazyNamed(material, "MrsListPage");
@@ -67,6 +67,7 @@ const HandheldOqc = lazyNamed(() => import("@/modules/handheld/handheld-quality"
 const HandheldMachine = lazyNamed(handheld, "HandheldMachine");
 const HandheldWorkOrder = lazyNamed(handheld, "HandheldWorkOrder");
 const HandheldChangeMachine = lazyNamed(handheld, "HandheldChangeMachine");
+const HandheldChanges = lazyNamed(() => import("@/modules/handheld/handheld-changes"), "HandheldChanges");
 const HandheldMaterial = lazyNamed(() => import("@/modules/handheld/handheld-material"), "HandheldMaterial");
 const AuditPage = lazyNamed(audit, "AuditPage");
 const DocumentTemplatesPage = lazyNamed(() => import("@/modules/documents/templates-page"), "DocumentTemplatesPage");
@@ -194,6 +195,7 @@ export const router = createBrowserRouter([
       { path: "module/:moduleId", element: <HandheldModule /> },
       { path: "qc/iqc", element: <HandheldIqc /> },
       { path: "qc/oqc", element: <HandheldOqc /> },
+      { path: "changes", element: <HandheldChanges /> },
       { path: "m/:machineId", element: <HandheldMachine /> },
       { path: "m/:machineId/wo/:woNo", element: <HandheldWorkOrder /> },
       { path: "m/:machineId/change/:woProcessId", element: <HandheldChangeMachine /> },

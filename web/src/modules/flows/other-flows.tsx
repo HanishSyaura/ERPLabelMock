@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { PAGE_REGISTRY } from "@/app/router";
@@ -39,7 +40,7 @@ function PagesFlow({ flow, pages }: { flow: SystemFlow; pages: Record<string, st
   return (
     <FlowShell flow={flow} current={step} done={ids.slice(0, i)} onSelect={(s) => p.set({ step: s })}>
       {meta.permission && !can(meta.permission) ? (
-        <p className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">You can't open this page.</p>
+        <p className="rounded-md edge bg-surface p-4 text-sm text-muted">You can't open this page.</p>
       ) : Page ? (
         <EmbeddedStep>
           <Page />
@@ -83,7 +84,7 @@ function WizardFlow({ flow, permission, children }: { flow: SystemFlow; permissi
         <JourneyEnd.Provider value={<FlowNext flow={flow} />}>
           <EmbeddedStep>{children}</EmbeddedStep>
         </JourneyEnd.Provider>
-      ) : <p className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">Your role can't start this flow.</p>}
+      ) : <p className="rounded-md edge bg-surface p-4 text-sm text-muted">Your role can't start this flow.</p>}
     </>
   );
 }
@@ -110,7 +111,7 @@ export function FinishFlow({ flow }: { flow: SystemFlow }) {
   const p = useFlowParams();
   const [q, setQ] = useState("");
   const pjoId = p.get("pjo");
-  const list = usePjos({ page: 1, q, stage: "in_progress" });
+  const list = usePjos({ page: 1, pageSize: 25, q, stage: "in_progress" });
   const step = pjoId ? "finish" : "order";
   return (
     <FlowShell flow={flow} current={step} onSelect={(s) => s === "order" && p.set({ pjo: null })} locked={(s) => s === "finish" && !pjoId}>
@@ -132,7 +133,7 @@ export function FinishFlow({ flow }: { flow: SystemFlow }) {
                       <span className="min-w-0 flex-1">
                         <span className="block font-medium">{o.pjoNo}</span>
                         <span className="block truncate text-xs text-muted">
-                          {o.fatherCode} · {o.orderQty} {o.uom} · {o.jobOrderCount} Job Orders
+                          {o.fatherCode} · {formatQty(o.orderQty)} {o.uom} · {o.jobOrderCount} Job Orders
                         </span>
                       </span>
                       <StatusBadge kind="pjo" value={o.status} />

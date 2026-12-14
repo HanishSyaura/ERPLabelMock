@@ -177,9 +177,12 @@ describe("6, 7 & 8. breakdown, machine change and resume on another machine", ()
     // 7: operator requests change -> pending until a supervisor approves
     const alts = (await w.op.get(`/shopfloor/work-order-processes/${w.printStep}/alternative-machines`).expect(200)).body.data;
     expect(alts.map((m: { code: string }) => m.code)).toEqual(["FX-02"]);
+    const movable = async () => ((await w.op.get("/shopfloor/machine-changes/candidates").expect(200)).body.data as { id: string; down: boolean }[]).map((s) => [s.id, s.down]);
+    expect(await movable()).toEqual([[w.printStep, true]]);
     const req = await w.op.post("/shopfloor/machine-changes", { woProcessId: w.printStep, toMachineId: w.machines.fx2, reason: "FX-01 breakdown", clientTxnId: txn() }).expect(201);
     expect(req.body.data.status).toBe("PENDING");
     expect((await checkIn(w.op, w.machines.fx2)).body.code).toBe("CHANGE_PENDING");
+    expect(await movable()).toEqual([]);
     await w.op.post(`/shopfloor/machine-changes/${req.body.data.id}/decision`, { approve: true }).expect(403);
     await w.sup.post(`/shopfloor/machine-changes/${req.body.data.id}/decision`, { approve: true, note: "OK" }).expect(200);
 
@@ -216,6 +219,15 @@ describe("6, 7 & 8. breakdown, machine change and resume on another machine", ()
     ]);
     expect(journey.machineChanges[0]).toMatchObject({ from: { code: "FX-01" }, to: { code: "FX-02" }, status: "APPROVED" });
     expect(journey.breakdowns[0]).toMatchObject({ reason: "MECHANICAL", status: "RESOLVED" });
+
+    // Both lists are paged by the server
+    await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "ELECTRICAL", remarks: "Sensor", clientTxnId: txn() }).expect(201);
+    const p1 = (await w.sup.get("/shopfloor/breakdowns?page=1&pageSize=1").expect(200)).body;
+    const p2 = (await w.sup.get("/shopfloor/breakdowns?page=2&pageSize=1").expect(200)).body;
+    expect(p1.meta).toMatchObject({ page: 1, pageSize: 1, total: 2, pageCount: 2 });
+    expect([p1.data[0].reason, p2.data[0].reason].sort()).toEqual(["ELECTRICAL", "MECHANICAL"]);
+    expect((await w.sup.get("/shopfloor/breakdowns?open=1&pageSize=1").expect(200)).body.meta.total).toBe(1);
+    expect((await w.sup.get("/shopfloor/machine-changes?status=APPROVED&page=2&pageSize=1").expect(200)).body).toMatchObject({ data: [], meta: { total: 1, pageCount: 1 } });
   });
 
   it("Check Out with type Machine Change by a supervisor applies immediately", async () => {

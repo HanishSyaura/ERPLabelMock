@@ -15,6 +15,8 @@
     "db:seed": "tsx --env-file=.env src/cli/seed.ts",
     "db:seed:dev": "tsx --env-file=.env src/cli/seed-dev.ts",
     "db:seed:demo": "tsx --env-file=.env src/cli/seed-demo.ts",
+    "db:seed:breakdown": "tsx --env-file=.env src/cli/seed-demo.ts --breakdown",
+    "db:seed:cut-queue": "tsx --env-file=.env src/cli/seed-demo.ts --cut-queue",
     "housekeeping": "tsx --env-file=.env src/cli/housekeeping.ts",
     "bootstrap:admin": "tsx --env-file=.env src/cli/bootstrap-admin.ts"
   },

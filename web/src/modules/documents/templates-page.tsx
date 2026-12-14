@@ -21,12 +21,12 @@ import { DocumentPages, MM } from "./render";
  */
 type Tab = "page" | "header" | "content" | "footer";
 const ACCENTS: { id: Accent; label: string; cls: string }[] = [
-  { id: "primary", label: "Blue", cls: "bg-primary" },
-  { id: "neutral", label: "Black", cls: "bg-text" },
-  { id: "success", label: "Green", cls: "bg-success" },
-  { id: "warning", label: "Amber", cls: "bg-warning" },
-  { id: "danger", label: "Red", cls: "bg-danger" },
-  { id: "info", label: "Teal", cls: "bg-info" },
+  { id: "primary", label: "Blue", cls: "doc-accent-primary" },
+  { id: "neutral", label: "Black", cls: "doc-accent-neutral" },
+  { id: "success", label: "Green", cls: "doc-accent-success" },
+  { id: "warning", label: "Amber", cls: "doc-accent-warning" },
+  { id: "danger", label: "Red", cls: "doc-accent-danger" },
+  { id: "info", label: "Teal", cls: "doc-accent-info" },
 ];
 
 export function DocumentTemplatesPage() {
@@ -92,7 +92,7 @@ export function DocumentTemplatesPage() {
     <>
       <PageHeader
         title="Document Templates"
-        description="Design how each printed document looks: header, content and footer. Every record's Print button uses the default template; PDF and print come out the same."
+        description="How each printed document looks. The Print buttons use the default template."
         actions={
           <Button icon={<Building2 className="size-4" />} onClick={() => setShowLetterhead(true)}>
             Company letterhead
@@ -137,8 +137,8 @@ export function DocumentTemplatesPage() {
                     {list.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
-                        {t.isDefault ? " · default" : ""}
-                        {t.status === "INACTIVE" ? " · inactive" : ""}
+                        {t.isDefault ? " (default)" : ""}
+                        {t.status === "INACTIVE" ? " (inactive)" : ""}
                       </option>
                     ))}
                   </Select>
@@ -193,7 +193,7 @@ export function DocumentTemplatesPage() {
             </div>
           </Card>
 
-          <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
             <span className="text-xs text-muted">{dirty || !selected ? (selected ? "Unsaved changes" : "Built-in standard – save to keep your design") : "Saved"}</span>
             <div className="flex-1" />
             <Button disabled={!dirty} onClick={() => setDraft(normalizeLayout(type, selected?.layout))}>
@@ -268,7 +268,7 @@ type SetFn = <K extends keyof DocLayout>(k: K, patch: Partial<DocLayout[K]>) => 
 
 const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   <fieldset className="space-y-3">
-    <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{title}</legend>
+    <legend className="mb-2 text-[0.9375rem] font-semibold">{title}</legend>
     {children}
   </fieldset>
 );
@@ -304,7 +304,7 @@ function PageTab({ draft, set }: { draft: DocLayout; set: SetFn }) {
         <div className="flex flex-wrap gap-2">
           {ACCENTS.map((a) => (
             <button key={a.id} type="button" onClick={() => set("page", { accent: a.id })} aria-pressed={p.accent === a.id} className={cn("flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm", p.accent === a.id ? "border-primary bg-primary-soft" : "border-line")}>
-              <span className={cn("size-4 rounded-full", a.cls)} /> {a.label}
+              <span className={cn("size-4 rounded-full bg-(--doc-accent)", a.cls)} /> {a.label}
             </button>
           ))}
         </div>

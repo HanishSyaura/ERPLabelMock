@@ -173,7 +173,7 @@ Shopfloor
   both win.
 - **Monitoring** (Machine Output Control): live machine board, output by
   machine / Job Order / process / operator, utilisation and breakdown downtime
-  (calendar hours – no shift calendar yet), breakdown list with maintenance /
+  (working hours of the Shift Calendar), breakdown list with maintenance /
   release, machine change approvals. **WIP Check In/Check Out**: session
   history.
 - Status families kept separate: machine (Available, Running, Idle,
@@ -195,7 +195,7 @@ Shopfloor
   password. A badge-only (PIN) login needs a decision on PIN rules.
 - Offline: no local drafts. A transaction that fails for lack of network stays
   on screen with "Retry (safe)"; nothing counts until the server confirms.
-- Utilisation uses calendar hours until a shift calendar is defined.
+- Running time leaves out breaks, breakdowns and time outside the shifts (2026-12-08). Work outside a shift counts as overtime only when somebody checked in or out during it. Utilisation = running hours / working hours; calendar hours only without any shift.
 
 ## Product Master and Master Card delivered (2026-11-20)
 
@@ -262,6 +262,8 @@ revision + one BOM (component) revision + routing + tooling references.
 - Actual consumption per roll is not recorded; "net to production" = issued + additional − returned − rejected − scrapped.
 - Material movements are desktop screens; handheld scanning screens for issue / return can follow once scanner use at the store is confirmed.
 - Corrections of a wrong movement: not built yet (append-only means a reversing movement type is needed).
+- Auto schedule and supervisor authorisations (2026-12-08): with partial transfer the next step is planned from the previous step's first output (no minimum transfer quantity is defined) and ends no earlier than it. With split production at most one machine is added, when that finishes the step earlier. Extra authorised quantity is allowed but not planned.
+- Delivery on time (2026-12-08): the required date means ready by the end of that day. QC and packing time is one figure for all jobs, entered in Auto schedule (default 0 h); transport is not included. One die record = one physical die; an authorised split assumes a second one. Priority goes before the required date. A broken machine is planned from the repair time maintenance enters; without one, or once it has passed, it is not used until released (maintenance / offline set by hand has no such time). A step must be out of material risk 24 h before it starts; 15 minutes behind the plan counts as behind.
 
 ## Business rules that need confirmation
 

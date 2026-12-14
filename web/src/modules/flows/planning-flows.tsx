@@ -4,7 +4,6 @@ import { Badge, Button, Card } from "@/components/ui";
 import type { SystemFlow } from "@/config/user-flows";
 import { DailyJobsTab } from "@/modules/planning/daily-page";
 import { NewPjoJourneyPage } from "@/modules/planning/new-pjo-journey";
-import { localDay } from "@/modules/planning/ops-api";
 import { useScheduleBoard, useScheduleRun } from "@/modules/planning/schedule-api";
 import { AutoDialog, ReviewDialog, RunStrip, UnscheduledList, UrgentDialog } from "@/modules/planning/schedule-page";
 import { EmbeddedStep, FlowEnd, FlowShell, InlineStep, StepNav, StepResult, useFlowParams, type Carry } from "./shell";
@@ -158,7 +157,7 @@ export function RescheduleFlow({ flow }: { flow: SystemFlow }) {
   const runId = p.get("run");
   const run = useScheduleRun(runId || null);
   const step = p.get("step") || "check";
-  const board = useScheduleBoard(localDay(), 1);
+  const board = useScheduleBoard(undefined, 1);
   return (
     <FlowShell flow={flow} current={step} finished={step === "done" && run.data?.status === "APPLIED"} onSelect={(s) => p.set({ step: s })} locked={(s) => ((s === "review" || s === "done") && !runId) || (s === "done" && (!run.data || run.data.status === "DRAFT"))}>
       {step === "check" &&

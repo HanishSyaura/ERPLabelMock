@@ -7,9 +7,10 @@ import { checkoutLabel, StatusBadge } from "@/components/status";
 import { Button, Checkbox, Dialog, Field, Input, Select } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { useFormError } from "@/lib/use-form-error";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, cn, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { ChangeMachineDialog, type MovableStep } from "@/modules/planning/order-dialogs";
 import { useMachines, usePlanningMutation, type MachineStatus } from "@/modules/planning/api";
 
 export interface BoardMachine {
@@ -34,6 +35,7 @@ export interface Breakdown {
   reportedAt: string;
   reportedBy: string | null;
   lastConfirmedGood: string | null;
+  expectedReadyAt: string | null;
   maintenanceNote: string | null;
   resolvedAt: string | null;
   resolvedBy: string | null;
@@ -46,7 +48,7 @@ export interface Change {
   woNo: string;
   process: string;
   from: { code: string } | null;
-  to: { code: string } | null;
+  to: { id: string; code: string } | null;
   prevMachineGood: string;
   prevMachineReject: string;
   outstandingQty: string;
@@ -72,8 +74,11 @@ export function MachineOutputControlPage() {
   // WIP Check In/Check Out history is a tab here (merged 2026-12-04); some roles only see that tab.
   const monitor = can("shopfloor.output.view");
   const history = can("shopfloor.wip.view");
-  const asked = (params.get("tab") as Tab) || "board";
-  const tab: Tab = !monitor ? "history" : asked === "history" && !history ? "board" : asked;
+  // Everybody on the floor may request a machine change, so operators get that tab too.
+  const changes = monitor || can("shopfloor.machine.change");
+  const allowed: Tab[] = [...(monitor ? (["board", "output", "utilization", "breakdowns"] as const) : []), ...(changes ? (["changes"] as const) : []), ...(history ? (["history"] as const) : [])];
+  const asked = params.get("tab") as Tab;
+  const tab = allowed.includes(asked) ? asked : allowed[0]!;
   const summary = useQuery({
     enabled: monitor,
     queryKey: ["shopfloor", "summary"],
@@ -85,7 +90,7 @@ export function MachineOutputControlPage() {
     <>
       <PageHeader
         title="Machine Output Control"
-        description="Live machine status, machine-wise and Job Order-wise output, utilisation, breakdowns and machine changes. All figures come from Check In / Check Out records."
+        description="What every machine is doing now, and what it has produced."
         crumbs={[{ label: "Machine Output Control" }]}
       />
       {s && (
@@ -99,17 +104,17 @@ export function MachineOutputControlPage() {
               ["Machine changes waiting", s.pendingMachineChanges, "warning"],
               ["Active Job Orders", s.activeWorkOrders, "neutral"],
             ] as const
-          ).map(([label, n]) => (
-            <div key={label} className="rounded-lg border border-line bg-surface px-3 py-2">
-              <p className="text-xs text-muted">{label}</p>
-              <p className="text-xl font-semibold tabular-nums">{n}</p>
+          ).map(([label, n, tone]) => (
+            <div key={label} className={cn("rounded-md edge px-3 py-2", n > 0 && tone === "danger" ? "bg-danger-fill text-on-fill" : n > 0 && tone === "warning" ? "bg-warning-fill text-on-fill" : "bg-surface")}>
+              <p className="text-xs">{label}</p>
+              <p className="text-2xl font-bold tabular-nums">{n}</p>
             </div>
           ))}
         </div>
       )}
       <Tabs<Tab>
         value={tab}
-        onChange={(t) => setParams(t === "board" ? {} : { tab: t })}
+        onChange={(t) => setParams(t === allowed[0] ? {} : { tab: t })}
         tabs={[
           ...(monitor
             ? [
@@ -117,9 +122,9 @@ export function MachineOutputControlPage() {
                 { id: "output" as const, label: "Output" },
                 { id: "utilization" as const, label: "Utilisation & downtime" },
                 { id: "breakdowns" as const, label: `Breakdowns${s?.openBreakdowns ? ` (${s.openBreakdowns} open)` : ""}` },
-                { id: "changes" as const, label: `Machine changes${s?.pendingMachineChanges ? ` (${s.pendingMachineChanges})` : ""}` },
               ]
             : []),
+          ...(changes ? [{ id: "changes" as const, label: `Machine changes${s?.pendingMachineChanges ? ` (${s.pendingMachineChanges})` : ""}` }] : []),
           ...(history ? [{ id: "history" as const, label: "WIP Check In/Check Out" }] : []),
         ]}
       />
@@ -143,20 +148,18 @@ function MachineBoard() {
   return (
     <>
       <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted">
-        Refreshes every 15 s
+        Refreshes every 15 seconds
         <Button size="sm" variant="ghost" icon={<RefreshCw className="size-4" />} onClick={() => void board.refetch()} aria-label="Refresh now" />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {board.data.map((m) => {
           const pct = m.session && Number(m.session.target) ? Math.min(100, Math.round((Number(m.session.processGood) / Number(m.session.target)) * 100)) : 0;
           return (
-            <div key={m.id} className="min-w-0 rounded-lg border border-line bg-surface p-3">
+            <div key={m.id} className="flex min-w-0 flex-col rounded-md edge lift bg-surface p-3 sm:p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-semibold">{m.code}</p>
-                  <p className="truncate text-xs text-muted">
-                    {m.name} · {m.category.name}
-                  </p>
+                  <p className="text-lg leading-tight font-bold">{m.code}</p>
+                  <p className="truncate text-xs text-muted">{m.name}</p>
                 </div>
                 <StatusBadge kind="machine" value={m.status} />
               </div>
@@ -165,32 +168,32 @@ function MachineBoard() {
                   <p>
                     <Link to={`/planning/job-order/${m.session.workOrderId}`} className="font-medium text-primary hover:underline">
                       {m.session.woNo}
-                    </Link>{" "}
-                    · {m.session.process}
+                    </Link>
+                    , {m.session.process}
                   </p>
                   <p className="text-xs text-muted">
-                    {m.session.operator} · since {formatDateTime(m.session.checkInAt)}
+                    {m.session.operator}, since {formatDateTime(m.session.checkInAt)}
                   </p>
                   <p className="text-xs">
-                    This machine: <span className="font-semibold tabular-nums">{m.session.machineGood}</span> good / {m.session.machineReject} reject
+                    This machine: <span className="font-semibold tabular-nums">{formatQty(m.session.machineGood)}</span> good / {formatQty(m.session.machineReject)} reject
                   </p>
                   <p className="text-xs text-muted">
-                    Process total {m.session.processGood} of {m.session.target} {m.session.uom}
+                    {formatQty(m.session.processGood)} of {formatQty(m.session.target)} {m.session.uom}
                   </p>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-neutral-soft">
-                    <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+                  <div className="h-3 overflow-hidden rounded-sm edge bg-surface">
+                    <div className="h-full bg-action" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               ) : m.openBreakdown ? (
                 <p className="mt-3 text-sm text-danger">
-                  {m.openBreakdown.breakdownNo}: {reasonLabel(m.openBreakdown.reason)} · {formatDateTime(m.openBreakdown.reportedAt)}
+                  {reasonLabel(m.openBreakdown.reason)} since {formatDateTime(m.openBreakdown.reportedAt)} ({m.openBreakdown.breakdownNo})
                 </p>
               ) : (
-                <p className="mt-3 text-sm text-muted">No running session.</p>
+                <p className="mt-3 text-sm text-muted">No job running.</p>
               )}
               {can("shopfloor.breakdown.release") && !m.session && !m.openBreakdown && (
-                <div className="mt-3 border-t border-line pt-2 text-right">
-                  <Button size="sm" variant="ghost" onClick={() => setStatusFor(m)}>
+                <div className="mt-auto pt-3">
+                  <Button size="sm" onClick={() => setStatusFor(m)}>
                     Set status
                   </Button>
                 </div>
@@ -294,8 +297,8 @@ export function OutputSummary() {
         </div>
       ),
     },
-    { key: "good", header: "Good output", className: "text-right", cell: (r) => <span className="tabular-nums">{r.good}</span> },
-    { key: "reject", header: "Reject", className: "text-right", cell: (r) => <span className="tabular-nums">{r.reject}</span> },
+    { key: "good", header: "Good output", className: "text-right", cell: (r) => <span className="tabular-nums">{formatQty(r.good)}</span> },
+    { key: "reject", header: "Reject", className: "text-right", cell: (r) => <span className="tabular-nums">{formatQty(r.reject)}</span> },
     {
       key: "rate",
       header: "Reject %",
@@ -352,7 +355,7 @@ function Utilization() {
       cell: (m) => (
         <div className="flex min-w-32 items-center gap-2">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-soft">
-            <div className="h-full bg-primary" style={{ width: `${Math.min(100, m.utilizationPct ?? 0)}%` }} />
+            <div className="h-full bg-action" style={{ width: `${Math.min(100, m.utilizationPct ?? 0)}%` }} />
           </div>
           <span className="w-12 text-right text-xs tabular-nums">{m.utilizationPct === null ? "—" : `${m.utilizationPct}%`}</span>
         </div>
@@ -372,7 +375,7 @@ function Utilization() {
           {controls}
           {data.data && (
             <p className="text-xs text-muted sm:ml-auto">
-              Period {data.data.periodHours} h. {data.data.basis}
+              Out of {data.data.periodHours} h. {data.data.basis}
             </p>
           )}
         </>
@@ -384,8 +387,9 @@ function Utilization() {
 function Breakdowns() {
   const { can } = useAuth();
   const [status, setStatus] = useState("open");
-  const list = useQuery({ queryKey: ["shopfloor", "breakdowns", status], queryFn: () => api.get<Breakdown[]>(`/shopfloor/breakdowns${qs(status === "open" ? { open: "1" } : status ? { status } : {})}`) });
-  const [acting, setActing] = useState<{ b: Breakdown; kind: "maintenance" | "release" } | null>(null);
+  const [page, setPage] = useState(1);
+  const list = useQuery({ queryKey: ["shopfloor", "breakdowns", status, page], queryFn: () => api.list<Breakdown>(`/shopfloor/breakdowns${qs({ page, ...(status === "open" ? { open: "1" } : { status }) })}`), placeholderData: (prev) => prev });
+  const [acting, setActing] = useState<{ b: Breakdown; kind: BreakdownAction } | null>(null);
   const columns: Column<Breakdown>[] = [
     {
       key: "no",
@@ -416,6 +420,7 @@ function Breakdowns() {
       cell: (b) => (
         <div>
           <StatusBadge kind="breakdown" value={b.status} />
+          {b.status !== "RESOLVED" && b.expectedReadyAt && <p className="mt-0.5 text-xs text-muted">Expected back {formatDateTime(b.expectedReadyAt)}</p>}
           {b.resolutionNote && <p className="mt-0.5 text-xs text-muted">{b.resolutionNote} · {b.resolvedBy}</p>}
         </div>
       ),
@@ -428,7 +433,10 @@ function Breakdowns() {
             className: "text-right",
             cell: (b: Breakdown) =>
               b.status === "RESOLVED" ? null : (
-                <div className="flex justify-end gap-1">
+                <div className="flex flex-wrap justify-end gap-1">
+                  <Button size="sm" onClick={() => setActing({ b, kind: "estimate" })}>
+                    Repair time
+                  </Button>
                   {b.status === "OPEN" && (
                     <Button size="sm" onClick={() => setActing({ b, kind: "maintenance" })}>
                       Start maintenance
@@ -447,13 +455,17 @@ function Breakdowns() {
     <>
       <DataTable
         columns={columns}
-        rows={list.data}
+        rows={list.data?.data}
         rowKey={(b) => b.id}
+        page={page}
+        pageCount={list.data?.meta.pageCount}
+        total={list.data?.meta.total}
+        onPage={setPage}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}
         toolbar={
-          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="sm:w-48" aria-label="Status">
+          <Select value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className="sm:w-48" aria-label="Status">
             <option value="open">Open + under maintenance</option>
             <option value="RESOLVED">Resolved</option>
             <option value="">All</option>
@@ -466,19 +478,35 @@ function Breakdowns() {
   );
 }
 
-export function BreakdownActionDialog({ b, kind, onClose }: { b: Breakdown; kind: "maintenance" | "release"; onClose: () => void }) {
+type BreakdownAction = "maintenance" | "release" | "estimate";
+const ACTION_TEXT: Record<BreakdownAction, { title: (code: string) => string; button: string; done: string }> = {
+  maintenance: { title: (c) => `Start maintenance – ${c}`, button: "Start maintenance", done: "Machine is under maintenance." },
+  release: { title: (c) => `Release ${c}`, button: "Release machine", done: "Machine released for production." },
+  estimate: { title: (c) => `Repair time – ${c}`, button: "Save repair time", done: "Repair time saved. Run Auto schedule to use it." },
+};
+/** ISO time -> value of a datetime-local input (browser time). */
+const localInput = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date(iso).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "");
+
+export function BreakdownActionDialog({ b, kind, onClose }: { b: Pick<Breakdown, "id" | "breakdownNo" | "reason" | "expectedReadyAt"> & { machine: { code: string } }; kind: BreakdownAction; onClose: () => void }) {
   const toast = useToast();
+  const text = ACTION_TEXT[kind];
+  // An expected time that has passed has to be entered again.
+  const [ready, setReady] = useState(() => (b.expectedReadyAt && new Date(b.expectedReadyAt) > new Date() ? localInput(b.expectedReadyAt) : ""));
   const [note, setNote] = useState("");
   const [safety, setSafety] = useState(false);
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() =>
-    kind === "maintenance" ? api.post(`/shopfloor/breakdowns/${b.id}/maintenance`, { note }) : api.post(`/shopfloor/breakdowns/${b.id}/release`, { resolutionNote: note, safetyConfirmed: safety }),
+    kind === "estimate"
+      ? api.put(`/shopfloor/breakdowns/${b.id}/expected-ready`, { expectedReadyAt: ready ? new Date(ready).toISOString() : null })
+      : kind === "maintenance"
+        ? api.post(`/shopfloor/breakdowns/${b.id}/maintenance`, { note, expectedReadyAt: ready ? new Date(ready).toISOString() : undefined })
+        : api.post(`/shopfloor/breakdowns/${b.id}/release`, { resolutionNote: note, safetyConfirmed: safety }),
   );
   return (
     <Dialog
       open
       onClose={onClose}
-      title={kind === "maintenance" ? `Start maintenance – ${b.machine.code}` : `Release ${b.machine.code}`}
+      title={text.title(b.machine.code)}
       description={`${b.breakdownNo}: ${reasonLabel(b.reason)}`}
       footer={
         <>
@@ -486,19 +514,26 @@ export function BreakdownActionDialog({ b, kind, onClose }: { b: Breakdown; kind
           <Button
             variant="primary"
             loading={save.isPending}
-            onClick={() => save.mutate(undefined, { onSuccess: () => (toast.success(kind === "maintenance" ? "Machine is under maintenance." : "Machine released for production."), onClose()), onError: handle })}
+            onClick={() => save.mutate(undefined, { onSuccess: () => (toast.success(text.done), onClose()), onError: handle })}
           >
-            {kind === "maintenance" ? "Start maintenance" : "Release machine"}
+            {text.button}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label={kind === "maintenance" ? "Maintenance note" : "Repair / inspection done"} required={kind === "release"} error={field("resolutionNote") ?? field("note")}>
-          {(p) => <Input {...p} value={note} onChange={(e) => setNote(e.target.value)} />}
-        </Field>
+        {kind !== "estimate" && (
+          <Field label={kind === "maintenance" ? "Maintenance note" : "Repair / inspection done"} required={kind === "release"} error={field("resolutionNote") ?? field("note")}>
+            {(p) => <Input {...p} value={note} onChange={(e) => setNote(e.target.value)} />}
+          </Field>
+        )}
+        {kind !== "release" && (
+          <Field label="Expected back in production" error={field("expectedReadyAt")} hint="Auto schedule plans on this machine from then, and compares waiting with moving the job. Leave empty if not known.">
+            {(p) => <Input {...p} type="datetime-local" value={ready} onChange={(e) => setReady(e.target.value)} />}
+          </Field>
+        )}
         {kind === "release" && (
-          <div className="rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm">
+          <div className="rounded-lg edge bg-warning-soft p-3 text-sm">
             <Checkbox label="The physical inspection and safety clearance are done under the factory's procedure." checked={safety} onChange={(e) => setSafety(e.target.checked)} />
             <p className="mt-2 text-xs text-muted">The system records your confirmation. It does not replace the factory's machine safety procedure.</p>
             {field("safetyConfirmed") && <p className="mt-1 text-xs text-danger">{field("safetyConfirmed")}</p>}
@@ -509,11 +544,61 @@ export function BreakdownActionDialog({ b, kind, onClose }: { b: Breakdown; kind
   );
 }
 
+export type Candidate = MovableStep & { woNo: string; uom: string; good: string; down: boolean; started: boolean; assignedMachine: { id: string; code: string; name: string } };
+
+/** Pick the step to move (stopped, or planned and not started), then the new machine. */
+function RequestChange({ onClose }: { onClose: () => void }) {
+  const { can } = useAuth();
+  const [step, setStep] = useState<Candidate | null>(null);
+  const [find, setFind] = useState("");
+  const list = useQuery({ queryKey: ["shopfloor", "changes", "candidates"], queryFn: () => api.get<Candidate[]>("/shopfloor/machine-changes/candidates") });
+  const rows = list.data?.filter((s) => `${s.woNo} ${s.process.name} ${s.assignedMachine.code}`.toLowerCase().includes(find.trim().toLowerCase()));
+  if (step) return <ChangeMachineDialog step={step} canApprove={can("shopfloor.machine.change.approve")} why={step.down ? `${step.assignedMachine.code} is down` : ""} onClose={onClose} />;
+  return (
+    <Dialog open onClose={onClose} title="Which job has to move?" description="Stopped jobs and jobs planned next. A running job must be checked out first (type Machine Change).">
+      {list.isPending ? (
+        <LoadingState />
+      ) : list.error ? (
+        <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+      ) : !list.data.length ? (
+        <p className="py-6 text-center text-sm text-muted">No job can be moved now.</p>
+      ) : (
+        <>
+        <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a Job Order, process or machine" aria-label="Find a job" className="mb-2" />
+        {!rows!.length && <p className="py-6 text-center text-sm text-muted">No job matches.</p>}
+        <ul className="divide-y divide-line">
+          {rows!.map((s) => (
+            <li key={s.id}>
+              <button type="button" onClick={() => setStep(s)} className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2.5 text-left text-sm hover:bg-neutral-soft">
+                <span className="min-w-0">
+                  <span className="block font-semibold">
+                    {s.woNo}, {s.process.name}
+                  </span>
+                  <span className="block text-muted">
+                    {s.started ? `${formatQty(s.good)} ${s.uom} made, ${formatQty(s.quantities.outstanding)} left` : `Not started, ${formatQty(s.quantities.outstanding)} ${s.uom} to make`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  {s.assignedMachine.code}
+                  {s.down && <span className="block font-semibold text-danger">Machine down</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
 function MachineChanges() {
   const { can } = useAuth();
+  const [requesting, setRequesting] = useState(false);
   const toast = useToast();
   const [status, setStatus] = useState("PENDING");
-  const list = useQuery({ queryKey: ["shopfloor", "changes", status], queryFn: () => api.get<Change[]>(`/shopfloor/machine-changes${qs({ status })}`) });
+  const [page, setPage] = useState(1);
+  const list = useQuery({ queryKey: ["shopfloor", "changes", status, page], queryFn: () => api.list<Change>(`/shopfloor/machine-changes${qs({ status, page })}`), placeholderData: (prev) => prev });
   const decide = usePlanningMutation((v: { id: string; approve: boolean }) => api.post(`/shopfloor/machine-changes/${v.id}/decision`, { approve: v.approve }));
   const columns: Column<Change>[] = [
     {
@@ -529,8 +614,8 @@ function MachineChanges() {
       ),
     },
     { key: "mv", header: "Machine", cell: (c) => `${c.from?.code ?? "—"} → ${c.to?.code ?? "—"}` },
-    { key: "out", header: "Previous machine output", hideOnMobile: true, cell: (c) => `${c.prevMachineGood} good / ${c.prevMachineReject} reject` },
-    { key: "os", header: "Outstanding", className: "text-right", cell: (c) => <span className="tabular-nums">{c.outstandingQty}</span> },
+    { key: "out", header: "Previous machine output", hideOnMobile: true, cell: (c) => `${formatQty(c.prevMachineGood)} good / ${formatQty(c.prevMachineReject)} reject` },
+    { key: "os", header: "Outstanding", className: "text-right", cell: (c) => <span className="tabular-nums">{formatQty(c.outstandingQty)}</span> },
     {
       key: "why",
       header: "Reason",
@@ -568,23 +653,37 @@ function MachineChanges() {
       : []),
   ];
   return (
+    <>
     <DataTable
       columns={columns}
-      rows={list.data}
+      rows={list.data?.data}
       rowKey={(c) => c.id}
+      page={page}
+      pageCount={list.data?.meta.pageCount}
+      total={list.data?.meta.total}
+      onPage={setPage}
       loading={list.isPending}
       error={list.error}
       onRetry={() => void list.refetch()}
       toolbar={
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="sm:w-48" aria-label="Status">
-          <option value="PENDING">Waiting approval</option>
-          <option value="APPROVED">Approved</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="">All</option>
-        </Select>
+        <>
+          <Select value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className="sm:w-48" aria-label="Status">
+            <option value="PENDING">Waiting approval</option>
+            <option value="APPROVED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+            <option value="">All</option>
+          </Select>
+          {can("shopfloor.machine.change") && (
+            <Button variant="primary" className="sm:ml-auto" onClick={() => setRequesting(true)}>
+              {can("shopfloor.machine.change.approve") ? "Change machine" : "Request machine change"}
+            </Button>
+          )}
+        </>
       }
       empty={<p className="px-4 py-12 text-center text-sm text-muted">No machine changes.</p>}
     />
+    {requesting && <RequestChange onClose={() => setRequesting(false)} />}
+    </>
   );
 }
 
@@ -628,7 +727,7 @@ function CheckInOutHistory() {
   );
   const list = useQuery({
     queryKey: ["shopfloor", "sessions", page, q, status, machineId],
-    queryFn: () => api.list<SessionRow>(`/shopfloor/sessions${qs({ page, q, status, machineId, pageSize: 50 })}`),
+    queryFn: () => api.list<SessionRow>(`/shopfloor/sessions${qs({ page, q, status, machineId })}`),
     placeholderData: (prev) => prev,
     refetchInterval: 30_000,
   });
@@ -663,12 +762,12 @@ function CheckInOutHistory() {
       cell: (s) => (
         <div className="text-xs whitespace-nowrap">
           <p>{formatDateTime(s.checkInAt)}</p>
-          <p className="text-muted">{s.checkOutAt ? `${formatDateTime(s.checkOutAt)} · ${minutes(s.durationMinutes)}` : `running ${minutes(s.durationMinutes)}`}</p>
+          <p className="text-muted">{s.checkOutAt ? `${formatDateTime(s.checkOutAt)} · ${minutes(s.durationMinutes)} worked` : `running, ${minutes(s.durationMinutes)} worked`}</p>
         </div>
       ),
     },
-    { key: "g", header: "Good", className: "text-right", cell: (s) => <span className="tabular-nums">{s.goodQty}</span> },
-    { key: "r", header: "Reject", className: "text-right", cell: (s) => <span className="tabular-nums">{s.rejectQty}</span> },
+    { key: "g", header: "Good", className: "text-right", cell: (s) => <span className="tabular-nums">{formatQty(s.goodQty)}</span> },
+    { key: "r", header: "Reject", className: "text-right", cell: (s) => <span className="tabular-nums">{formatQty(s.rejectQty)}</span> },
     {
       key: "st",
       header: "Status",

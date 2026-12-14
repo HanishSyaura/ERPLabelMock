@@ -1,0 +1,81 @@
+import type { Deps } from "../../deps";
+import { hasPermission, type AuthUser } from "../../middleware/context";
+import { deliveryCheck } from "../planning/delivery.service";
+import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
+import { SEVERITY_RANK, type Alert } from "./dashboard.routes";
+
+/**
+ * Notification pane (bell in the header): everything that waits for somebody,
+ * from live records. An item disappears when it is solved; nothing is stored.
+ * `key` changes when the situation changes, so the pane can mark it as new.
+ */
+
+type Area = "SCHEDULE" | "MACHINES" | "ORDERS" | "MATERIAL" | "QUALITY";
+type Detail =
+  | { kind: "down"; down: Awaited<ReturnType<typeof deliveryCheck>>["down"][number] }
+  | { kind: "cut"; cut: ReturnType<typeof interruptionView> }
+  | { kind: "draft"; id: string };
+export type Notification = Alert & { area: Area; detail?: Detail };
+
+const AREA: [string, Area][] = [["bd-", "MACHINES"], ["mc-", "MACHINES"], ["ses-", "MACHINES"], ["mrs-", "MATERIAL"], ["qc-", "QUALITY"]];
+const SCHEDULE = "/planning/machine-schedule";
+
+/** One notification for all Job Orders with the same problem. */
+const GROUPS = [
+  { code: "BEHIND", severity: "high", type: "Behind the plan", role: "Production Supervisor", action: "Run Auto schedule", path: `${SCHEDULE}?open=auto` },
+  { code: "NOT_PLANNABLE", severity: "medium", type: "Can't be planned", role: "Production Planner", action: "See what is missing", path: null },
+  { code: "NOT_IN_PLAN", severity: "medium", type: "Not in the applied plan", role: "Production Planner", action: "Run Auto schedule", path: `${SCHEDULE}?open=auto` },
+  { code: "ON_HOLD", severity: "medium", type: "On hold", role: "Production Supervisor", action: "Solve the problem and release the hold", path: null },
+] as const;
+
+export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[]): Promise<Notification[]> {
+  const { db } = deps;
+  const can = (k: string) => hasPermission(user, k);
+  const out: Notification[] = alerts.map((a) => ({ ...a, area: AREA.find(([p]) => a.key.startsWith(p))?.[1] ?? "ORDERS" }));
+  if (can("planning.schedule.view")) {
+    const add = (n: Omit<Notification, "area" | "at"> & { area?: Area; at?: Date | null }) => out.push({ area: "SCHEDULE", at: null, ...n });
+    const check = await deliveryCheck(db, deps.now());
+
+    for (const down of check.down) {
+      // Replaces the plain breakdown alert: this one has the stopped jobs and the actions.
+      const i = out.findIndex((a) => a.key === `bd-${down.breakdown?.id}`);
+      if (i >= 0) out.splice(i, 1);
+      add({
+        key: `down-${down.breakdown?.id ?? down.machineId}-${down.status}-${down.estimatePassed}-${down.stuck.map((s) => s.woNo).join()}`,
+        area: "MACHINES",
+        severity: down.status === "BREAKDOWN" || down.stuck.length ? "critical" : "medium",
+        type: "Machine down", record: down.machineCode, reason: "", at: down.since, role: "Maintenance", action: "Repair, then release the machine", path: "/shopfloor/machine-output-control?tab=breakdowns",
+        detail: { kind: "down", down },
+      });
+    }
+
+    for (const i of await openInterruptions(db)) {
+      const cut = interruptionView(i);
+      add({ key: `cut-${cut.id}-${cut.status}-${cut.held}`, severity: cut.status === "REQUESTED" ? "high" : "low", type: "Cut queue", record: cut.urgentWoNo, reason: "", at: i.stoppedAt ?? i.requestedAt, role: "Production Planner", action: "Open the schedule", path: `${SCHEDULE}?wo=${cut.workOrderId}`, detail: { kind: "cut", cut } });
+    }
+
+    if (can("planning.schedule.manage") || can("planning.schedule.urgent"))
+      for (const d of await db.scheduleRun.findMany({ where: { status: "DRAFT" }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, runNo: true, kind: true, createdAt: true } }))
+        add({ key: `draft-${d.id}`, severity: "medium", type: "Draft plan", record: d.runNo, reason: `${d.kind === "URGENT_INSERT" ? "Urgent insert" : "Auto schedule"} calculated, but not applied or discarded.`, at: d.createdAt, role: "Production Planner", action: "Review the draft", path: `${SCHEDULE}?review=${d.id}`, detail: { kind: "draft", id: d.id } });
+
+    for (const { code, path, ...g } of GROUPS) {
+      const jobs = check.jobs.filter((j) => j.issues.some((i) => i.code === code));
+      const first = jobs[0];
+      if (!first) continue;
+      const one = jobs.length === 1;
+      add({
+        ...g,
+        key: `${code}-${jobs.map((j) => j.woNo).sort().join()}`,
+        record: one ? first.woNo : `${jobs.length} Job Orders`,
+        reason: one ? first.issues.filter((i) => i.code === code).map((i) => i.text).join(" ") : `${jobs.slice(0, 5).map((j) => j.woNo).join(", ")}${jobs.length > 5 ? ` and ${jobs.length - 5} more` : ""}.`,
+        path: path ?? (one ? `${SCHEDULE}?wo=${first.workOrderId}` : SCHEDULE),
+      });
+    }
+
+    if (check.unstaffed.length) add({ key: `unstaffed-${check.unstaffed.join()}`, severity: "medium", type: "No operator", record: check.unstaffed.join(", "), reason: "No operator may run these machines; only a supervisor can check in there.", role: "Production Planner", action: "Add operators", path: "/master-data/machine-category" });
+    for (const o of check.orders)
+      if (!out.some((a) => a.key === `pjo-nojobs-${o.id}`))
+        add({ key: `pjo-missing-${o.id}`, area: "ORDERS", severity: "medium", type: "Quantity without a Job Order", record: o.pjoNo, reason: `${Number(o.missing).toLocaleString("en-US")} ${o.uom}${o.released ? "" : ", order not released"}${o.requiredDate ? `, required ${o.requiredDate}` : ""}. The schedule can't see it.`, role: "Production Planner", action: o.released ? "Create the Job Order" : "Release the order", path: `/planning/production-job-order/${o.id}` });
+  }
+  return out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
+}

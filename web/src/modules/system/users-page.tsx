@@ -114,7 +114,7 @@ export function UsersPage() {
     <>
       <PageHeader
         title="Users"
-        description="Sign-in accounts and their roles. Users are deactivated, never deleted, so history stays traceable."
+        description="Who can sign in, and their roles. Deactivate a user who leaves; their history stays."
         crumbs={CRUMBS}
         actions={
           canManage && (

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
-import { breakProblems, consume, overlappingShifts, workWindows, type ShiftDef } from "../src/modules/planning/calendar.rules";
+import { breakProblems, consume, overlappingShifts, workedSpans, workWindows, type ShiftDef, type Span } from "../src/modules/planning/calendar.rules";
 import { buildSchedule, dispatchOrder, qtyInRateUnit, runMinutes, type JobInput } from "../src/modules/planning/schedule.rules";
+import { boardDays } from "../src/modules/planning/schedule.service";
 import { setupDb } from "./db-helpers";
 
 /** Capacity masters (machine speeds, shifts, calendar), auto scheduling and urgent insert. */
@@ -43,6 +44,25 @@ describe("calendar rules", () => {
     expect(r.start).toEqual(new Date(2026, 10, 9, 16, 30));
     expect(r.end).toEqual(new Date(2026, 10, 10, 8, 30));
     expect(consume(w, new Date(2026, 10, 9, 8, 0), 10_000)).toBeNull();
+  });
+
+  it("counts no production in breaks, downtime or outside the shifts, but keeps real overtime", () => {
+    const windows = workWindows("2026-11-09", "2026-11-10", [A], []);
+    const d = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m);
+    const show = (spans: Span[]) => spans.map((s) => [s.start, s.end].map((x) => `${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`).join(" - "));
+    // Lunch is cut out, also when somebody checks out during it.
+    expect(show(workedSpans(windows, d(9, 10), d(9, 15)))).toEqual(["9 10:00 - 9 12:00", "9 13:00 - 9 15:00"]);
+    expect(show(workedSpans(windows, d(9, 10), d(9, 12, 20)))).toEqual(["9 10:00 - 9 12:00"]);
+    // Worked through lunch on purpose: the whole session is in it.
+    expect(show(workedSpans(windows, d(9, 12, 10), d(9, 12, 50)))).toEqual(["9 12:10 - 9 12:50"]);
+    // A breakdown in the middle.
+    expect(show(workedSpans(windows, d(9, 8), d(9, 11), [{ start: d(9, 9), end: d(9, 10) }]))).toEqual(["9 8:00 - 9 9:00", "9 10:00 - 9 11:00"]);
+    // Left open overnight: the night is not production. Checked out at 19:00: overtime.
+    expect(show(workedSpans(windows, d(9, 16), d(10, 9)))).toEqual(["9 16:00 - 9 17:00", "10 8:00 - 10 9:00"]);
+    expect(show(workedSpans(windows, d(9, 16), d(9, 19)))).toEqual(["9 16:00 - 9 19:00"]);
+    expect(show(workedSpans(windows, d(9, 16), d(9, 19), [], true))).toEqual(["9 16:00 - 9 17:00"]);
+    expect(show(workedSpans(windows, d(9, 18), d(9, 19), [], true))).toEqual(["9 18:00 - 9 19:00"]);
+    expect(show(workedSpans([], d(9, 16), d(9, 19)))).toEqual(["9 16:00 - 9 19:00"]);
   });
 
   it("runs night shifts past midnight and finds overlapping shifts", () => {
@@ -97,6 +117,114 @@ describe("schedule rules", () => {
     expect(op("u1").start).toEqual(op("l1").end);
     expect(op("u2").start.getTime()).toBe(op("u1").end.getTime());
     expect(r.unscheduled).toEqual([]);
+  });
+
+  it("plans a step only on machines of the Master Card's category, the earliest finish first", () => {
+    const now = new Date(2026, 10, 9, 8, 0);
+    const windows = workWindows("2026-11-09", "2026-11-09", [{ id: "a", code: "A", startTime: "08:00", endTime: "17:00", breaks: [], weekdays: ALL_DAYS }], []);
+    const machine = (id: string, categoryId: string, rate: number, available = true) => ({ id, code: id, categoryId, available, processIds: ["p"], rates: new Map([["p", { rate, ratePer: "MINUTE" as const, rateUom: "PCS", setupMinutes: 0, efficiencyPct: 100 }]]) });
+    const job = (id: string, extra: object = {}): JobInput => ({
+      workOrderId: id, woNo: id, priority: "NORMAL", requiredDate: null, releasedAt: null, uom: "PCS", webMmPerUnit: null,
+      steps: [{ woProcessId: id, seq: 1, processId: "p", processName: "Printing", completed: false, remainingQty: 1000, runningMachineId: null, assignedMachineId: null, category: { id: "press", code: "PRESS" }, ...extra }],
+    });
+    // The fast machine is in another category; the two presses share the jobs.
+    const machines = [machine("fast", "other", 1000), machine("p1", "press", 100), machine("p2", "press", 90)];
+    const on = (r: ReturnType<typeof buildSchedule>) => Object.fromEntries(r.operations.map((o) => [o.workOrderId, o.machineId]));
+    expect(on(buildSchedule({ now, windows, machines, jobs: [job("J1"), job("J2"), job("J3", { category: null }), job("J4", { assignedMachineId: "fast" })], kept: [] }))).toEqual({ J1: "p1", J2: "p2", J3: "fast", J4: "fast" });
+    const none = buildSchedule({ now, windows, machines: [machines[0]!, machine("p1", "press", 100, false)], jobs: [job("J1")], kept: [] });
+    expect(none.unscheduled[0]).toMatchObject({ reason: "NO_MACHINE", detail: "No available machine in category PRESS can do Printing" });
+  });
+
+  describe("delivery on time", () => {
+    const now = new Date(2026, 10, 9, 8, 0);
+    const at = (minutes: number) => new Date(now.getTime() + minutes * MIN);
+    const windows = workWindows("2026-11-09", "2026-11-11", [{ id: "a", code: "A", startTime: "08:00", endTime: "20:00", breaks: [], weekdays: ALL_DAYS }], []);
+    const machine = (id: string, processId: string) => ({ id, code: id, available: true, processIds: [processId], rates: new Map([[processId, { rate: 100, ratePer: "MINUTE" as const, rateUom: "PCS", setupMinutes: 0, efficiencyPct: 100 }]]) });
+    const step = (id: string, seq: number, processId: string, remainingQty: number, extra: object = {}) => ({ woProcessId: id, seq, processId, processName: processId, completed: false, remainingQty, runningMachineId: null, assignedMachineId: null, ...extra });
+    const job = (id: string, steps: JobInput["steps"], requiredDate: string | null = null): JobInput => ({ workOrderId: id, woNo: id, priority: "NORMAL", requiredDate, releasedAt: null, uom: "PCS", webMmPerUnit: null, steps });
+    const times = (jobs: JobInput[], machines: ReturnType<typeof machine>[]) => Object.fromEntries(buildSchedule({ now, windows, machines, jobs, kept: [] }).operations.map((o) => [o.woProcessId, [o.start, o.end, o.seq]]));
+
+    it("fills idle machine time with a later job without moving the earlier one", () => {
+      const machines = [machine("P", "print"), machine("P2", "other"), machine("C", "cut")];
+      // A cuts from minute 60; B (30 min) fits before it, D (90 min) doesn't.
+      const r = times([job("A", [step("a1", 1, "print", 6000), step("a2", 2, "cut", 6000)]), job("B", [step("b", 1, "cut", 3000)]), job("D", [step("d", 1, "cut", 9000)])], machines);
+      expect(r.a2).toEqual([at(60), at(120), 2]);
+      expect(r.b).toEqual([at(0), at(30), 1]);
+      expect(r.d).toEqual([at(120), at(210), 3]);
+    });
+
+    it("waits for a repair only when that ends earlier than another machine", () => {
+      const down = (minutes: number) => [{ ...machine("M1", "print"), availableFrom: at(minutes) }, machine("M2", "print")];
+      // M2 is busy with B for 60 minutes; A was started on M1.
+      const jobs = [job("B", [step("b", 1, "print", 6000, { runningMachineId: "M2", assignedMachineId: "M2" })]), job("A", [step("a", 1, "print", 3000, { assignedMachineId: "M1" })])];
+      const plan = (minutes: number, stay = false) => buildSchedule({ now, windows, machines: down(minutes), jobs, kept: [], stay }).operations.find((o) => o.woProcessId === "a")!;
+      expect(plan(30)).toMatchObject({ machineId: "M1", start: at(30), end: at(60) });
+      expect(plan(90)).toMatchObject({ machineId: "M2", start: at(60), end: at(90) });
+      // Forecast: without a machine change it waits.
+      expect(plan(90, true)).toMatchObject({ machineId: "M1", start: at(90), end: at(120) });
+    });
+
+    it("never plans one die on two machines at the same time", () => {
+      const machines = [machine("C1", "cut"), machine("C2", "cut")];
+      const jobs = (second: string) => [job("A", [step("a", 1, "cut", 6000, { dieId: "die-1" })]), job("B", [step("b", 1, "cut", 6000, { dieId: second })])];
+      expect(times(jobs("die-2"), machines).b!.slice(0, 2)).toEqual([at(0), at(60)]);
+      expect(times(jobs("die-1"), machines).b!.slice(0, 2)).toEqual([at(60), at(120)]);
+    });
+
+    it("counts QC and packing in working time before calling a job on time", () => {
+      const plan = (finishMinutes: number) => buildSchedule({ now, windows, machines: [machine("P", "print")], jobs: [job("A", [step("a", 1, "print", 66000)], "2026-11-09")], kept: [], finishMinutes }).jobs[0]!;
+      // Ends 19:00 on the required day; 2 h of QC carry on to the next shift.
+      expect(plan(0)).toMatchObject({ plannedEnd: at(660), readyAt: at(660), lateMinutes: 0 });
+      expect(plan(120)).toMatchObject({ plannedEnd: at(660), readyAt: new Date(2026, 10, 10, 9, 0), lateMinutes: 540 });
+    });
+  });
+
+  describe("supervisor authorisations", () => {
+    const now = new Date(2026, 10, 9, 8, 0);
+    const at = (minutes: number) => new Date(now.getTime() + minutes * MIN);
+    const windows = workWindows("2026-11-09", "2026-11-09", [{ id: "a", code: "A", startTime: "08:00", endTime: "20:00", breaks: [], weekdays: ALL_DAYS }], []);
+    const machine = (id: string, processId: string, rate: number, setupMinutes = 0) => ({ id, code: id, available: true, processIds: [processId], rates: new Map([[processId, { rate, ratePer: "MINUTE" as const, rateUom: "PCS", setupMinutes, efficiencyPct: 100 }]]) });
+    const step = (id: string, seq: number, processId: string, extra: object = {}) => ({ woProcessId: id, seq, processId, processName: processId, completed: false, remainingQty: 6000, runningMachineId: null, assignedMachineId: null, ...extra });
+    const job = (id: string, steps: JobInput["steps"], priority: JobInput["priority"] = "NORMAL"): JobInput => ({ workOrderId: id, woNo: id, priority, requiredDate: null, releasedAt: null, uom: "PCS", webMmPerUnit: null, steps });
+    const plan = (machines: ReturnType<typeof machine>[], jobs: JobInput[]) => buildSchedule({ now, windows, machines, jobs, kept: [] }).operations.map((o) => [o.woProcessId, o.machineId, o.qty, o.start, o.end]);
+    const running = (...ids: string[]) => ({ runningMachineId: ids[0]!, runningMachineIds: ids, assignedMachineId: ids[0]! });
+
+    it("partial transfer starts the next step early, but never ahead of its supply", () => {
+      const print = machine("P", "print", 100, 10);
+      const jobs = (extra: object) => [job("J", [step("a", 1, "print"), step("b", 2, "cut", extra)])];
+      // Not authorised: one after the other.
+      expect(plan([print, machine("C", "cut", 50)], jobs({}))[1]).toEqual(["b", "C", 6000, at(70), at(190)]);
+      // Slower next step: from the first output (after the setup).
+      expect(plan([print, machine("C", "cut", 50)], jobs({ allowPartialTransfer: true }))[1]).toEqual(["b", "C", 6000, at(10), at(130)]);
+      // Faster next step: late enough to end with the previous one.
+      const fast = plan([print, machine("C", "cut", 200)], jobs({ allowPartialTransfer: true }))[1]!;
+      expect((fast[4] as Date).getTime() - at(70).getTime()).toBeGreaterThanOrEqual(0);
+      expect((fast[4] as Date).getTime() - at(70).getTime()).toBeLessThanOrEqual(MIN);
+      // Both running now: it can't finish before the step that feeds it.
+      const live = plan([print, machine("C", "cut", 200)], [job("J", [step("a", 1, "print", running("P")), step("b", 2, "cut", { allowPartialTransfer: true, ...running("C") })])]);
+      expect(live[1]).toEqual(["b", "C", 6000, now, at(60)]);
+    });
+
+    it("split production shares a step between two machines only when authorised and quicker", () => {
+      const two = [machine("M1", "p", 100), machine("M2", "p", 50)];
+      expect(plan(two, [job("J", [step("a", 1, "p")])])).toEqual([["a", "M1", 6000, now, at(60)]]);
+      expect(plan(two, [job("J", [step("a", 1, "p", { allowSplit: true })])])).toEqual([
+        ["a", "M1", 4000, now, at(40)],
+        ["a", "M2", 2000, now, at(40)],
+      ]);
+      // Authorised while it runs on M1: M2 joins.
+      expect(plan(two, [job("J", [step("a", 1, "p", { allowSplit: true, ...running("M1") })])]).map((o) => [o[1], o[2]])).toEqual([["M1", 4000], ["M2", 2000]]);
+      // Running on both: neither machine is free for another job before the end.
+      const both = plan(two, [job("J", [step("a", 1, "p", { allowSplit: true, ...running("M1", "M2") })]), job("K", [step("k", 1, "p")])]);
+      expect(both.slice(0, 2).map((o) => [o[1], o[2], o[4]])).toEqual([["M1", 4000, at(40)], ["M2", 2000, at(40)]]);
+      expect(both[2]).toEqual(["k", "M1", 6000, at(40), at(100)]);
+      // A setup longer than the time saved: one machine.
+      expect(plan([two[0]!, machine("M2", "p", 50, 90)], [job("J", [step("a", 1, "p", { allowSplit: true })])])).toHaveLength(1);
+      // A more important job gets the second machine first.
+      const queue = plan(two, [job("J", [step("a", 1, "p", { allowSplit: true, ...running("M1") })]), job("U", [step("u", 1, "p", { remainingQty: 1000 })], "URGENT")]);
+      expect(queue.find((o) => o[0] === "u")).toEqual(["u", "M2", 1000, now, at(20)]);
+      expect(queue.filter((o) => o[0] === "a").map((o) => o[1])).toEqual(["M1", "M2"]);
+    });
   });
 });
 
@@ -246,6 +374,252 @@ describe("auto schedule", () => {
       [a.woNo, 2],
     ]);
   });
+
+  it("plans an authorised split on two machines and queues it on both handhelds", async () => {
+    await continuousShifts();
+    await rates();
+    const fx2 = (await w.admin.post("/planning/machines", { code: "FX-02", name: "Flexo 2", categoryId: w.flexo }).expect(201)).body.data.id;
+    await w.admin.put(`/planning/machines/${fx2}/rates`, { rates: [{ processId: w.print, rate: 100, rateUom: "PCS", ratePer: "MINUTE", setupMinutes: 15 }] }).expect(200);
+    const wo = await newWo(w.pjo, 10000, [w.print, w.slit]);
+    const printStep = (await w.admin.get(`/planning/work-orders/${wo.id}`).expect(200)).body.data.processes[0].id;
+    await w.sup.put(`/planning/work-order-processes/${printStep}/authorization`, { allowSplit: true, note: "Rush order" }).expect(200);
+    const run = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
+    const ops = (run.operations as (Op & { woProcessId: string; machineId: string; qty: string })[]).filter((o) => o.woProcessId === printStep);
+    expect(ops.map((o) => [o.machineId, Number(o.qty)]).sort()).toEqual([[w.fx1, 5000], [fx2, 5000]].sort());
+    await w.planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(200);
+    for (const m of [w.fx1, fx2]) {
+      const queue = (await w.op.get(`/shopfloor/machines/${m}/eligible-work-orders`).expect(200)).body.data;
+      expect(queue[0]).toMatchObject({ woNo: wo.woNo, plan: { seq: 1 } });
+    }
+    // Planning again keeps it split (frozen window included).
+    const again = (await w.planner.post("/planning/schedule/runs", { frozenHours: 8 }).expect(201)).body.data;
+    expect((again.operations as { woProcessId: string }[]).filter((o) => o.woProcessId === printStep)).toHaveLength(2);
+  });
+});
+
+describe("working days on the board", () => {
+  it("runs from the first shift to the end of the last one, night shift and breaks included", async () => {
+    await w.admin.post("/planning/shifts", { code: "DAY", name: "Day", startTime: "08:00", endTime: "20:00", breaks: [{ name: "Lunch", start: "12:00", end: "13:00", machineRuns: false }], weekdays: [1, 2, 3, 4, 5] }).expect(201);
+    await w.admin.post("/planning/shifts", { code: "NIGHT", name: "Night", startTime: "20:00", endTime: "06:00", weekdays: [1, 2, 3, 4, 5] }).expect(201);
+    const board = async (q: string) => (await w.planner.get(`/planning/schedule?days=1${q}`).expect(200)).body.data;
+    const iso = (d: number, h: number) => new Date(2026, 10, d, h).toISOString();
+    // Tuesday 10 Nov 2026: after Monday's night shift, until Wednesday 06:00.
+    const tue = await board("&from=2026-11-10");
+    expect(tue.range).toMatchObject({ from: "2026-11-10", start: iso(10, 6), end: iso(11, 6) });
+    expect(tue.shifts).toEqual([
+      { day: "2026-11-10", code: "DAY", start: iso(10, 8), end: iso(10, 20), netMinutes: 660, breaks: [{ name: "Lunch", start: iso(10, 12), end: iso(10, 13) }] },
+      { day: "2026-11-10", code: "NIGHT", start: iso(10, 20), end: iso(11, 6), netMinutes: 600, breaks: [] },
+    ]);
+    // Saturday: Friday's night shift is not part of it.
+    expect(await board("&from=2026-11-14")).toMatchObject({ range: { start: iso(14, 6), end: iso(15, 0) }, shifts: [], windows: [] });
+    // In the night shift, "now" still belongs to the day it started on.
+    const at = async (d: Date) => (await boardDays(t.db, d, undefined, 1)).from;
+    expect(await at(new Date(2026, 10, 11, 2))).toBe("2026-11-10");
+    expect(await at(new Date(2026, 10, 11, 7))).toBe("2026-11-11");
+  });
+});
+
+describe("production time", () => {
+  it("leaves lunch blank on the board and out of the running hours", async () => {
+    await rates();
+    const now = t.clock.now();
+    const hm = (min: number) => { const d = new Date(now.getTime() + min * MIN); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const at = (min: number) => { const d = new Date(now.getTime() + min * MIN); d.setSeconds(0, 0); return d; };
+    await w.admin.post("/planning/shifts", { code: "DAY", name: "Day", startTime: hm(-60), endTime: hm(240), breaks: [{ name: "Lunch", start: hm(30), end: hm(60), machineRuns: false }], weekdays: ALL_DAYS }).expect(201);
+    const wo = await newWo(w.pjo, 10000, [w.print]);
+    await w.op.post("/shopfloor/check-in", { machineId: w.fx1, workOrderId: wo.id, clientTxnId: randomUUID() }).expect(201);
+    // Running before lunch: the rest continues after it.
+    const run = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
+    await w.planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(200);
+    const session = async () => (await w.planner.get("/planning/schedule").expect(200)).body.data.sessions[0];
+    const parts = (await session()).expected.parts;
+    expect(parts).toHaveLength(2);
+    expect([parts[0].end, parts[1].start]).toEqual([at(30).toISOString(), at(60).toISOString()]);
+    // 90 minutes later: 60 of them were production.
+    t.clock.advance(90 * MIN);
+    w.sup = await t.login("sup");
+    w.planner = await t.login("planner");
+    expect((await session()).worked).toHaveLength(2);
+    const util = (await w.sup.get(`/shopfloor/utilization?from=${encodeURIComponent(now.toISOString())}`).expect(200)).body.data;
+    expect(util.periodHours).toBe(1);
+    expect((util.machines as { code: string }[]).find((m) => m.code === "FX-01")).toMatchObject({ runningHours: 1, downtimeHours: 0, utilizationPct: 100 });
+    expect((await w.sup.get("/shopfloor/sessions").expect(200)).body.data[0].durationMinutes).toBe(60);
+  });
+});
+
+describe("delivery check", () => {
+  type Job = { woNo: string; state: string; readyAt: string | null; lateMinutes: number | null; issues: { code: string; severity: string; text: string }[] };
+  const check = async () => (await w.planner.get("/planning/schedule/delivery").expect(200)).body.data as { counts: Record<string, number>; jobs: Job[]; orders: { missing: string }[] };
+  const codes = (j: Job | undefined) => j!.issues.map((i) => i.code);
+  const of = async (wo: { woNo: string }) => (await check()).jobs.find((j) => j.woNo === wo.woNo)!;
+  const apply = async (input: object = {}) => {
+    const run = (await w.planner.post("/planning/schedule/runs", input).expect(201)).body.data;
+    await w.planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(200);
+    return run;
+  };
+
+  it("shows jobs the plan can't see, and follows hold and the applied plan", async () => {
+    await w.op.get("/planning/schedule/delivery").expect(403);
+    await continuousShifts();
+    await rates();
+    const a = await newWo(w.pjo, 1000, [w.print, w.slit]);
+    const b = (await w.admin.post("/planning/work-orders", { pjoId: w.pjo, quantity: 1000, processIds: [w.print] }).expect(201)).body.data;
+    expect((await check()).orders).toEqual([expect.objectContaining({ missing: "98000" })]);
+    expect(codes(await of(a))).toContain("NOT_IN_PLAN");
+    expect(codes(await of(b))).toContain("NOT_RELEASED");
+    await apply();
+    expect(codes(await of(a))).not.toContain("NOT_IN_PLAN");
+    // Nobody checked in: the plan slips and the forecast moves with the clock.
+    const before = await of(a);
+    t.clock.advance(60 * MIN);
+    const after = await of(a);
+    expect(codes(after)).toContain("BEHIND");
+    expect(ms(after.readyAt!) - ms(before.readyAt!)).toBe(60 * MIN);
+    await w.admin.post(`/planning/work-orders/${a.id}/hold`, { reason: "Artwork query" }).expect(200);
+    expect(await of(a)).toMatchObject({ state: "AT_RISK", readyAt: null });
+    expect(codes(await of(a))).toContain("ON_HOLD");
+  });
+
+  it("tells too little time from waiting behind other jobs, and counts QC and packing", async () => {
+    await continuousShifts();
+    await rates();
+    const day = t.clock.now();
+    const due = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    const bomId = (await t.db.productionJobOrder.findUniqueOrThrow({ where: { id: w.pjo } })).bomId;
+    const pjo = (await w.admin.post("/planning/production-job-orders", { bomId, orderQty: 500000, uom: "PCS", requiredDate: due }).expect(201)).body.data.id;
+    await w.admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
+    const small = await newWo(pjo, 1000, [w.print]);
+    const front = await newWo(w.pjo, 100000, [w.print]);
+    await w.admin.put(`/planning/work-orders/${front.id}/priority`, { priority: "URGENT", reason: "Customer call" }).expect(200);
+    // 200000 pcs at 100 a minute is more than a day, whatever the order.
+    const big = await newWo(pjo, 200000, [w.print]);
+    await apply();
+    const late = await of(small);
+    expect(late.state).toBe("LATE");
+    expect(late.issues[0]).toMatchObject({ code: "QUEUE", severity: "late", text: expect.stringContaining(front.woNo) });
+    expect((await of(big)).issues[0]).toMatchObject({ code: "NO_TIME" });
+    expect((await of(front)).state).not.toBe("LATE");
+    const ready = (await of(front)).readyAt!;
+    const run = await apply({ finishHours: 10 });
+    expect(run.summary.finishHours).toBe(10);
+    expect(ms((await of(front)).readyAt!) - ms(ready)).toBe(600 * MIN);
+    // The next run keeps the setting.
+    expect((await apply()).summary.finishHours).toBe(10);
+  });
+
+  it("plans the next step for what the step before really gave and flags the short quantity", async () => {
+    await continuousShifts();
+    await rates();
+    const wo = await newWo(w.pjo, 1000, [w.print, w.slit]);
+    const [p1] = await t.db.workOrderProcess.findMany({ where: { workOrderId: wo.id }, orderBy: { seq: "asc" } });
+    await t.db.workOrderProcess.update({ where: { id: p1!.id }, data: { status: "COMPLETED", goodQty: 700, rejectQty: 300, startedAt: t.clock.now() } });
+    const run = await apply();
+    expect((run.operations as { process: string; qty: string }[]).map((o) => [o.process, Number(o.qty)])).toEqual([["Slitting", 700]]);
+    const j = await of(wo);
+    expect(j.state).toBe("AT_RISK");
+    expect(j.issues.find((i) => i.code === "SHORT")!.text).toContain("Only 700 of 1,000 PCS");
+  });
+
+  it("follows a breakdown in the middle of a job: repair time, waiting or moving, and the jobs behind it", async () => {
+    await continuousShifts();
+    await rates();
+    const wo = await newWo(w.pjo, 10000, [w.print]);
+    const next = await newWo(w.pjo, 1000, [w.print]);
+    await apply();
+    const step = (await t.db.workOrderProcess.findFirstOrThrow({ where: { workOrderId: wo.id } })).id;
+    await w.op.post("/shopfloor/check-in", { machineId: w.fx1, workOrderId: wo.id, clientTxnId: randomUUID() }).expect(201);
+    t.clock.advance(60 * MIN);
+    await w.op.post(`/shopfloor/machines/${w.fx1}/breakdowns`, { reason: "MECHANICAL", totalGood: 4000, totalReject: 0, clientTxnId: randomUUID() }).expect(201);
+    const down = async () => (await w.planner.get("/planning/schedule/delivery").expect(200)).body.data.down;
+
+    // The board: what was made ends at the breakdown, and nothing is drawn until the machine is back.
+    type BoardOp = { woNo: string; waiting: boolean; expected: { start: string; end: string } | null };
+    const live = async () => (await w.planner.get("/planning/schedule").expect(200)).body.data;
+    const stop = t.clock.now();
+    const before = await live();
+    expect(before.sessions[0].worked).toEqual([{ start: new Date(stop.getTime() - 60 * MIN).toISOString(), end: stop.toISOString() }]);
+    expect((before.run.operations as BoardOp[]).map((o) => [o.expected, o.waiting])).toEqual([[null, true], [null, true]]);
+
+    // No repair time, no other machine: the end is not known.
+    expect(await down()).toMatchObject([{ machineCode: "FX-01", expectedReadyAt: null, stuck: [{ woNo: wo.woNo, made: "4000", left: "6000", waitEnd: null, best: null }], waiting: [{ woNo: next.woNo }] }]);
+    expect(await of(wo)).toMatchObject({ readyAt: null, state: "AT_RISK" });
+    expect(codes(await of(wo))).toContain("MACHINE_DOWN");
+    expect(codes(await of(next))).toContain("PLANNED_DOWN");
+    // One notification for the machine, with its jobs; it replaces the plain breakdown alert.
+    type Note = { type: string; record: string; severity: string; detail?: { down?: { stuck: { woNo: string }[] } } };
+    const notes = (await w.planner.get("/dashboard/notifications").expect(200)).body.data as Note[];
+    expect(notes[0]).toMatchObject({ type: "Machine down", record: "FX-01", severity: "critical", detail: { down: { stuck: [{ woNo: wo.woNo }] } } });
+    expect(notes.some((n) => n.type === "Machine breakdown")).toBe(false);
+    // An operator doesn't see the schedule.
+    expect(((await w.op.get("/dashboard/notifications").expect(200)).body.data as Note[]).some((n) => n.detail)).toBe(false);
+    const board = (await w.planner.get("/planning/schedule").expect(200)).body.data;
+    expect(board.downtime).toMatchObject([{ machineId: w.fx1, reason: "MECHANICAL", to: null, open: true }]);
+    expect((board.run.operations as { woProcessId: string; stopped: object | null }[]).find((o) => o.woProcessId === step)!.stopped).toMatchObject({ breakdown: true, madeQty: "4000", leftQty: "6000" });
+
+    // A repair time: waits for it (15 min setup + 60 min).
+    const id = (await t.db.machineBreakdown.findFirstOrThrow()).id;
+    const back = new Date(t.clock.now().getTime() + 120 * MIN);
+    const set = (expectedReadyAt: string | null) => ({ expectedReadyAt });
+    await w.op.put(`/shopfloor/breakdowns/${id}/expected-ready`, set(back.toISOString())).expect(403);
+    await w.sup.put(`/shopfloor/breakdowns/${id}/expected-ready`, set(new Date(t.clock.now().getTime() - MIN).toISOString())).expect(422);
+    await w.sup.put(`/shopfloor/breakdowns/${id}/expected-ready`, set(back.toISOString())).expect(200);
+    expect(await t.db.auditLog.count({ where: { action: "BREAKDOWN_ESTIMATE_SET" } })).toBe(1);
+    expect((await down())[0].stuck[0]).toMatchObject({ waitEnd: new Date(back.getTime() + 75 * MIN).toISOString(), best: { code: "FX-01", move: false } });
+
+    const after = (await live()).run.operations as BoardOp[];
+    expect(after.find((o) => o.woNo === wo.woNo)).toMatchObject({ waiting: false, expected: { start: back.toISOString(), end: new Date(back.getTime() + 75 * MIN).toISOString() } });
+
+    // Another machine is free now: moving ends earlier, but the forecast waits until somebody changes the machine.
+    const fx2 = (await w.admin.post("/planning/machines", { code: "FX-02", name: "Flexo 2", categoryId: w.flexo }).expect(201)).body.data.id;
+    await w.admin.put(`/planning/machines/${fx2}/rates`, { rates: [{ processId: w.print, rate: 100, rateUom: "PCS", ratePer: "MINUTE", setupMinutes: 15 }] }).expect(200);
+    expect((await down())[0].stuck[0]).toMatchObject({ best: { code: "FX-02", move: true, end: new Date(t.clock.now().getTime() + 75 * MIN).toISOString() } });
+    expect(ms((await of(wo)).readyAt!)).toBeGreaterThan(back.getTime());
+    await w.sup.post("/shopfloor/machine-changes", { woProcessId: step, toMachineId: fx2, reason: "FX-01 is down", clientTxnId: randomUUID() }).expect(201);
+    // Moved: it neither is stuck on FX-01 nor waits there, although the old plan still has it there.
+    expect((await down())[0]).toMatchObject({ stuck: [], waiting: [{ woNo: next.woNo }] });
+    expect(codes(await of(wo))).not.toContain("PLANNED_DOWN");
+    expect(codes(await of(wo))).not.toContain("MACHINE_DOWN");
+
+    // The expected time passes and the machine is still down: unknown again.
+    t.clock.advance(121 * MIN);
+    w.planner = await t.login("planner"); // the session timed out
+    expect((await down())[0]).toMatchObject({ estimatePassed: true });
+    const ops = (await apply()).operations as Op[];
+    expect(ops.every((o) => o.machineId === fx2)).toBe(true);
+  });
+});
+
+describe("a Job Order belongs to its planned machine", () => {
+  it("needs an approved machine change to start on another one; without a plan the Master Card's category is free", async () => {
+    await continuousShifts();
+    await rates();
+    const fx2 = (await w.admin.post("/planning/machines", { code: "FX-02", name: "Flexo 2", categoryId: w.flexo }).expect(201)).body.data.id;
+    const start = (woId: string, machineId: string) => w.op.post("/shopfloor/check-in", { machineId, workOrderId: woId, clientTxnId: randomUUID() });
+    const scan = async (woNo: string, machineId: string) => (await w.op.get(`/shopfloor/work-orders/by-number/${woNo}?machineId=${machineId}`).expect(200)).body.data.eligibility;
+    const wo = await newWo(w.pjo, 1000, [w.print]);
+    expect((await scan(wo.woNo, fx2)).canStart).toBe(true); // no plan, no category: free
+
+    const run = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
+    await w.planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(200); // FX-02 has no speed, so it is planned on FX-01
+    const step = (await t.db.workOrderProcess.findFirstOrThrow({ where: { workOrderId: wo.id } })).id;
+    expect((await start(wo.id, fx2)).body.code).toBe("PLANNED_ELSEWHERE");
+    expect(await scan(wo.woNo, fx2)).toMatchObject({ canStart: false, change: { woProcessId: step } });
+    expect((await scan(wo.woNo, w.fx1)).canStart).toBe(true);
+    expect((await w.op.get("/shopfloor/machine-changes/candidates").expect(200)).body.data).toMatchObject([{ id: step, started: false, assignedMachine: { code: "FX-01" } }]);
+
+    // Rejected: it stays where it was planned. Approved: it runs only on the new machine.
+    const ask = async () => (await w.op.post("/shopfloor/machine-changes", { woProcessId: step, toMachineId: fx2, reason: "FX-01 is busy", clientTxnId: randomUUID() }).expect(201)).body.data;
+    const first = await ask();
+    expect(first.status).toBe("PENDING");
+    expect((await start(wo.id, w.fx1)).body.code).toBe("CHANGE_PENDING");
+    await w.sup.post(`/shopfloor/machine-changes/${first.id}/decision`, { approve: false }).expect(200);
+    expect((await scan(wo.woNo, w.fx1)).canStart).toBe(true);
+    await w.sup.post(`/shopfloor/machine-changes/${(await ask()).id}/decision`, { approve: true }).expect(200);
+    const seen = (await w.op.get("/shopfloor/machine-changes").expect(200)).body.data; // the operator sees the answers
+    expect(seen.map((c: { status: string; from: { code: string } }) => [c.status, c.from.code]).sort()).toEqual([["APPROVED", "FX-01"], ["REJECTED", "FX-01"]]);
+    expect((await start(wo.id, w.fx1)).body.code).toBe("ASSIGNED_ELSEWHERE");
+    await start(wo.id, fx2).expect(201);
+  });
 });
 
 describe("urgent insert (cut queue)", () => {
@@ -257,6 +631,8 @@ describe("urgent insert (cut queue)", () => {
     const base = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
     const other = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
     await w.planner.post(`/planning/schedule/runs/${base.id}/apply`).expect(200);
+    const drafts = ((await w.planner.get("/dashboard/notifications").expect(200)).body.data as { type: string; record: string }[]).filter((n) => n.type === "Draft plan");
+    expect(drafts.map((n) => n.record)).toEqual([other.runNo]);
     // A draft calculated before that apply is stale.
     expect((await w.planner.post(`/planning/schedule/runs/${other.id}/apply`).expect(422)).body.code).toBe("RUN_STALE");
 

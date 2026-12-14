@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
@@ -64,7 +65,7 @@ function LabelSteps({
           <>
             {lot && (
               <Button onClick={() => (setPrinted(false), setIds(null))}>
-                Label the remaining {lot.remainingQty} {lot.uom}
+                Label the remaining {formatQty(lot.remainingQty)} {lot.uom}
               </Button>
             )}
             <Button onClick={() => setPrinted(false)}>Back to print</Button>
@@ -114,7 +115,7 @@ export function OqcFlow({ flow }: { flow: SystemFlow }) {
       {i && (
         <>
           <Picked label="OQC lot" value={lotValue(i)} onChange={another} />
-          {step === "results" && (can("qc.oqc.inspect") ? <CheckOutCard i={i} /> : <p className="rounded-lg border border-line bg-surface p-4 text-sm">Waiting for an inspector to enter the results.</p>)}
+          {step === "results" && (can("qc.oqc.inspect") ? <CheckOutCard i={i} /> : <p className="rounded-md edge bg-surface p-4 text-sm">Waiting for an inspector to enter the results.</p>)}
           {step === "disposition" && i.status === "PENDING_DISPOSITION" && (
             <InlineStep>
               <DispositionDialog i={i} onClose={() => void insp.refetch()} />
@@ -204,7 +205,7 @@ export function ShippingLabelFlow({ flow }: { flow: SystemFlow }) {
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium">{l.inspNo}</span>
                       <span className="block truncate text-xs text-muted">
-                        {l.woNo} · {l.fatherCode} · {l.remainingQty} of {l.releasedQty} {l.uom} to label
+                        {l.woNo} · {l.fatherCode} · {formatQty(l.remainingQty)} of {formatQty(l.releasedQty)} {l.uom} to label
                       </span>
                     </span>
                     <StatusBadge kind="qc" value={l.status} />

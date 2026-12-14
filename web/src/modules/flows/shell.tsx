@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { SYSTEM_FLOWS, type SystemFlow } from "@/config/user-flows";
 import { api, qs } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import type { BoardMachine } from "@/modules/shopfloor/monitor-pages";
 import type { WoRow } from "@/modules/planning/api";
@@ -59,7 +59,7 @@ export function FlowShell({
   return (
     <>
       <PageHeader title={flow.label} description={flow.summary} crumbs={[{ label: "User journeys", to: "/flows" }, { label: flow.label }]} />
-      <div className="mb-5 rounded-lg border border-line bg-surface px-2 pt-3">
+      <div className="mb-5 rounded-md edge lift bg-surface px-2 pt-3">
         <Journey
           steps={flow.steps.map((s) => ({ id: s.id, label: s.title, state: skipped.includes(s.id) ? "skipped" : finished || done.includes(s.id) ? "done" : "todo" }))}
           current={finished ? "" : step.id}
@@ -257,7 +257,7 @@ export function MachinePicker({ onPick, why }: { onPick: (id: string) => void; w
             key={m.id}
             disabled={!!blocked}
             onClick={() => onPick(m.id)}
-            className={cn("min-w-0 rounded-lg border border-line bg-surface p-3 text-left", blocked ? "cursor-not-allowed opacity-60" : "hover:border-primary hover:bg-primary-soft")}
+            className={cn("min-w-0 rounded-md edge bg-surface p-3 text-left", blocked ? "cursor-not-allowed opacity-60" : "hover:border-primary hover:bg-primary-soft")}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold">{m.code}</span>
@@ -268,7 +268,7 @@ export function MachinePicker({ onPick, why }: { onPick: (id: string) => void; w
             </p>
             {m.session && (
               <p className="mt-1 truncate text-xs">
-                {m.session.woNo} · {m.session.process} · {m.session.machineGood} {m.session.uom} good
+                {m.session.woNo} · {m.session.process} · {formatQty(m.session.machineGood)} {m.session.uom} good
               </p>
             )}
             {m.openBreakdown && <p className="mt-1 text-xs text-danger">{m.openBreakdown.breakdownNo} · {m.openBreakdown.status.toLowerCase().replace(/_/g, " ")}</p>}
@@ -304,7 +304,7 @@ export function JobOrderPicker({ status, onPick, empty = "No Job Orders match." 
                       {w.woNo} <span className="text-xs font-normal text-muted">· {w.pjoNo}</span>
                     </span>
                     <span className="block truncate text-xs text-muted">
-                      {w.fatherCode} · {w.labelDescription} · {w.quantity} {w.uom}
+                      {w.fatherCode} · {w.labelDescription} · {formatQty(w.quantity)} {w.uom}
                     </span>
                   </span>
                   <StatusBadge kind="wo" value={w.status} />
@@ -321,7 +321,7 @@ export function JobOrderPicker({ status, onPick, empty = "No Job Orders match." 
 /** Small "picked record" bar with a way to change it. */
 export function Picked({ label, value, onChange }: { label: string; value: ReactNode; onChange: () => void }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm">
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md edge bg-primary-soft px-3 py-2 text-sm">
       <span className="text-muted">{label}:</span>
       <span className="min-w-0 flex-1 font-medium">{value}</span>
       <Button size="sm" variant="ghost" onClick={onChange}>

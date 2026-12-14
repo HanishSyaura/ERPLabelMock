@@ -7,6 +7,8 @@ import { createPasswordHasher } from "../lib/crypto";
 import { createFileStore } from "../lib/file-store";
 import { createLogger } from "../lib/logger";
 import { createPrisma } from "../lib/prisma";
+import { loadBreakdown } from "./seed-demo-breakdown";
+import { loadCutQueue } from "./seed-demo-cut-queue";
 import { loadVolume } from "./seed-demo-volume";
 
 /**
@@ -102,6 +104,21 @@ try {
   csrf = login.body.data.csrfToken;
   console.log("Signed in as dev.admin");
 
+  const story = { db, get, post, put: <T>(p: string, b: object) => call<T>("put", p, b), patch, setClock: (d: Date | null) => void (clock = d) };
+  const cutQueue = () => loadCutQueue(story);
+  // db:seed:breakdown: a machine that breaks down in the middle of a job, ready to walk through.
+  if (process.argv.includes("--breakdown")) {
+    await loadBreakdown(story);
+    await db.$disconnect();
+    process.exit(0);
+  }
+  // db:seed:cut-queue: only today's cut queue story for the Machine Schedule.
+  if (process.argv.includes("--cut-queue")) {
+    await cutQueue();
+    await db.$disconnect();
+    process.exit(0);
+  }
+
   // ===== Master data ==========================================================
   console.log("Master data…");
   const cats = await get<{ id: string; code: string }[]>("/parts/categories");
@@ -167,7 +184,7 @@ try {
     ["DIECUT", "Die Cutting", 30],
     ["SLIT", "Slitting & Rewinding", 40],
   ] as const) {
-    proc[code] = await ensure(procs, code, () => post("/planning/processes", { code, name, sequence }));
+    proc[code] = await ensure(procs, code, () => post("/planning/processes", { code, name, sequence, usesDie: code === "DIECUT" }));
   }
   const procCode = new Map(Object.entries(proc).map(([c, id]) => [id, c]));
   const mcats = await get<{ id: string; code: string }[]>("/planning/machine-categories");
@@ -454,12 +471,12 @@ try {
   console.log("Part Master data and Master Card sections…");
   const dieList = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   const dieId = (code: string) => dieList.find((d) => d.code === code)?.id;
-  const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][]; speed: number }> = {
-    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 60 },
-    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]], speed: 70 },
-    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", printingDirection: "Foot first", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 50 },
-    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", printingDirection: "Wound out", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]], speed: 80 },
-    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 40 },
+  const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][] }> = {
+    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", printingDirection: "Foot first", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", printingDirection: "Wound out", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
   };
   for (const [code, e] of Object.entries(ENRICH)) {
     const part = await db.material.findUnique({ where: { code }, include: { product: true } });
@@ -481,11 +498,9 @@ try {
       dieCutId: dieId(e.die),
       sampleCount: 2,
       processDetail: steps.map((st, i) => {
-        const [c, m] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
-        const std = speedOf(m!, procCode.get(st.processId) ?? "");
-        return { seq: st.seq, machineCategoryId: mcat[c], defaultMachineId: mach[m], setupMins: std?.[2] ?? 20, outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null, speed: std?.[1] ?? e.speed, speedUom: "m/min" };
+        const [c] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
+        return { seq: st.seq, machineCategoryId: mcat[c], outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null };
       }),
-      printingMachines: [{ machineCategoryId: mcat.PRESS, machineId: mach["FP-01"], noOfPrint: 8, setupMins: 60, outputPerPress: 6, speed: 80 }, { machineCategoryId: mcat.PRESS, machineId: mach["FP-02"], noOfPrint: 6, setupMins: 50, outputPerPress: 6, speed: 70 }],
     };
     const draftId = detail.draft?.id ?? (await post<{ id: string }>(`/products/${part.product.id}/cards`)).id;
     await patch(`/products/${part.product.id}/cards/${draftId}`, { spec, changeNote: "TBS sections: header, AFRF-CS, die cut spec, process detail" });
@@ -511,6 +526,8 @@ try {
   const allParts = await get<{ id: string; code: string }[]>("/materials?pageSize=100");
   for (const x of allParts) part[x.code] ??= x.id;
   await loadVolume({ db, get, post, patch, setClock: (d) => (clock = d), artwork, speedOf, part, mcat, mach, proc, routine, defect, ctnLabel });
+
+  await cutQueue();
 
   const counts = {
     parts: await db.material.count(),

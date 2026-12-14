@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, ExternalLink, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -34,7 +35,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
   const lots = useQuery({ queryKey: ["qc", "inspections", "OQC", "pjo", pjoNo], queryFn: () => api.list<InspectionRow>(`/qc/oqc${qs({ view: "all", q: pjoNo, pageSize: 100 })}`), enabled: !!pjoNo });
   const candidates = useQuery({ queryKey: ["qc", "oqc-candidates", pjoNo], queryFn: () => api.get<OqcCandidate[]>(`/qc/oqc-candidates${qs({ q: pjoNo })}`), enabled: !!pjoNo && can("qc.oqc.inspect") });
   const ready = useReadyLots(can("qc.label.generate"));
-  const templates = useLabelTemplates("ACTIVE");
+  const templates = useLabelTemplates({ status: "ACTIVE", type: "SHIPPING" });
   const [step, setStep] = useState<StepId>("jobs");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +90,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={setStep} />
       </Card>
-      {error && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{error}</p>}
+      {error && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{error}</p>}
 
       {step === "jobs" && (
         <Card title="1. Complete the Job Orders">
@@ -104,7 +105,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                     {w.woNo}
                   </Link>
                   <span className="tabular-nums">
-                    final good {w.finalGood} / {w.quantity}
+                    final good {formatQty(w.finalGood)} / {formatQty(w.quantity)}
                   </span>
                   <StatusBadge kind="wo" value={w.status} />
                   <span className="flex-1" />
@@ -133,7 +134,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                   <li key={x.id} className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-medium">{x.woNo}</span>
                     <span className="text-muted">
-                      {x.availableQty} {x.uom} waiting
+                      {formatQty(x.availableQty)} {x.uom} waiting
                     </span>
                     <span className="flex-1" />
                     <Input inputMode="decimal" value={oqcQty[x.id] ?? x.availableQty} onChange={(e) => setOqcQty((m) => ({ ...m, [x.id]: e.target.value }))} className="w-32" aria-label={`${x.woNo} quantity`} />
@@ -155,7 +156,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                   <span className="font-medium">{l.inspNo}</span>
                   <span>{l.workOrder?.woNo}</span>
                   <span className="tabular-nums text-muted">
-                    {l.qty} {l.uom}
+                    {formatQty(l.qty)} {l.uom}
                   </span>
                   <StatusBadge kind="qc" value={l.status} />
                   <span className="flex-1" />
@@ -184,7 +185,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                 return (
                   <li key={r.id} className="rounded-md border border-line p-3 text-sm">
                     <p className="mb-2">
-                      <span className="font-medium">{r.inspNo}</span> · {r.woNo} · <span className="font-medium">{r.remainingQty} {r.uom}</span> to label
+                      <span className="font-medium">{r.inspNo}</span> · {r.woNo} · <span className="font-medium">{formatQty(r.remainingQty)} {r.uom}</span> to label
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Select value={v.templateId} onChange={(e) => setLabel((m) => ({ ...m, [r.id]: { ...v, templateId: e.target.value } }))} className="sm:w-64" aria-label="Label template">

@@ -6,7 +6,7 @@ import { SYSTEM_FLOWS, type SystemFlow } from "@/config/user-flows";
 import { BreakdownFlow, MaintenanceFlow } from "./machine-flows";
 import { FinishFlow, HoldCancelFlow, IssueMaterialFlow, MasterDataFlow, NewProductFlow, ReceiveMaterialFlow, SystemSetupFlow } from "./other-flows";
 import { CutQueueFlow, PlannerFlow, RescheduleFlow } from "./planning-flows";
-import { MachineChangeFlow, MaterialMovementFlow, OutputFlow, ProductionFlow } from "./production-flows";
+import { AuthoriseFlow, MachineChangeFlow, MaterialMovementFlow, OutputFlow, ProductionFlow } from "./production-flows";
 import { OqcFlow, ShippingLabelFlow } from "./quality-flows";
 
 /** Connected form of each flow (steps and words in config/user-flows.ts). */
@@ -21,6 +21,7 @@ const FLOW_FORMS: Record<string, ComponentType<{ flow: SystemFlow }>> = {
   "issue-material": IssueMaterialFlow,
   production: ProductionFlow,
   output: OutputFlow,
+  authorise: AuthoriseFlow,
   "machine-change": MachineChangeFlow,
   "material-movement": MaterialMovementFlow,
   breakdown: BreakdownFlow,

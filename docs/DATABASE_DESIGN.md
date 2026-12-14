@@ -60,7 +60,7 @@ BOM reference", and the immutability triggers guarantee it can't drift.
 
 | Table | Purpose |
 | --- | --- |
-| `processes` | Process master (code immutable) |
+| `processes` | Process master (code immutable); `uses_die` = needs the Master Card's die, so auto schedule never runs one die on two Job Orders at once |
 | `machine_categories`, `machine_category_processes` | Category + processes it can perform |
 | `operator_qualifications` | Users authorised to operate machines of a category |
 | `machines` | Machine master: code (= barcode, immutable), category, `is_active`, operational `status` (+ `status_changed_at`) |
@@ -72,7 +72,7 @@ BOM reference", and the immutability triggers guarantee it can't drift.
 | `work_order_processes` | Route step: process, status, assigned machine, supervisor authorisations (partial transfer, split, extra qty), running good / reject totals |
 | `production_sessions` | One Check In → Check Out cycle: Job Order step, machine, operator, times, status, Check Out type, session totals, devices |
 | `production_outputs` | Append-only output entries (interim / at Check Out / at breakdown), per machine and operator |
-| `machine_breakdowns` | Breakdown record, maintenance, release with safety confirmation |
+| `machine_breakdowns` | Breakdown record, maintenance, `expected_ready_at` (repair time, used by auto schedule), release with safety confirmation |
 | `machine_changes` | Machine change requests / approvals with previous machine output and outstanding quantity |
 | `shopfloor_transactions` | Idempotency keys with the stored response |
 
@@ -101,7 +101,7 @@ Draft (a Released row may only become Superseded); `products` reject DELETE.
 | `part_locations` | Location Qty, manual: warehouse, location, shelf, lot, DO hold qty, qty |
 | `products.part_id` (unique, required) | The finished-good part that owns the Master Card revisions; existing products were migrated to finished-good parts with the same code |
 
-Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail, printing machines) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
+Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
 
 ## Part and die masters (2026-11-23)
 

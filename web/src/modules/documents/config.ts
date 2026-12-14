@@ -124,7 +124,7 @@ export const DOC_TYPES: DocTypeDef[] = [
       { key: "spec", label: "Specification", kind: "fields" },
       { key: "die", label: "Die Cut Spec", kind: "fields" },
       { key: "materials", label: "Material Spec (QPA)", kind: "table", columns: [col("sonCode", "Son Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("qpa", "QPA", "right"), col("source", "Source"), col("formula", "Formula")] },
-      { key: "process", label: "Process Detail", kind: "table", columns: [col("seq", "#", "center"), col("process", "Process"), col("setup", "Setup (min)", "right"), col("output", "Output / press", "right"), col("prints", "No. of print", "right"), col("speed", "Speed", "right")] },
+      { key: "process", label: "Process Detail", kind: "table", columns: [col("seq", "#", "center"), col("process", "Process"), col("output", "Output / press", "right"), col("prints", "No. of print", "right")] },
       { key: "requirements", label: "Customer requirements", kind: "text" },
     ],
     signatures: ["Prepared by", "Checked by", "Approved by"],

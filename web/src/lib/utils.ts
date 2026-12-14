@@ -11,3 +11,10 @@ export const formatDate = (v: string | Date | null | undefined) => (v ? dateOnly
 
 /** "USER_CREATED" -> "User created" */
 export const humanize = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ");
+
+/** Quantity for reading: thousands separated, recorded decimals kept ("150000" -> "150,000"). Not for inputs or printed labels. */
+export const formatQty = (v: string | number | null | undefined) => {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString("en-MY", { maximumFractionDigits: 6 }) : String(v);
+};

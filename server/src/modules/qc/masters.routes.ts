@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { Prisma } from "../../generated/prisma/client";
 import { z } from "zod";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
@@ -7,6 +8,7 @@ import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
 import { code, statusSchema, text } from "../masterdata/fields";
+import { LABEL_TYPES, SCAN_FIELD, labelOptionsSchema, labelTemplateIssues } from "./label-fields";
 
 /**
  * QC masters (mounted at /qc): Defect Master, Inspection Templates and
@@ -15,26 +17,6 @@ import { code, statusSchema, text } from "../masterdata/fields";
  * their printed values, so editing a template never changes history.
  */
 export const DEFECT_CATEGORIES = ["PRINT", "COLOUR", "REGISTRATION", "DIE_CUT", "MATERIAL", "ADHESIVE", "LAMINATION", "SLITTING", "WINDING", "CONTAMINATION", "PACKAGING", "OTHER"] as const;
-
-/** Fields a shipping label can print, in the order a template lists them. */
-export const LABEL_FIELDS = [
-  "labelNo",
-  "customerName",
-  "productCode",
-  "productName",
-  "customerPartNo",
-  "customerRef",
-  "fatherCode",
-  "labelDescription",
-  "pjoNo",
-  "woNo",
-  "lotNo",
-  "qty",
-  "cartonNo",
-  "packedDate",
-  "inspector",
-] as const;
-export type LabelField = (typeof LABEL_FIELDS)[number];
 
 const templateItem = z
   .object({
@@ -71,12 +53,29 @@ const inspTemplateSchema = z.object({
 const labelTemplateSchema = z.object({
   code: code(20, "template code"),
   name: z.string().trim().min(1, "Enter the name").max(80),
+  type: z.enum(LABEL_TYPES).default("SHIPPING"),
   widthMm: z.coerce.number().int().min(20, "At least 20 mm").max(300),
   heightMm: z.coerce.number().int().min(15, "At least 15 mm").max(300),
-  fields: z.array(z.enum(LABEL_FIELDS)).min(1, "Choose at least one field").max(LABEL_FIELDS.length),
-  barcode: z.enum(["CODE128", "QR"]).default("CODE128"),
-  barcodeField: z.enum(LABEL_FIELDS).default("labelNo"),
+  fields: z.array(z.string().max(30)).min(1, "Choose at least one field").max(30),
+  barcode: z.enum(["CODE128", "QR", "NONE"]).default("CODE128"),
+  barcodeField: z.string().max(30).optional(),
+  options: labelOptionsSchema.nullable().optional(),
+  isDefault: z.boolean().default(false),
 });
+
+/** Patch: only what is sent changes (no defaults filled in); code and type stay. */
+const labelTemplatePatchSchema = z
+  .object({
+    name: labelTemplateSchema.shape.name,
+    widthMm: labelTemplateSchema.shape.widthMm,
+    heightMm: labelTemplateSchema.shape.heightMm,
+    fields: labelTemplateSchema.shape.fields,
+    barcode: z.enum(["CODE128", "QR", "NONE"]),
+    barcodeField: z.string().max(30),
+    options: labelOptionsSchema.nullable(),
+    isDefault: z.boolean(),
+  })
+  .partial();
 
 export function qcMasterRoutes(deps: Deps) {
   const r = Router();
@@ -191,18 +190,25 @@ export function qcMasterRoutes(deps: Deps) {
     res.json(ok(row));
   });
 
-  // ----- Label templates ------------------------------------------------------
-  r.get("/label-templates", requireAnyPermission("qc.label.view", "qc.label.template.manage"), async (req, res) => {
-    const f = query(req, z.object({ status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
-    res.json(ok(await db.labelTemplate.findMany({ where: f.status ? { status: f.status } : {}, orderBy: { code: "asc" } })));
+  // ----- Label templates (shipping, machine, Job Order) ---------------------------
+  r.get("/label-templates", requireAnyPermission("qc.label.view", "qc.label.template.manage", "planning.master.view", "planning.jo.view"), async (req, res) => {
+    const f = query(req, z.object({ status: z.enum(["ACTIVE", "INACTIVE"]).optional(), type: z.enum(LABEL_TYPES).optional() }));
+    res.json(ok(await db.labelTemplate.findMany({ where: { ...(f.status ? { status: f.status } : {}), ...(f.type ? { type: f.type } : {}) }, orderBy: [{ isDefault: "desc" }, { code: "asc" }] })));
   });
   r.post("/label-templates", requirePermission("qc.label.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const input = body(req, labelTemplateSchema);
+    const barcodeField = input.barcodeField ?? SCAN_FIELD[input.type] ?? "labelNo";
+    const issues = labelTemplateIssues(input.type, { ...input, barcodeField });
+    if (issues.length) throw errors.validation(issues);
     const row = await db.$transaction(async (tx) => {
       if (await tx.labelTemplate.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This template code already exists" }]);
-      const t = await tx.labelTemplate.create({ data: { ...input, createdById: user.id, updatedById: user.id } });
-      await recordAudit(tx, req.ctx, { module: "qc", action: "LABEL_TEMPLATE_CREATED", entityType: "label_template", entityId: t.id, recordRef: t.code, next: input });
+      // The first template of a type is its default.
+      const isDefault = input.isDefault || !(await tx.labelTemplate.count({ where: { type: input.type, isDefault: true } }));
+      if (isDefault) await tx.labelTemplate.updateMany({ where: { type: input.type, isDefault: true }, data: { isDefault: false } });
+      const data = { ...input, barcodeField, isDefault, options: (input.options ?? Prisma.DbNull) as Prisma.InputJsonValue };
+      const t = await tx.labelTemplate.create({ data: { ...data, createdById: user.id, updatedById: user.id } });
+      await recordAudit(tx, req.ctx, { module: "qc", action: "LABEL_TEMPLATE_CREATED", entityType: "label_template", entityId: t.id, recordRef: t.code, next: { ...input, barcodeField, isDefault } });
       return t;
     });
     res.status(201).json(ok(row));
@@ -210,16 +216,21 @@ export function qcMasterRoutes(deps: Deps) {
   r.patch("/label-templates/:id", requirePermission("qc.label.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, labelTemplateSchema.omit({ code: true }).partial());
+    const input = body(req, labelTemplatePatchSchema);
     const row = await db.$transaction(async (tx) => {
       const before = await tx.labelTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Label template");
+      const issues = labelTemplateIssues(before.type, input);
+      if (issues.length) throw errors.validation(issues);
+      if (input.isDefault === false && before.isDefault) throw errors.validation([{ path: "isDefault", message: "Make another template the default instead" }]);
       const change = diff(before, input);
       if (!change.changed) return before;
-      const t = await tx.labelTemplate.update({ where: { id }, data: { ...input, updatedById: user.id } });
+      if (input.isDefault && !before.isDefault) await tx.labelTemplate.updateMany({ where: { type: before.type, isDefault: true }, data: { isDefault: false } });
+      const { options, ...rest } = input;
+      const t = await tx.labelTemplate.update({ where: { id }, data: { ...rest, ...(options !== undefined ? { options: (options ?? Prisma.DbNull) as Prisma.InputJsonValue } : {}), updatedById: user.id } });
       await recordAudit(tx, req.ctx, {
         module: "qc", action: "LABEL_TEMPLATE_UPDATED", entityType: "label_template", entityId: id, recordRef: t.code,
-        previous: change.previous, next: change.next, remarks: "Labels already generated keep their printed values.",
+        previous: change.previous, next: change.next, remarks: before.type === "SHIPPING" ? "Labels already generated keep their printed values." : null,
       });
       return t;
     });
@@ -233,6 +244,7 @@ export function qcMasterRoutes(deps: Deps) {
       const before = await tx.labelTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Label template");
       if (before.status === status) return before;
+      if (status === "INACTIVE" && before.isDefault) throw errors.rule("DEFAULT_TEMPLATE", "Make another template the default before deactivating this one.");
       const t = await tx.labelTemplate.update({ where: { id }, data: { status, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "qc", action: status === "ACTIVE" ? "LABEL_TEMPLATE_ACTIVATED" : "LABEL_TEMPLATE_DEACTIVATED", entityType: "label_template", entityId: id, recordRef: t.code, previous: { status: before.status }, next: { status } });
       return t;

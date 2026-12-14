@@ -85,7 +85,7 @@ export const NAV_MODULES: NavModule[] = [
     icon: Factory,
     single: true,
     pages: [
-      { id: "machine-output-control", label: "Machine Output Control", path: "/shopfloor/machine-output-control", permission: "shopfloor.output.view", anyPermission: ["shopfloor.output.view", "shopfloor.wip.view"], phase: 4, built: true, summary: "Machine dashboards, machine-wise / Job Order-wise output, utilisation, breakdowns, machine changes and the WIP Check In / Check Out history (tab)." },
+      { id: "machine-output-control", label: "Machine Output Control", path: "/shopfloor/machine-output-control", permission: "shopfloor.output.view", anyPermission: ["shopfloor.output.view", "shopfloor.wip.view", "shopfloor.machine.change"], phase: 4, built: true, summary: "Machine dashboards, machine-wise / Job Order-wise output, utilisation, breakdowns, machine changes and the WIP Check In / Check Out history (tab)." },
     ],
   },
   {
@@ -128,7 +128,7 @@ export const NAV_MODULES: NavModule[] = [
       { id: "users", label: "Users", group: "Users & Roles", tab: "Users", path: "/system/users", permission: "system.users.view", phase: 1, built: true, summary: "User accounts, role assignment and password resets." },
       { id: "roles", label: "Roles & Permissions", group: "Users & Roles", tab: "Roles & Permissions", path: "/system/roles", permission: "system.roles.view", phase: 1, built: true, summary: "Role templates and configurable permissions." },
       { id: "document-templates", label: "Document Templates", group: "Templates", tab: "Documents", path: "/system/document-templates", permission: "system.documents.manage", phase: 1, built: true, summary: "Design every printed document (Job Order, MRS, Master Card, QC reports…): letterhead, header, content sections, footer and signatures; print or PDF." },
-      { id: "label-templates", label: "Label Templates", group: "Templates", tab: "Shipping labels", path: "/system/label-templates", permission: "qc.label.view", phase: 5, built: true, summary: "Shipping label layouts: size, fields and barcode." },
+      { id: "label-templates", label: "Label Templates", group: "Templates", tab: "Labels", path: "/system/label-templates", permission: "qc.label.view", phase: 5, built: true, summary: "Shipping, machine and Job Order labels: size, what they print, how large, and the barcode." },
       { id: "audit", label: "Audit Trail", path: "/system/audit", permission: "system.audit.view", phase: 1, built: true, summary: "Append-only record of sensitive actions." },
     ],
   },
