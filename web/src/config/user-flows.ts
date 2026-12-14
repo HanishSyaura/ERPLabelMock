@@ -204,8 +204,8 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     steps: [
       { id: "machine", title: "Machine", permission: "shopfloor.handheld", keyIn: ["Choose the machine"], result: "Its planned queue and current session." },
       { id: "check-in", title: "Check In", permission: "shopfloor.handheld", keyIn: ["Job Order (planned ones first)"], result: "A session starts; the step is in progress." },
-      { id: "output", title: "Output", permission: "shopfloor.handheld", keyIn: ["Good quantity (add)", "Reject quantity (add) and reason"], result: "Output rows are added." },
-      { id: "check-out", title: "Check Out", permission: "shopfloor.handheld", keyIn: ["Completed, Partial / Pause, Shift End, Machine Change or Machine Breakdown", "Total good / reject this session", "Reason when completing short"], result: "The session ends; the next step can start." },
+      { id: "output", title: "Output", permission: "shopfloor.handheld", keyIn: ["Good quantity (add)", "Waste: type, quantity and defect"], result: "Output rows are added." },
+      { id: "check-out", title: "Check Out", permission: "shopfloor.handheld", keyIn: ["Completed, Partial / Pause, Shift End, Machine Change or Machine Breakdown", "Total good this session, waste not recorded yet", "Reason when completing short"], result: "The session ends; the next step can start." },
     ],
   },
   {
@@ -219,7 +219,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     keywords: ["output", "good", "reject", "hasil", "utilisation", "wip", "progress"],
     steps: [
       { id: "machine", title: "Running machine", permission: "shopfloor.handheld", keyIn: ["Choose a machine with a running Job Order"], result: "Its session and quantities." },
-      { id: "output", title: "Record output", permission: "shopfloor.handheld", keyIn: ["Good quantity", "Reject quantity and reason"], result: "Append-only output rows." },
+      { id: "output", title: "Record output", permission: "shopfloor.handheld", keyIn: ["Good quantity", "Waste: type, quantity and defect"], result: "Append-only output rows." },
       { id: "summary", title: "Output summary", permission: "shopfloor.output.view", keyIn: ["Date range"], result: "Machine-wise and Job Order-wise totals." },
     ],
   },
