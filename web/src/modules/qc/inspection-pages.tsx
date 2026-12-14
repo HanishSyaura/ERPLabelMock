@@ -26,6 +26,7 @@ import {
   type InspectionRow,
   type QcType,
 } from "./api";
+import { NcrDialog } from "./ncr-pages";
 
 const PATH: Record<QcType, string> = { IQC: "/qc/iqc-check-in-out", OQC: "/qc/oqc-check-in-out" };
 const TITLE: Record<QcType, string> = { IQC: "IQC Check In/Check Out", OQC: "OQC Check In/Check Out" };
@@ -313,7 +314,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
   const navigate = useNavigate();
   const toast = useToast();
   const insp = useInspection(id);
-  const [dialog, setDialog] = useState<"dispose" | "reinspect" | null>(null);
+  const [dialog, setDialog] = useState<"dispose" | "reinspect" | "ncr" | null>(null);
   const reinspect = useQcMutation(() => api.post<{ id: string; inspNo: string }>(`/qc/inspections/${id}/reinspect`, {}));
   if (insp.isPending) return <LoadingState />;
   if (insp.error) return <ErrorState error={insp.error} onRetry={() => void insp.refetch()} />;
@@ -328,6 +329,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
         actions={
           <>
             <PrintDocumentButton type={type === "IQC" ? "IQC_REPORT" : "OQC_REPORT"} id={i.id} label="Print report" />
+            {i.result === "FAIL" && can("qc.ncr.manage") && <Button onClick={() => setDialog("ncr")}>Raise NCR</Button>}
             {i.status === "PENDING_DISPOSITION" && can(`qc.${lower}.disposition`) && (
               <Button variant="primary" onClick={() => setDialog("dispose")}>
                 Disposition
@@ -446,6 +448,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
           </ul>
         </Card>
       )}
+      {dialog === "ncr" && <NcrDialog from={{ source: type === "IQC" ? "INCOMING" : "FINAL", qcInspectionId: i.id, label: i.inspNo, workOrder: i.workOrder && { id: i.workOrder.id, label: i.workOrder.woNo } }} onClose={() => setDialog(null)} onDone={(n) => navigate(`/qc/ncr/${n}`)} />}
       {dialog === "dispose" && <DispositionDialog i={i} onClose={() => setDialog(null)} />}
     </>
   );

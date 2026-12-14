@@ -26,7 +26,7 @@ architecture to preserve):
 | 3 – Planning | Production Job Order, Job Order, Daily Job Information, MRS, MRS Additional Issued, Production Order Complete Utility, Machine, Machine Category, Process | **Done** – all menu pages built; Pre-Plan removed on 2026-11-23 at the user's request (see "Phase 3 / 4 completion delivered") |
 | 4 – Shopfloor | Routine masters, Machine Output Control, WIP Check In/Out, MRS Return/Reject, Scrap, handheld scanning UI | **Done** – all seven menu pages built; material movements are desktop screens for now (handheld screens for them not built) |
 | 5 – QC | IQC, OQC, inspection templates, Shipping Label, Defect Master | **Done** (2026-11-23) – built on the assumptions under C |
-| 6 – Integration & Reporting | Dashboards and reports from transaction data | – |
+| 6 – Integration & Reporting | Dashboards and reports from transaction data | Reports and Traceability delivered 2026-12-14; integration open |
 | 7 – Testing & Optimisation | UAT, scanner/device testing, performance | – |
 
 ## Phase 1 delivered
@@ -270,6 +270,46 @@ revision + one BOM (component) revision + routing + tooling references.
 - Corrections of a wrong movement: not built yet (append-only means a reversing movement type is needed).
 - Auto schedule and supervisor authorisations (2026-12-08): with partial transfer the next step is planned from the previous step's first output (no minimum transfer quantity is defined) and ends no earlier than it. With split production at most one machine is added, when that finishes the step earlier. Extra authorised quantity is allowed but not planned.
 - Delivery on time (2026-12-08): the required date means ready by the end of that day. QC and packing time is one figure for all jobs, entered in Auto schedule (default 0 h); transport is not included. One die record = one physical die; an authorised split assumes a second one. Priority goes before the required date. A broken machine is planned from the repair time maintenance enters; without one, or once it has passed, it is not used until released (maintenance / offline set by hand has no such time). A step must be out of material risk 24 h before it starts; 15 minutes behind the plan counts as behind.
+
+## Printing floor control delivered (2026-12-14)
+
+Chosen from a 21-module feature list for coloured label printing: what was
+missing and can work without another system.
+
+- **Machine stops** (handheld, Machine Output Control › Stops): reason-coded,
+  while the job stays checked in.
+- **In-process inspection**: first article and checks on the running machine,
+  with ΔE readings; optional per process as a condition for good output.
+- **NCR / CAPA**, including customer complaints.
+- **Machine maintenance**: plans and work orders.
+- **Print Tooling Master**: plates, cylinders, screens, anilox rollers, with the
+  pre-press check and their state on the Job Order page.
+- **Ink batches**: components and lots, readings, issue / return / scrap, balance.
+- **Reports** (nine, with CSV) and **Traceability**.
+
+Assumptions to confirm:
+
+- A stop doesn't change the machine status, the schedule or the utilisation on
+  Machine Output Control; the Machine performance report shows running time
+  without stops. No reason codes are shipped.
+- A first article belongs to one route step on one machine and stays valid for
+  later sessions there; the latest one decides. Off for every process until
+  switched on. A breakdown report is never refused for it.
+- A print tool that doesn't fit the Job Order's artwork is shown, not blocked.
+- An ink batch is refused when expired or when its latest reading is above the
+  tolerance; without a reading it only warns. Ink batches don't change the MRS.
+- A maintenance plan is repeated by days, counted from the day it was finished
+  (not by running hours or impressions).
+- An NCR never changes a lot or a Job Order. Who may close it is the permission
+  `qc.ncr.close` (QC Supervisor).
+- MTBF = running hours ÷ breakdowns reported in the period. OEE is not reported:
+  it needs a confirmed standard speed per machine and product.
+
+Not built, waiting for a decision or another system: customer artwork / proof
+approval workflow, colour specification on the Master Card and customer colour
+approval, stock, reservation and receiving (WMS), roll split / merge, setup
+parameters, shift handover, spare part stock, packing / pallet / finished goods
+handover, RFID, e-mail notifications.
 
 ## Business rules that need confirmation
 

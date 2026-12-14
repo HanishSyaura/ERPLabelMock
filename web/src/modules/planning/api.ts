@@ -20,6 +20,7 @@ export interface Process extends ProcessRef {
   description: string | null;
   sequence: number;
   usesDie: boolean;
+  requireFirstArticle: boolean;
   status: RecordStatus;
   /** Reject % that warns / needs a supervisor's approval; null = no limit. */
   rejectWarnPct: string | null;

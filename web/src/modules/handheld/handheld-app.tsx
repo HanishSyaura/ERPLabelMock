@@ -14,6 +14,7 @@ import type { Interruption } from "@/modules/planning/schedule-api";
 import { ModuleBand } from "./handheld-home";
 import { ScanBox } from "./scan-box";
 import { useShopfloorReference, useWasteReady, wastePayload, type WasteDraft } from "@/modules/shopfloor/waste";
+import { useDowntimeReasons, type OpenStop } from "@/modules/shopfloor/downtime";
 import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
 import { WasteEditor } from "./waste-editor";
 
@@ -53,6 +54,9 @@ export interface Dashboard {
     checkInAt: string;
     machineGood: string;
     machineReject: string;
+    /** Standing still with a reason; null = running. */
+    stop: OpenStop | null;
+    firstArticle: { required: boolean; passed: boolean; inspNo: string | null };
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
     process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; rejectLimit: RejectLimit; allowSplit: boolean };
   } | null;
@@ -168,7 +172,7 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+type Panel = { kind: "output" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
 export type Notice = ReturnType<typeof rejectNotice>;
 
 /** Cut queue: stop this job, start the urgent one, continue the stopped one. */
@@ -246,6 +250,7 @@ export function HandheldMachine() {
   }
   if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines, notice) => setPanel({ kind: "result", ok: true, title: "Output saved", lines, notice })} />;
   if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} cut={d.cutQueue.stop} onCancel={() => setPanel(null)} onDone={(title, lines, _type, notice) => setPanel({ kind: "result", ok: true, title, lines, notice })} />;
+  if (panel?.kind === "stop" && cur) return <StopForm session={cur} onCancel={() => setPanel(null)} onDone={() => (setPanel(null), void refresh())} />;
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -291,8 +296,24 @@ export function HandheldMachine() {
           <p className="text-sm text-muted">
             Started {formatDateTime(cur.checkInAt)} by {cur.operator}
           </p>
+          {cur.firstArticle.required && !cur.firstArticle.passed && (
+            <Alert tone="warning">
+              <p>{cur.firstArticle.inspNo ? `First article ${cur.firstArticle.inspNo} failed.` : "Waiting for the first article."} Good output counts after QC passed it; waste can be recorded now.</p>
+              {can("qc.ipqc.inspect") && (
+                <Button size="lg" className="mt-2 w-full" onClick={() => navigate(`/qc/in-process-inspection?session=${cur.sessionId}`)}>
+                  Inspect now
+                </Button>
+              )}
+            </Alert>
+          )}
+          {cur.stop && <StopNotice session={cur} canWork={canWork} onDone={() => void refresh()} />}
           {canWork ? (
             <div className="grid gap-2">
+              {!cur.stop && can("shopfloor.output.record") && (
+                <Button size="xl" icon={<Pause className="size-6" />} onClick={() => setPanel({ kind: "stop" })}>
+                  Machine stopped
+                </Button>
+              )}
               <Button size="xl" icon={<ClipboardList className="size-6" />} onClick={() => setPanel({ kind: "output" })}>
                 Record output
               </Button>
@@ -494,6 +515,56 @@ export function HandheldWorkOrder() {
 // ---------------------------------------------------------------------------
 
 export type Session = NonNullable<Dashboard["current"]>;
+
+/** The machine stands still but the job stays checked in. A broken machine is a breakdown instead. */
+function StopForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: () => void }) {
+  const reasons = useDowntimeReasons();
+  const [remarks, setRemarks] = useState("");
+  const [reasonCodeId, setReason] = useState("");
+  const tx = useTransaction();
+  const save = () => tx.run(`/shopfloor/sessions/${session.sessionId}/downtime`, { reasonCodeId, remarks }, onDone);
+  return (
+    <FormScreen title="Why did the machine stop?" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
+      {reasons.isPending ? <Spinner /> : reasons.error ? <Alert tone="danger">{(reasons.error as Error).message}</Alert> : null}
+      {reasons.data && !reasons.data.length && <Alert tone="info">No stop reasons are set up yet. A supervisor adds them under Master Data › Reason Code.</Alert>}
+      <div className="grid gap-2">
+        {reasons.data?.map((r) => (
+          <button key={r.id} type="button" aria-pressed={reasonCodeId === r.id} onClick={() => setReason(r.id)} className={cn("block w-full rounded-xl border-2 border-edge p-4 text-left text-lg font-semibold", reasonCodeId === r.id ? "bg-primary-soft ring-4 ring-action" : "bg-surface")}>
+            {r.description}
+          </button>
+        ))}
+      </div>
+      <label className="block">
+        <span className="mb-1 block text-base font-semibold">Note</span>
+        <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
+      </label>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!reasonCodeId} onClick={save}>
+        Save stop
+      </TxButton>
+      <TxError tx={tx} onRetry={save} />
+    </FormScreen>
+  );
+}
+
+function StopNotice({ session, canWork, onDone }: { session: Session; canWork: boolean; onDone: () => void }) {
+  const tx = useTransaction();
+  const resume = () => tx.run(`/shopfloor/sessions/${session.sessionId}/resume`, {}, onDone);
+  return (
+    <Alert tone="warning">
+      <p className="text-lg font-bold">Stopped: {session.stop!.reason}</p>
+      <p>
+        Since {formatDateTime(session.stop!.startedAt)}
+        {session.stop!.remarks && `. ${session.stop!.remarks}`}
+      </p>
+      {canWork && (
+        <TxButton tx={tx} size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={resume}>
+          Running again
+        </TxButton>
+      )}
+      <TxError tx={tx} onRetry={resume} />
+    </Alert>
+  );
+}
 
 export function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[], notice: Notice) => void }) {
   const [good, setGood] = useState("");

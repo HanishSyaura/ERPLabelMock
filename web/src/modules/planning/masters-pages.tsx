@@ -74,10 +74,11 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
   const toast = useToast();
   const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "" });
   const [usesDie, setUsesDie] = useState(process?.usesDie ?? false);
+  const [requireFirstArticle, setFirstArticle] = useState(process?.requireFirstArticle ?? false);
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => {
     const { code, ...rest } = form;
-    const payload = { ...rest, sequence: Number(form.sequence) || 0, usesDie, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
+    const payload = { ...rest, sequence: Number(form.sequence) || 0, usesDie, requireFirstArticle, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
     return process ? api.patch(`/planning/processes/${process.id}`, payload) : api.post("/planning/processes", { ...payload, code });
   });
   const submit = (e: FormEvent) => {
@@ -101,6 +102,13 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           <span>
             Uses the die on the Master Card
             <span className="block text-muted">Auto schedule then never plans two Job Orders with the same die at the same time.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" className="mt-1" checked={requireFirstArticle} onChange={(e) => setFirstArticle(e.target.checked)} />
+          <span>
+            Needs a passed first article
+            <span className="block text-muted">Good output counts only after QC passed the first article of the Job Order on that machine. Waste can always be recorded.</span>
           </span>
         </label>
         <fieldset className="grid gap-4 border-t border-line pt-4 sm:col-span-2 sm:grid-cols-2">

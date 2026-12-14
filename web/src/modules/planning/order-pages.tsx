@@ -13,6 +13,7 @@ import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
 import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
+import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
 import { ApproveRejectDialog } from "./approve-reject-dialog";
 import { CorrectOutputDialog } from "./correct-output-dialog";
@@ -511,6 +512,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         </Card>
       </div>
 
+      <WorkOrderToolsCard workOrderId={wo.id} artworkRevision={wo.pjo.artworkRevision} />
       <Tabs
         value={tab}
         onChange={(t) => setParams(t === "route" ? {} : { tab: t }, { replace: true })}

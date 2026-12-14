@@ -17,6 +17,17 @@ export const TEST_PASSWORD = "Test-password-123";
 
 /** Tables wiped before each test (TRUNCATE bypasses the audit DELETE trigger). */
 const TABLES = [
+  "ncr_actions",
+  "ncrs",
+  "colour_readings",
+  "process_inspections",
+  "ink_batch_transactions",
+  "ink_batch_components",
+  "ink_batches",
+  "print_tools",
+  "machine_downtimes",
+  "maintenance_orders",
+  "maintenance_plans",
   "queue_interruptions",
   "schedule_operations",
   "schedule_runs",

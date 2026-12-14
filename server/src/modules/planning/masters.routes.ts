@@ -40,7 +40,7 @@ export function planningMasterRoutes(deps: Deps) {
 
   // ----- Process ---------------------------------------------------------
   const limit = pctIn.nullable().optional();
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional() });
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional() });
   const pct = (v: Process["rejectWarnPct"]) => (v === null ? null : q(v));
   const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct) });
   /** The warning must come before the approval. */

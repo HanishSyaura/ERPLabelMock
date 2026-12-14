@@ -48,7 +48,7 @@ const defectSchema = z.object({
 const inspTemplateSchema = z.object({
   code: code(20, "template code"),
   name: z.string().trim().min(1, "Enter the name").max(80),
-  type: z.enum(["IQC", "OQC"]),
+  type: z.enum(["IQC", "OQC", "IPQC"]),
   partCategoryId: z.uuid().nullable().optional(),
   items: z.array(templateItem).min(1, "Add at least one check").max(40),
 });
@@ -137,19 +137,19 @@ export function qcMasterRoutes(deps: Deps) {
   });
 
   // ----- Inspection templates -----------------------------------------------
-  r.get("/inspection-templates", requireAnyPermission("qc.iqc.view", "qc.oqc.view", "qc.template.manage"), async (req, res) => {
-    const f = query(req, z.object({ type: z.enum(["IQC", "OQC"]).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
+  r.get("/inspection-templates", requireAnyPermission("qc.iqc.view", "qc.oqc.view", "qc.ipqc.view", "qc.template.manage"), async (req, res) => {
+    const f = query(req, z.object({ type: z.enum(["IQC", "OQC", "IPQC"]).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
     const rows = await db.inspectionTemplate.findMany({
       where: { ...(f.type ? { type: f.type } : {}), ...(f.status ? { status: f.status } : {}) },
       orderBy: [{ type: "asc" }, { code: "asc" }],
-      include: { partCategory: { select: { id: true, code: true, name: true } }, _count: { select: { inspections: true } } },
+      include: { partCategory: { select: { id: true, code: true, name: true } }, _count: { select: { inspections: true, processInspections: true } } },
     });
-    res.json(ok(rows.map(({ _count, ...t }) => ({ ...t, inspectionCount: _count.inspections }))));
+    res.json(ok(rows.map(({ _count, ...t }) => ({ ...t, inspectionCount: _count.inspections + _count.processInspections }))));
   });
   r.post("/inspection-templates", requirePermission("qc.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const input = body(req, inspTemplateSchema);
-    if (input.type === "OQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
+    if (input.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
     const row = await db.$transaction(async (tx) => {
       if (await tx.inspectionTemplate.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This template code already exists" }]);
       const t = await tx.inspectionTemplate.create({ data: { ...input, partCategoryId: input.partCategoryId ?? null, createdById: user.id, updatedById: user.id } });
@@ -165,7 +165,7 @@ export function qcMasterRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       const before = await tx.inspectionTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Inspection template");
-      if (before.type === "OQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
+      if (before.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
       const change = diff(before, input);
       if (!change.changed) return before;
       const t = await tx.inspectionTemplate.update({ where: { id }, data: { ...input, updatedById: user.id } });

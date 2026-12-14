@@ -1,4 +1,5 @@
 import type { Deps } from "../../deps";
+import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { hasPermission, type AuthUser } from "../../middleware/context";
 import { deliveryCheck } from "../planning/delivery.service";
 import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
@@ -77,5 +78,16 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
       if (!out.some((a) => a.key === `pjo-nojobs-${o.id}`))
         add({ key: `pjo-missing-${o.id}`, area: "ORDERS", severity: "medium", type: "Quantity without a Job Order", record: o.pjoNo, reason: `${Number(o.missing).toLocaleString("en-US")} ${o.uom}${o.released ? "" : ", order not released"}${o.requiredDate ? `, required ${o.requiredDate}` : ""}. The schedule can't see it.`, role: "Production Planner", action: o.released ? "Create the Job Order" : "Release the order", path: `/planning/production-job-order/${o.id}` });
   }
+  const today = dateColumn(dayKey(deps.now()));
+  if (can("shopfloor.maintenance.view")) {
+    const open = { status: { in: ["OPEN" as const, "IN_PROGRESS" as const] } };
+    for (const p of await db.maintenancePlan.findMany({ where: { status: "ACTIVE", nextDueDate: { lte: today }, orders: { none: open } }, include: { machine: { select: { code: true } } } }))
+      out.push({ key: `pm-${p.id}-${dateColumnKey(p.nextDueDate)}`, area: "MACHINES", severity: p.nextDueDate < today ? "high" : "medium", type: "Maintenance due", record: p.machine.code, reason: `${p.title}, due ${dateColumnKey(p.nextDueDate)}.`, at: p.nextDueDate, role: "Maintenance", action: "Create the work order", path: "/shopfloor/maintenance?tab=plans" });
+    for (const o of await db.maintenanceOrder.findMany({ where: { ...open, dueDate: { lt: today } }, include: { machine: { select: { code: true } } } }))
+      out.push({ key: `mwo-${o.id}`, area: "MACHINES", severity: "medium", type: "Maintenance overdue", record: o.orderNo, reason: `${o.machine.code}: ${o.title}, due ${dateColumnKey(o.dueDate)}.`, at: o.dueDate, role: "Maintenance", action: "Open the work order", path: `/shopfloor/maintenance?order=${o.id}` });
+  }
+  if (can("qc.ncr.view"))
+    for (const a of await db.ncrAction.findMany({ where: { completedAt: null, dueDate: { lt: today }, ncr: { status: "ACTION" } }, include: { ncr: { select: { id: true, ncrNo: true } } } }))
+      out.push({ key: `ncr-${a.id}`, area: "QUALITY", severity: "medium", type: "NCR action overdue", record: a.ncr.ncrNo, reason: `${a.description.slice(0, 120)}, due ${dateColumnKey(a.dueDate)}.`, at: a.dueDate, role: "QC Supervisor", action: "Open the NCR", path: `/qc/ncr/${a.ncr.id}` });
   return out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
 }

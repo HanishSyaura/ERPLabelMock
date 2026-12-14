@@ -13,6 +13,13 @@ import { productRoutes } from "./modules/bom/product.routes";
 import { bomFileRoutes } from "./modules/bom/files.routes";
 import { materialRoutes } from "./modules/bom/materials.routes";
 import { colourStandardRoutes } from "./modules/masterdata/colour-standards.routes";
+import { printToolRoutes } from "./modules/masterdata/print-tools.routes";
+import { inkRoutes } from "./modules/planning/ink.routes";
+import { ncrRoutes } from "./modules/qc/ncr.routes";
+import { processInspectionRoutes } from "./modules/qc/process-inspection.routes";
+import { reportRoutes } from "./modules/reports/reports.routes";
+import { downtimeRoutes } from "./modules/shopfloor/downtime.routes";
+import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
 import { partTaxonomyRoutes } from "./modules/masterdata/parts.routes";
 import { qcMasterRoutes } from "./modules/qc/masters.routes";
@@ -90,6 +97,7 @@ export function createApp(deps: Deps) {
     ["/materials", materialRoutes(deps)],
     ["/parts", partTaxonomyRoutes(deps)],
     ["/die-cuts", dieCutRoutes(deps)],
+    ["/print-tools", printToolRoutes(deps)],
     ["/colour-standards", colourStandardRoutes(deps)],
     ["/products", productRoutes(deps)],
     ["/planning", planningMasterRoutes(deps)],
@@ -100,10 +108,16 @@ export function createApp(deps: Deps) {
     ["/material", materialMovementRoutes(deps)],
     ["/shopfloor", routineRoutes(deps)],
     ["/shopfloor", shopfloorRoutes(deps)],
+    ["/shopfloor", downtimeRoutes(deps)],
+    ["/maintenance", maintenanceRoutes(deps)],
+    ["/ink", inkRoutes(deps)],
+    ["/qc/process-inspections", processInspectionRoutes(deps)],
+    ["/qc/ncrs", ncrRoutes(deps)],
     ["/qc", qcMasterRoutes(deps)],
     ["/qc", qcRoutes(deps)],
     ["/documents", documentRoutes(deps)],
     ["/dashboard", dashboardRoutes(deps)],
+    ["/reports", reportRoutes(deps)],
   ];
   for (const [path, router] of FEATURE_ROUTES) api.use(path, router);
 

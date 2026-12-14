@@ -12,8 +12,10 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { ChangeMachineDialog, type MovableStep } from "@/modules/planning/order-dialogs";
 import { useMachines, usePlanningMutation, type MachineStatus } from "@/modules/planning/api";
+import { DowntimeList, type OpenStop } from "./downtime";
 
 export interface BoardMachine {
+  stop: OpenStop | null;
   id: string;
   code: string;
   name: string;
@@ -65,7 +67,7 @@ const minutes = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h $
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
-type Tab = "board" | "output" | "utilization" | "breakdowns" | "changes" | "history";
+type Tab = "board" | "output" | "utilization" | "stops" | "breakdowns" | "changes" | "history";
 
 /** Shopfloor › Machine Output Control: consolidated monitoring for supervisors and planners. */
 export function MachineOutputControlPage() {
@@ -76,7 +78,7 @@ export function MachineOutputControlPage() {
   const history = can("shopfloor.wip.view");
   // Everybody on the floor may request a machine change, so operators get that tab too.
   const changes = monitor || can("shopfloor.machine.change");
-  const allowed: Tab[] = [...(monitor ? (["board", "output", "utilization", "breakdowns"] as const) : []), ...(changes ? (["changes"] as const) : []), ...(history ? (["history"] as const) : [])];
+  const allowed: Tab[] = [...(monitor ? (["board", "output", "utilization", "stops", "breakdowns"] as const) : []), ...(changes ? (["changes"] as const) : []), ...(history ? (["history"] as const) : [])];
   const asked = params.get("tab") as Tab;
   const tab = allowed.includes(asked) ? asked : allowed[0]!;
   const summary = useQuery({
@@ -121,6 +123,7 @@ export function MachineOutputControlPage() {
                 { id: "board" as const, label: "Machines" },
                 { id: "output" as const, label: "Output" },
                 { id: "utilization" as const, label: "Utilisation & downtime" },
+                { id: "stops" as const, label: "Stops" },
                 { id: "breakdowns" as const, label: `Breakdowns${s?.openBreakdowns ? ` (${s.openBreakdowns} open)` : ""}` },
               ]
             : []),
@@ -131,6 +134,7 @@ export function MachineOutputControlPage() {
       {tab === "board" && <MachineBoard />}
       {tab === "output" && <OutputSummary />}
       {tab === "utilization" && <Utilization />}
+      {tab === "stops" && <DowntimeList />}
       {tab === "breakdowns" && <Breakdowns />}
       {tab === "changes" && <MachineChanges />}
       {tab === "history" && <CheckInOutHistory />}
@@ -174,6 +178,11 @@ function MachineBoard() {
                   <p className="text-xs text-muted">
                     {m.session.operator}, since {formatDateTime(m.session.checkInAt)}
                   </p>
+                  {m.stop && (
+                    <p className="text-xs font-medium text-warning">
+                      Stopped since {formatDateTime(m.stop.startedAt)}: {m.stop.reason}
+                    </p>
+                  )}
                   <p className="text-xs">
                     This machine: <span className="font-semibold tabular-nums">{formatQty(m.session.machineGood)}</span> good / {formatQty(m.session.machineReject)} reject
                   </p>

@@ -5,6 +5,8 @@ import { api, qs } from "@/lib/api";
 /** Phase 5 QC: Defect Master, inspection / label templates, IQC, OQC, shipping labels. */
 
 export type QcType = "IQC" | "OQC";
+/** IPQC = first article and in-process checks; has templates but no lot. */
+export type TemplateType = QcType | "IPQC";
 export type QcStatus = "IN_INSPECTION" | "PASSED" | "PENDING_DISPOSITION" | "ACCEPTED" | "REJECTED" | "REWORK" | "RETURNED";
 export type Disposition = "USE_AS_IS" | "REJECT" | "REWORK" | "RETURN_TO_SUPPLIER";
 export type Severity = "MINOR" | "MAJOR" | "CRITICAL";
@@ -54,7 +56,7 @@ export interface InspectionTemplate {
   id: string;
   code: string;
   name: string;
-  type: QcType;
+  type: TemplateType;
   partCategoryId: string | null;
   partCategory: { id: string; code: string; name: string } | null;
   items: TemplateItem[];
@@ -178,7 +180,7 @@ export interface LabelSummary {
 }
 
 export const useDefects = (p: { status?: string; type?: QcType } = {}) => useQuery({ queryKey: ["qc", "defects", p], queryFn: () => api.get<DefectCode[]>(`/qc/defects${qs(p)}`) });
-export const useInspectionTemplates = (p: { type?: QcType; status?: string } = {}) =>
+export const useInspectionTemplates = (p: { type?: TemplateType; status?: string } = {}) =>
   useQuery({ queryKey: ["qc", "inspection-templates", p], queryFn: () => api.get<InspectionTemplate[]>(`/qc/inspection-templates${qs(p)}`) });
 export const useLabelTemplates = (p: { status?: string; type?: LabelType } = {}) => useQuery({ queryKey: ["qc", "label-templates", p], queryFn: () => api.get<LabelTemplate[]>(`/qc/label-templates${qs(p)}`) });
 export const useInspections = (type: QcType, p: { page: number; pageSize?: number; q?: string; view: string }) =>

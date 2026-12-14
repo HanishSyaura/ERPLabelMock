@@ -7,6 +7,7 @@ import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { checkStatedReject, prepareWaste, wasteAudit, type PreparedWaste, type WasteLine } from "./waste";
 import { rejectHold, rejectView } from "./reject-limit";
+import { firstArticleState } from "../qc/process-inspection.service";
 import { closeRequested, cutQueueBlocker, markResumed, markStopped, openInterruptions, retarget } from "./cut-queue.service";
 import { lockedElsewhere, plannedMachines, stepCategoryId } from "./machine-lock";
 import { BLOCKED_MACHINE, checkAddition, processQuantities, recomputeMachine, recomputeProcess, recomputeWorkOrder, setMachineStatus, WORKABLE_WO } from "./state";
@@ -261,7 +262,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
 // Output
 // ---------------------------------------------------------------------------
 
-async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
+export async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
   const s0 = await tx.productionSession.findUnique({ where: { id: sessionId } });
   if (!s0) throw errors.notFound("Production session");
   const machine = await lockMachine(tx, s0.machineId);
@@ -292,6 +293,11 @@ async function addOutput(
   now: Date,
 ) {
   if (good.isZero() && !waste.length) return;
+  // A breakdown report is never refused: the machine has to be blocked.
+  if (!good.isZero() && kind !== "BREAKDOWN") {
+    const fa = await firstArticleState(tx, ctx.step, ctx.session.machineId);
+    if (!fa.passed) throw errors.rule("FIRST_ARTICLE_REQUIRED", fa.inspNo ? `First article ${fa.inspNo} failed. ${fa.process} needs a passed first article before good output counts; record setup waste meanwhile.` : `${fa.process} needs a passed first article before good output counts; record setup waste meanwhile.`);
+  }
   const output = await tx.productionOutput.create({
     data: {
       sessionId: ctx.session.id,
@@ -402,6 +408,9 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
     where: { id: session.id },
     data: { status: SESSION_STATUS_FOR[input.type], checkOutType: input.type, checkOutAt: now, remarks: input.remarks?.trim() || null, checkOutDeviceId: a.ctx.deviceId, checkOutById: a.user.id },
   });
+
+  // A stop can't outlive its session.
+  await tx.machineDowntime.updateMany({ where: { sessionId: session.id, endedAt: null }, data: { endedAt: now, endedById: a.user.id, endedByCheckOut: true } });
 
   if (input.type === "COMPLETED") {
     await tx.workOrderProcess.update({ where: { id: step.id }, data: { status: "COMPLETED", completedAt: now, completedById: a.user.id, completionNote: input.remarks?.trim() || null } });

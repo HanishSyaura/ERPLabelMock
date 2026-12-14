@@ -7,9 +7,10 @@ const CATEGORIES: { id: ReasonCategory; label: string; hint: string }[] = [
   { id: "ADDITIONAL_ISSUE", label: "Additional issue", hint: "Why more material was issued than the MRS requested." },
   { id: "REJECT", label: "Material reject", hint: "Why issued material was rejected (damage, defects)." },
   { id: "SCRAP", label: "Scrap", hint: "Why material was scrapped during production." },
+  { id: "DOWNTIME", label: "Machine stop", hint: "Why a machine stands still while its job stays checked in, e.g. waiting for ink or a plate change. Breakdowns are reported separately." },
 ];
 
-/** Master Data › Reason Code: one place for the reasons every material movement uses. */
+/** Master Data › Reason Code: one place for the reasons material movements and machine stops use. */
 export function ReasonCodePage() {
   const [params, setParams] = useSearchParams();
   const category = CATEGORIES.find((c) => c.id === params.get("category"))?.id ?? "ADDITIONAL_ISSUE";
@@ -17,7 +18,7 @@ export function ReasonCodePage() {
     <>
       <PageHeader
         title="Reason Code"
-        description="Reasons people choose when material is issued extra, rejected or scrapped."
+        description="Reasons people choose when material is issued extra, rejected or scrapped, or a machine stops."
         crumbs={[{ label: "Master Data" }, { label: "Reason Code" }]}
       />
       <Tabs tabs={CATEGORIES.map((c) => ({ id: c.id, label: c.label }))} value={category} onChange={(id) => setParams({ category: id })} />

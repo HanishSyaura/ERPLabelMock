@@ -90,6 +90,20 @@ const DefectMasterPage = lazyNamed(qcMasters, "DefectMasterPage");
 const InspectionTemplatePage = lazyNamed(qcMasters, "InspectionTemplatePage");
 const ShippingLabelPage = lazyNamed(() => import("@/modules/qc/label-pages"), "ShippingLabelPage");
 const DieCutPage = lazyNamed(() => import("@/modules/master-data/die-cut-page"), "DieCutPage");
+const PrintToolPage = lazyNamed(() => import("@/modules/master-data/print-tool-page"), "PrintToolPage");
+const inkPages = () => import("@/modules/planning/ink-pages");
+const InkBatchPage = lazyNamed(inkPages, "InkBatchPage");
+const InkBatchDetailPage = lazyNamed(inkPages, "InkBatchDetailPage");
+const MaintenancePage = lazyNamed(() => import("@/modules/shopfloor/maintenance-page"), "MaintenancePage");
+const ipqcPages = () => import("@/modules/qc/process-inspection-pages");
+const ProcessInspectionPage = lazyNamed(ipqcPages, "ProcessInspectionPage");
+const ProcessInspectionDetailPage = lazyNamed(ipqcPages, "ProcessInspectionDetailPage");
+const ncrPages = () => import("@/modules/qc/ncr-pages");
+const NcrListPage = lazyNamed(ncrPages, "NcrListPage");
+const NcrDetailPage = lazyNamed(ncrPages, "NcrDetailPage");
+const reportPages = () => import("@/modules/reports/report-pages");
+const ReportsPage = lazyNamed(reportPages, "ReportsPage");
+const TraceabilityPage = lazyNamed(reportPages, "TraceabilityPage");
 const colourPages = () => import("@/modules/master-data/colour-standard-pages");
 const ColourStandardListPage = lazyNamed(colourPages, "ColourStandardListPage");
 const ColourStandardDetailPage = lazyNamed(colourPages, "ColourStandardDetailPage");
@@ -125,6 +139,13 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   process: ProcessPage,
   "routine-master": RoutineMasterPage,
   "machine-output-control": MachineOutputControlPage,
+  "print-tool-master": PrintToolPage,
+  "ink-batch": InkBatchPage,
+  "machine-maintenance": MaintenancePage,
+  "in-process-inspection": ProcessInspectionPage,
+  ncr: NcrListPage,
+  reports: ReportsPage,
+  traceability: TraceabilityPage,
   users: UsersPage,
   roles: RolesPage,
   audit: AuditPage,
@@ -153,6 +174,9 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/planning/production-order-complete-utility/:id", "planning.pjo.view", CompletionDetailPage],
   ["/qc/iqc-check-in-out/:id", "qc.iqc.view", IqcDetailPage],
   ["/qc/oqc-check-in-out/:id", "qc.oqc.view", OqcDetailPage],
+  ["/qc/in-process-inspection/:id", "qc.ipqc.view", ProcessInspectionDetailPage],
+  ["/qc/ncr/:id", "qc.ncr.view", NcrDetailPage],
+  ["/planning/ink-batch/:id", "planning.ink.view", InkBatchDetailPage],
   ["/system/roles/:id", "system.roles.view", RoleDetailPage],
 ];
 

@@ -129,6 +129,21 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail)
 
 Triggers: `material_transactions` reject UPDATE / DELETE; `material_requisitions` and `mrs_lines` reject DELETE. Tests assert the line totals and the transaction rows agree.
 
+## Printing floor control (2026-12-14)
+
+| Table | Holds |
+|---|---|
+| `machine_downtimes` | Stop of a running session with its reason code; `ended_at` null = standing still now (one per machine) |
+| `process_inspections` | First article / in-process inspection with its checks (JSON) and result; append-only |
+| `colour_readings` | L*a*b* reading, ΔE and tolerance against one colour standard **revision**; belongs to an inspection or an ink batch; append-only |
+| `ncrs`, `ncr_actions` | Non-conformance with root cause; corrective / preventive actions with owner and due date |
+| `print_tools` | Plate, cylinder, screen or anilox; artwork and colour revision it was made from; pre-press check |
+| `ink_batches`, `ink_batch_components`, `ink_batch_transactions` | Batch with balance; parts and lots; issue / return / scrap. Components and transactions append-only |
+| `maintenance_plans`, `maintenance_orders` | Repeated service per machine; work order with a copy of the checklist |
+
+`processes.require_first_article` switches the first article rule on.
+`inspection_templates.type` has its own enum (IQC, OQC, IPQC); lots stay IQC / OQC.
+
 ## Planned tables by phase
 
 Final design is fixed per phase once the open questions in

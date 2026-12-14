@@ -116,7 +116,7 @@ export function MaintenanceFlow({ flow }: { flow: SystemFlow }) {
   const explicit = p.get("step");
   const step = !machineId || explicit === "machine" ? "machine" : explicit === "reschedule" ? "reschedule" : down ? "available" : "maintenance";
   const pick = () => p.set({ step: "machine" });
-  const board: BoardMachine | null = d ? { ...d.machine, openBreakdown: d.openBreakdown, session: null } : null;
+  const board: BoardMachine | null = d ? { ...d.machine, stop: null, openBreakdown: d.openBreakdown, session: null } : null;
 
   return (
     <FlowShell flow={flow} current={step} finished={step === "reschedule" && !!d && !down && run.data?.status === "APPLIED"} onSelect={(s) => (s === "machine" || s === "reschedule") && p.set({ step: s })} locked={(s) => s !== "machine" && s !== "reschedule"}>

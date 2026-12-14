@@ -8,7 +8,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { usePartCategories } from "@/modules/master-data/api";
-import { DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type DefectCategory, type DefectCode, type InspectionTemplate, type QcType, type Severity, type TemplateItem } from "./api";
+import { DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type DefectCategory, type DefectCode, type InspectionTemplate, type Severity, type TemplateItem, type TemplateType } from "./api";
 
 function Toggle({ what, code, status, path, onClose }: { what: string; code: string; status: string; path: string; onClose: () => void }) {
   const toast = useToast();
@@ -190,7 +190,7 @@ export function InspectionTemplatePage() {
     { key: "code", header: "Code", cell: (t) => <span className="font-medium">{t.code}</span> },
     { key: "name", header: "Template", cell: (t) => t.name },
     { key: "type", header: "Type", cell: (t) => <Badge tone={t.type === "IQC" ? "info" : "primary"}>{t.type}</Badge> },
-    { key: "for", header: "Default for", hideOnMobile: true, cell: (t) => (t.type === "IQC" ? (t.partCategory?.name ?? "—") : "All OQC") },
+    { key: "for", header: "Default for", hideOnMobile: true, cell: (t) => (t.type === "IQC" ? (t.partCategory?.name ?? "—") : t.type === "OQC" ? "All OQC" : "—") },
     { key: "items", header: "Checks", cell: (t) => <span className="tabular-nums">{t.items.length}</span> },
     { key: "used", header: "Inspections", hideOnMobile: true, cell: (t) => <span className="tabular-nums">{t.inspectionCount}</span> },
     { key: "status", header: "Status", cell: (t) => <StatusBadge kind="record" value={t.status} /> },
@@ -232,7 +232,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
   const toast = useToast();
   const categories = usePartCategories("ACTIVE");
   const { field, handle } = useFormError();
-  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as QcType), partCategoryId: template?.partCategoryId ?? "" });
+  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as TemplateType), partCategoryId: template?.partCategoryId ?? "" });
   const [items, setItems] = useState<TemplateItem[]>(template?.items.length ? template.items : [blankItem()]);
   const setItem = (i: number, patch: Partial<TemplateItem>) => setItems((list) => list.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const move = (i: number, d: -1 | 1) => setItems((list) => {
@@ -274,9 +274,10 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
           <Field label="Name" required error={field("name")}>{(p) => <Input {...p} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}</Field>
           <Field label="Type" required error={field("type")} hint={template ? "The type can't be changed." : undefined}>
             {(p) => (
-              <Select {...p} value={form.type} disabled={!!template} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as QcType }))}>
+              <Select {...p} value={form.type} disabled={!!template} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as TemplateType }))}>
                 <option value="IQC">IQC – incoming material</option>
                 <option value="OQC">OQC – finished labels</option>
+                <option value="IPQC">IPQC – first article and in-process</option>
               </Select>
             )}
           </Field>

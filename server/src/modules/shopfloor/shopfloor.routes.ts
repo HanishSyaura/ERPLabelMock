@@ -14,6 +14,8 @@ import { cutSpans, spanMinutes, workingSpans, type Span } from "../planning/cale
 import { machinePlan, workedTime } from "../planning/schedule.service";
 import { plannedMachines } from "./machine-lock";
 import { machineCutQueue, openInterruptions } from "./cut-queue.service";
+import { openStops } from "./downtime.service";
+import { firstArticleState } from "../qc/process-inspection.service";
 import * as svc from "./session.service";
 import { BLOCKED_MACHINE, processQuantities, STANDING, WORKABLE_WO } from "./state";
 import { WASTE_TYPES, wasteLines } from "./waste";
@@ -126,6 +128,9 @@ export function shopfloorRoutes(deps: Deps) {
         machineGood: q(session.goodQty),
         machineReject: q(session.rejectQty),
         availableAtStart: q(session.availableAtStart),
+        /** The machine stands still with a reason (not a breakdown). */
+        stop: (await openStops(db, id)).get(id) ?? null,
+        firstArticle: await firstArticleState(db, await db.workOrderProcess.findUniqueOrThrow({ where: { id: session.woProcessId } }), id),
         workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: wo.quantity, uom: wo.uom, pjo: wo.pjo },
         process: { id: step.id, name: step.process.name, seq: step.seq, routeLength: wo.processes.length, quantities: step.quantities, rejectLimit: step.rejectLimit, allowSplit: step.allowSplit },
       };
@@ -317,6 +322,7 @@ export function shopfloorRoutes(deps: Deps) {
       include: { workOrder: { select: { woNo: true, quantity: true, uom: true } }, woProcess: { include: { process: { select: { name: true } } } } },
     });
     const breakdowns = await db.machineBreakdown.findMany({ where: { status: { not: "RESOLVED" } } });
+    const stops = await openStops(db);
     const names = await userNames(sessions.map((s) => s.operatorId));
     res.json(
       ok(
@@ -330,6 +336,7 @@ export function shopfloorRoutes(deps: Deps) {
             category: m.category,
             status: m.status,
             statusChangedAt: m.statusChangedAt,
+            stop: stops.get(m.id) ?? null,
             openBreakdown: b ? { id: b.id, breakdownNo: b.breakdownNo, reason: b.reason, status: b.status, reportedAt: b.reportedAt } : null,
             session: s
               ? {

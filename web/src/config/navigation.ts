@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Boxes,
   ClipboardCheck,
   Database,
@@ -77,15 +78,16 @@ export const NAV_MODULES: NavModule[] = [
     pages: [
       { id: "material-requisition-sheet", label: "Material Requisition Sheet", path: "/planning/material-requisition-sheet", permission: "planning.mrs.view", phase: 3, built: true, summary: "Material issued to production jobs, with lot / roll references and balances." },
       { id: "material-movement", label: "Material Movement", path: "/planning/material-movement", permission: "planning.mrs.view", anyPermission: ["planning.mrs.view", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"], phase: 3, built: true, summary: "MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material in one register (tabs)." },
+      { id: "ink-batch", label: "Ink Batch", path: "/planning/ink-batch", permission: "planning.ink.view", phase: 5, built: true, summary: "Mixed ink with its components and lots, ΔE against the colour standard, and the Job Orders it went to." },
     ],
   },
   {
     id: "shopfloor",
     label: "Shopfloor",
     icon: Factory,
-    single: true,
     pages: [
       { id: "machine-output-control", label: "Machine Output Control", path: "/shopfloor/machine-output-control", permission: "shopfloor.output.view", anyPermission: ["shopfloor.output.view", "shopfloor.wip.view", "shopfloor.machine.change"], phase: 4, built: true, summary: "Machine dashboards, machine-wise / Job Order-wise output, utilisation, breakdowns, machine changes and the WIP Check In / Check Out history (tab)." },
+      { id: "machine-maintenance", label: "Machine Maintenance", path: "/shopfloor/maintenance", permission: "shopfloor.maintenance.view", phase: 4, built: true, summary: "Maintenance plans per machine and their work orders; a machine can be taken out of production while it is worked on." },
     ],
   },
   {
@@ -96,6 +98,18 @@ export const NAV_MODULES: NavModule[] = [
       { id: "iqc-check-in-out", label: "IQC Check In/Check Out", path: "/qc/iqc-check-in-out", permission: "qc.iqc.view", phase: 5, built: true, summary: "Incoming part lots on QC hold, inspected with templates and defects, released or held for a disposition." },
       { id: "oqc-check-in-out", label: "OQC Check In/Check Out", path: "/qc/oqc-check-in-out", permission: "qc.oqc.view", phase: 5, built: true, summary: "Finished output inspection, sampling or full, with dispositions and reinspection after rework." },
       { id: "shipping-label", label: "Shipping Label", path: "/qc/shipping-label", permission: "qc.label.view", phase: 5, built: true, summary: "Carton labels from released OQC lots: print, audited reprint and void." },
+      { id: "in-process-inspection", label: "In-Process Inspection", path: "/qc/in-process-inspection", permission: "qc.ipqc.view", phase: 5, built: true, summary: "First article and checks on the running machine, with colour readings against the standard." },
+      { id: "ncr", label: "NCR / CAPA", path: "/qc/ncr", permission: "qc.ncr.view", phase: 5, built: true, summary: "Non-conformances and customer complaints with root cause and corrective / preventive actions." },
+    ],
+  },
+  {
+    id: "reports",
+    label: "Reports",
+    icon: BarChart3,
+    supporting: true,
+    pages: [
+      { id: "reports", label: "Reports", path: "/reports", permission: "reports.view", phase: 6, built: true, summary: "Output, Job Order achievement, machine performance, downtime, reject causes, material, ink and WIP ageing, with CSV." },
+      { id: "traceability", label: "Traceability", path: "/reports/traceability", permission: "reports.view", phase: 6, built: true, summary: "Material lot, ink batch or shipping label to its Job Orders, and back." },
     ],
   },
   {
@@ -108,6 +122,7 @@ export const NAV_MODULES: NavModule[] = [
       { id: "part-group-master", label: "Part Group Master", group: "Part Master", tab: "Groups", path: "/master-data/part-group-master", permission: "bom.view", phase: 2, built: true, summary: "Groups inside a part category, e.g. PP white gloss under Label stock." },
       { id: "part-category-master", label: "Part Category Master", group: "Part Master", tab: "Categories", path: "/master-data/part-category-master", permission: "bom.view", phase: 2, built: true, summary: "Part categories and their kind, which decides the specification fields." },
       { id: "die-cut-master", label: "Die Cut Master", path: "/master-data/die-cut-master", permission: "planning.master.view", phase: 3, built: true, summary: "Cutting dies: label size and shape, across × around, rotary repeat, condition and location." },
+      { id: "print-tool-master", label: "Print Tooling Master", path: "/master-data/print-tool-master", permission: "planning.master.view", phase: 3, built: true, summary: "Plates, cylinders, screens and anilox rollers, checked against the artwork they were made from." },
       { id: "process", label: "Process", group: "Process & Routine", tab: "Process", path: "/master-data/process", permission: "planning.master.view", phase: 3, built: true, summary: "Process master (printing, lamination, die cutting, slitting...)." },
       { id: "routine-master", label: "Routine Master", group: "Process & Routine", tab: "Routine Master", path: "/master-data/routine-master", permission: "shopfloor.routine.view", phase: 4, built: true, summary: "Standard process routes. Each product's Master Card picks its routine from here." },
       { id: "machine", label: "Machine", group: "Machine", tab: "Machines", path: "/master-data/machine", permission: "planning.master.view", phase: 3, built: true, summary: "Machine master, speeds & setup per process." },
@@ -116,7 +131,7 @@ export const NAV_MODULES: NavModule[] = [
       { id: "shift-calendar", label: "Shift Calendar", path: "/master-data/shift-calendar", permission: "planning.master.view", phase: 3, built: true, summary: "Plant shifts, holidays and overtime days: the working time auto scheduling plans in." },
       { id: "defect-master", label: "Defect Master", group: "QC & Reason Codes", tab: "Defect Master", path: "/master-data/defect-master", permission: "qc.defect.view", phase: 5, built: true, summary: "Central defect codes shared by Shopfloor and QC." },
       { id: "inspection-template", label: "Inspection Template", group: "QC & Reason Codes", tab: "Inspection Template", path: "/master-data/inspection-template", permission: "qc.iqc.view", phase: 5, built: true, summary: "IQC / OQC checks: pass / fail and measurements with limits; IQC defaults per part category." },
-      { id: "reason-code", label: "Reason Code", group: "QC & Reason Codes", tab: "Reason Code", path: "/master-data/reason-code", permission: "planning.mrs.view", phase: 3, built: true, summary: "Reasons for additional issue, material reject and scrap." },
+      { id: "reason-code", label: "Reason Code", group: "QC & Reason Codes", tab: "Reason Code", path: "/master-data/reason-code", permission: "planning.mrs.view", phase: 3, built: true, summary: "Reasons for additional issue, material reject, scrap and machine stops." },
       { id: "colour-standard-master", label: "Colour Standard Master", group: "QC & Reason Codes", tab: "Colour Standards", path: "/master-data/colour-standard-master", permission: "qc.colour.view", phase: 5, built: true, summary: "Agreed colours: L*a*b* target, measurement conditions, substrate and ΔE2000 tolerance." },
     ],
   },

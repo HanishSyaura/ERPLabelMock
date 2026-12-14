@@ -40,14 +40,14 @@ const coordinate = (min: number, max: number, label: string) =>
     }
     return n === 0 ? 0 : n;
   });
-const lab = { labL: coordinate(0, 100, "L*"), labA: coordinate(-128, 127, "a*"), labB: coordinate(-128, 127, "b*") };
+export const labShape = { labL: coordinate(0, 100, "L*"), labA: coordinate(-128, 127, "a*"), labB: coordinate(-128, 127, "b*") };
 
 /** Optional choice; "" = not recorded. */
 const choice = <const T extends readonly [string, ...string[]]>(values: T, message: string) =>
   z.preprocess((v) => (v === "" || v === undefined ? null : v), z.enum(values, { message }).nullable());
 
 const targetShape = {
-  ...lab,
+  ...labShape,
   tolerance: z
     .union([z.number(), z.string(), z.null()])
     .optional()
@@ -166,7 +166,7 @@ export function colourStandardRoutes(deps: Deps) {
   /** ΔE2000 of a reading against one revision (default: the current one). Nothing is stored. */
   r.get("/:id/compare", VIEW, async (req, res) => {
     const { id } = params(req, idParam);
-    const f = query(req, z.object({ ...lab, revisionNo: z.coerce.number().int().min(1).optional() }));
+    const f = query(req, z.object({ ...labShape, revisionNo: z.coerce.number().int().min(1).optional() }));
     const s = await db.colourStandard.findUnique({ where: { id }, include: { revisions: { orderBy: { revisionNo: "desc" }, take: 1, ...(f.revisionNo ? { where: { revisionNo: f.revisionNo } } : {}) } } });
     if (!s?.revisions[0]) throw errors.notFound("Colour standard revision");
     const v = s.revisions[0];

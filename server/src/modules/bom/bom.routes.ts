@@ -208,6 +208,7 @@ export function bomRoutes(deps: Deps) {
     res.json(
       ok(
         revs.map((r) => ({
+          id: r.id,
           revisionNo: r.revisionNo,
           labelDescription: r.labelDescription,
           changeType: r.changeType,

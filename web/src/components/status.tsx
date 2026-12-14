@@ -77,6 +77,18 @@ const MAPS = {
     REWORK: ["Sent to rework", "warning"],
     RETURNED: ["Returned to supplier", "neutral"],
   },
+  ncr: {
+    OPEN: ["Open", "danger"],
+    ACTION: ["Actions running", "warning"],
+    CLOSED: ["Closed", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
+  maintenance: {
+    OPEN: ["Open", "warning"],
+    IN_PROGRESS: ["In progress", "primary"],
+    DONE: ["Done", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
   severity: {
     MINOR: ["Minor", "info"],
     MAJOR: ["Major", "warning"],

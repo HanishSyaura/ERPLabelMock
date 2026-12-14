@@ -194,6 +194,24 @@ Run typecheck, test and build before declaring work done.
   Auto schedule follows the first two (`readyAt` / `addSecondMachine` in
   `schedule.rules.ts`): at most one added machine, so a step can have more than
   one schedule operation (one per machine). Extra quantity is never planned.
+- **Printing floor control (2026-12-14):**
+  **Stops** (`downtime.service.ts`): reason code category DOWNTIME, one open per machine,
+  session keeps running and the machine status stays RUNNING; Check Out / breakdown end it.
+  **In-process inspection** (`qc/process-inspection.service.ts`): one step, append-only, on a
+  running session. `firstArticleState()` is the one rule for `Process.requireFirstArticle`:
+  no good output (waste yes, breakdown never refused) until the latest first article of the
+  step on that machine passed. Colour readings go through `judgeReadings()` (current revision
+  of the standard, `compareColour()`), also for ink batches.
+  **NCR** (`qc/ncr.routes.ts`): closing needs root cause and every action done; never changes a lot.
+  **Maintenance** (`maintenance.routes.ts`): one open order per plan; takes the machine out and
+  back only through `setManualStatus()`; next date = finish day + interval.
+  **Print tools** (`print-tools.routes.ts`): `toolState()` says whether a tool fits a Job Order's
+  frozen artwork (shown, not blocking); a new artwork or colour clears the pre-press check.
+  **Ink** (`planning/ink.routes.ts`): balance only by transactions; no issue when expired or off colour.
+  **Reports** (`server/src/modules/reports`): columns + rows from the server, never add units or
+  processes together; add a report to `REPORTS`. Traceability = `trace.service.ts`.
+  Web: `FormDialog`, `LookupField`, `useUrlFilters` in `components/forms.tsx`.
+  `server/tests/floor-control.test.ts`.
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,
