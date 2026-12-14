@@ -98,7 +98,7 @@ export function NewPartJourney() {
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || busy ? undefined : go} locked={(s) => s === "done"} />
       </Card>
-      {errors.form && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
+      {errors.form && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
 
       {step === "type" && (
         <Card title="1. What kind of part?">
@@ -285,14 +285,14 @@ export function NewPartJourney() {
             items={[
               { label: "UOM conversion and Location Qty", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=location`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
-              { label: "Use it in a BOM", detail: "Pick it as a Son Code on a Father Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Bill of Material</Link> },
+              { label: "Use it in a BOM", detail: "Pick it as a Son Code on a Father Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
           />
         </div>
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button disabled={index === 0 || busy} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>

@@ -84,36 +84,20 @@ export const specSchema = z
         }),
       )
       .max(100),
-    // Process Detail: per routine step.
+    // Process Detail: per routine step. Auto schedule picks the machine within the category; setup and speed belong to the machine.
     processDetail: z
       .array(
         z.object({
           seq: z.number().int().min(1).max(100),
           machineCategoryId: z.uuid().nullable().optional(),
-          defaultMachineId: z.uuid().nullable().optional(),
-          setupMins: z.number().min(0).max(100_000).nullable().optional(),
           outputPerPress: z.number().min(0).max(10_000_000).nullable().optional(),
           noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
-          speed: z.number().min(0).max(1_000_000).nullable().optional(),
-          speedUom: str(20).nullable().optional(),
           /** Waste allowance: metres of full web to set up, and % of the net quantity while running. */
           setupWasteM: z.number().min(0).max(100_000).refine(isQtyInput, "Max 4 decimals").nullable().optional(),
           runningWastePct: z.number().min(0, "Enter 0 to 100").max(100, "Enter 0 to 100").refine(isQtyInput, "Max 4 decimals").nullable().optional(),
         }),
       )
       .max(30),
-    printingMachines: z
-      .array(
-        z.object({
-          machineCategoryId: z.uuid().nullable().optional(),
-          machineId: z.uuid().nullable().optional(),
-          noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
-          setupMins: z.number().min(0).max(100_000).nullable().optional(),
-          outputPerPress: z.number().min(0).max(10_000_000).nullable().optional(),
-          speed: z.number().min(0).max(1_000_000).nullable().optional(),
-        }),
-      )
-      .max(20),
   })
   .partial()
   .strict();
@@ -133,33 +117,26 @@ function cleanSpec(spec: CardSpec): CardSpec {
   return Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== "" && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))) as CardSpec;
 }
 
-/** Die, machine categories and machines named in the spec must exist (dies and machines active). */
-async function checkSpecRefs(tx: Tx, spec: CardSpec) {
+/** The die must be in use; a step's machine category must be in use and able to do its process. */
+async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   const issues: { path: string; message: string }[] = [];
   if (spec.dieCutId) {
     const d = await tx.dieCut.findUnique({ where: { id: spec.dieCutId } });
     if (!d || d.status !== "ACTIVE") issues.push({ path: "spec.dieCutId", message: "Choose a die that is in use" });
   }
-  const catIds = [...(spec.processDetail ?? []).map((p) => p.machineCategoryId), ...(spec.printingMachines ?? []).map((p) => p.machineCategoryId)].filter((x): x is string => !!x);
-  const machIds = [...(spec.processDetail ?? []).map((p) => p.defaultMachineId), ...(spec.printingMachines ?? []).map((p) => p.machineId)].filter((x): x is string => !!x);
-  const [cats, machines] = await Promise.all([
-    catIds.length ? tx.machineCategory.findMany({ where: { id: { in: catIds } }, select: { id: true } }) : [],
-    machIds.length ? tx.machine.findMany({ where: { id: { in: machIds } }, select: { id: true, categoryId: true, isActive: true } }) : [],
-  ]);
-  const catSet = new Set(cats.map((c) => c.id));
-  const machOf = new Map(machines.map((m) => [m.id, m]));
-  (spec.processDetail ?? []).forEach((p, i) => {
-    if (p.machineCategoryId && !catSet.has(p.machineCategoryId)) issues.push({ path: `spec.processDetail.${i}.machineCategoryId`, message: "Machine category not found" });
-    const m = p.defaultMachineId ? machOf.get(p.defaultMachineId) : null;
-    if (p.defaultMachineId && (!m || !m.isActive)) issues.push({ path: `spec.processDetail.${i}.defaultMachineId`, message: "Choose an active machine" });
-    else if (m && p.machineCategoryId && m.categoryId !== p.machineCategoryId) issues.push({ path: `spec.processDetail.${i}.defaultMachineId`, message: "The machine isn't in that machine category" });
-  });
-  (spec.printingMachines ?? []).forEach((p, i) => {
-    if (p.machineCategoryId && !catSet.has(p.machineCategoryId)) issues.push({ path: `spec.printingMachines.${i}.machineCategoryId`, message: "Machine category not found" });
-    const m = p.machineId ? machOf.get(p.machineId) : null;
-    if (p.machineId && (!m || !m.isActive)) issues.push({ path: `spec.printingMachines.${i}.machineId`, message: "Choose an active machine" });
-    else if (m && p.machineCategoryId && m.categoryId !== p.machineCategoryId) issues.push({ path: `spec.printingMachines.${i}.machineId`, message: "The machine isn't in that machine category" });
-  });
+  const catIds = (spec.processDetail ?? []).map((p) => p.machineCategoryId).filter((x): x is string => !!x);
+  if (catIds.length) {
+    const cats = new Map((await tx.machineCategory.findMany({ where: { id: { in: catIds } }, include: { processes: true } })).map((c) => [c.id, c]));
+    const steps = new Map((routineId ? await tx.routineStep.findMany({ where: { routineId }, include: { process: true } }) : []).map((s) => [s.seq, s]));
+    (spec.processDetail ?? []).forEach((p, i) => {
+      if (!p.machineCategoryId) return;
+      const cat = cats.get(p.machineCategoryId);
+      const step = steps.get(p.seq);
+      const path = `spec.processDetail.${i}.machineCategoryId`;
+      if (!cat || cat.status !== "ACTIVE") issues.push({ path, message: "Choose a machine category that is in use" });
+      else if (step && !cat.processes.some((x) => x.processId === step.processId)) issues.push({ path, message: `Machines in ${cat.code} can't do ${step.process.name}` });
+    });
+  }
   if (issues.length) throw errors.validation(issues);
 }
 
@@ -417,7 +394,7 @@ export async function updateDraft(tx: Tx, a: Actor, productId: string, cardId: s
   const changed: Record<string, unknown> = {};
   if (input.spec) {
     const spec = cleanSpec(input.spec);
-    await checkSpecRefs(tx, spec);
+    await checkSpecRefs(tx, spec, input.routineId === undefined ? card.routineId : input.routineId);
     data.spec = spec as Prisma.InputJsonValue;
     changed.spec = data.spec;
   }

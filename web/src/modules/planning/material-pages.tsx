@@ -3,11 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
-import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DataTable, ErrorState, LoadingState, PageHeader, Paged, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatQty } from "@/lib/utils";
 import { newTxnId, useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -66,12 +66,13 @@ function allowed(type: MovementType, l: MrsLineView, open: boolean) {
 // Movement dialog: pick MRS -> line -> quantity (+ lot, reason, machine/process)
 // ---------------------------------------------------------------------------
 
-function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose }: { type: MovementType; mrsId?: string; lineId?: string; onClose: () => void }) {
+/** `onDone` (optional) is called instead of `onClose` after a save. */
+export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose, onDone }: { type: MovementType; mrsId?: string; lineId?: string; onClose: () => void; onDone?: (txnNo: string) => void }) {
   const toast = useToast();
   const [mrsId, setMrsId] = useState<string | null>(initialMrs ?? null);
   const [lineId, setLineId] = useState<string | null>(initialLine ?? null);
   const [q, setQ] = useState("");
-  const pick = useMrsList({ page: 1, q, ...(type === "ISSUE" || type === "ADDITIONAL_ISSUE" ? {} : { withOnHand: "1" }) });
+  const pick = useMrsList({ page: 1, pageSize: 25, q, ...(type === "ISSUE" || type === "ADDITIONAL_ISSUE" ? {} : { withOnHand: "1" }) });
   const mrs = useMrs(mrsId);
   const reasonCategory = REASON_OF[type];
   const reasons = useQuery({ queryKey: ["planning", "reasons", reasonCategory, "ACTIVE"], queryFn: () => api.get<{ id: string; code: string; description: string }[]>(`/material/reasons${qs({ category: reasonCategory, status: "ACTIVE" })}`), enabled: !!reasonCategory });
@@ -95,7 +96,7 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`), onClose()), onError: handle });
+    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`), onDone ? onDone(r.txnNo) : onClose()), onError: handle });
   };
   const limit = line ? (type === "ISSUE" ? line.remainingToIssue : type === "ADDITIONAL_ISSUE" ? null : line.onHand) : null;
 
@@ -127,7 +128,7 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
                   <button key={m.id} type="button" onClick={() => setMrsId(m.id)} className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-surface-2">
                     <span className="font-medium">{m.mrsNo}</span>
                     <span className="text-muted">
-                      {m.workOrder.woNo} · {m.pjoNo} · {m.fatherCode}
+                      {m.workOrder.woNo} · {m.pjoNo}, {m.fatherCode}
                     </span>
                     <span className="flex-1" />
                     <StatusBadge kind="mrs" value={m.status} />
@@ -172,7 +173,7 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
                     <p className="font-medium">{l.materialCode}</p>
                     <p className="text-xs text-muted">{l.materialDescription}</p>
                     <p className="mt-1 text-xs tabular-nums">
-                      Requested {l.requested} · to issue {l.remainingToIssue} · out {l.onHand} {l.uom}
+                      Requested {formatQty(l.requested)} · to issue {formatQty(l.remainingToIssue)} · out {formatQty(l.onHand)} {l.uom}
                     </p>
                   </button>
                 );
@@ -186,7 +187,7 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
                     <th className="px-2 py-1.5">Material</th>
                     <th className="px-2 py-1.5 text-right">Requested</th>
                     <th className="px-2 py-1.5 text-right">To issue</th>
-                    <th className="px-2 py-1.5 text-right">Out on line</th>
+                    <th className="px-2 py-1.5 text-right">Still on the line</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -202,10 +203,10 @@ function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, onClose 
                           <p className="text-xs text-muted">{l.materialDescription}</p>
                         </td>
                         <td className="px-2 py-1.5 text-right tabular-nums">
-                          {l.requested} {l.uom}
+                          {formatQty(l.requested)} {l.uom}
                         </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.remainingToIssue}</td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.onHand}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{formatQty(l.remainingToIssue)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{formatQty(l.onHand)}</td>
                       </tr>
                     );
                   })}
@@ -334,7 +335,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                 <button key={j.id} type="button" disabled={!pickable(j.status)} onClick={() => setWo(j)} className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-surface-2 disabled:opacity-50">
                   <span className="font-medium">{j.woNo}</span>
                   <span className="min-w-0 truncate text-muted">
-                    {j.pjoNo} · {j.fatherCode} · {j.quantity} {j.uom}
+                    {j.pjoNo} · {j.fatherCode} · {formatQty(j.quantity)} {j.uom}
                   </span>
                   <span className="flex-1" />
                   <StatusBadge kind="wo" value={j.status} />
@@ -348,7 +349,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">{wo.woNo}</span>
               <span className="text-muted">
-                {wo.pjoNo} · {wo.quantity} {wo.uom}
+                {wo.pjoNo} · {formatQty(wo.quantity)} {wo.uom}
               </span>
               <button type="button" className="text-xs text-primary hover:underline" onClick={() => (setWo(null), setQty({}))}>
                 Change
@@ -469,8 +470,8 @@ export function MrsListPage() {
         </div>
       ),
     },
-    { key: "lines", header: "Lines issued", className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesFullyIssued} / {m.lineCount}</span> },
-    { key: "out", header: "Lines with material out", hideOnMobile: true, className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesWithOnHand}</span> },
+    { key: "lines", header: "Materials issued", className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesFullyIssued} of {m.lineCount}</span> },
+    { key: "out", header: "Still on the line", hideOnMobile: true, className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesWithOnHand}</span> },
     { key: "created", header: "Created", hideOnMobile: true, cell: (m) => formatDateTime(m.createdAt) },
     { key: "status", header: "Status", cell: (m) => <StatusBadge kind="mrs" value={m.status} /> },
   ];
@@ -478,9 +479,9 @@ export function MrsListPage() {
     <>
       <PageHeader
         title="Material Requisition Sheet"
-        description="Material requested for a Job Order from its frozen BOM, and issued against that request."
-        crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet" }]}
-        actions={can("planning.mrs.issue") && <Link to="/planning/material-requisition-sheet/issue"><Button>Issue material</Button></Link>}
+        description="Material each Job Order needs, and how much the store has issued."
+        crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet" }]}
+        actions={can("planning.mrs.issue") && <Link to="/planning/material-requisition-sheet/issue"><Button variant="primary">Issue material</Button></Link>}
       />
       <DataTable
         columns={columns}
@@ -507,13 +508,13 @@ export function MrsListPage() {
               <option value="CANCELLED">Cancelled</option>
             </Select>
             {activeJob && (
-              <button onClick={() => set({ activeJob: "" })} className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary" aria-label="Clear the live Job Orders filter">
+              <button onClick={() => set({ activeJob: "" })} className="inline-flex items-center gap-1 rounded-md edge bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary" aria-label="Clear the live Job Orders filter">
                 Live Job Orders only ×
               </button>
             )}
             <div className="flex-1" />
             {can("planning.mrs.issue") && (
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+              <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
                 New MRS
               </Button>
             )}
@@ -541,8 +542,8 @@ export function MrsDetailPage() {
     <>
       <PageHeader
         title={m.mrsNo}
-        description={`${m.workOrder.woNo} · ${m.pjo.fatherCode} · ${m.pjo.labelDescription}`}
-        crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: m.mrsNo }]}
+        description={`Material for ${m.workOrder.woNo}, ${m.pjo.labelDescription} (${m.pjo.fatherCode})`}
+        crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: m.mrsNo }]}
         actions={
           <>
             <PrintDocumentButton type="MRS" id={m.id} />
@@ -550,7 +551,7 @@ export function MrsDetailPage() {
             <>
               {m.lines.some((l) => Number(l.remainingToIssue) > 0) && (
                 <Link to={`/planning/material-requisition-sheet/issue?mrs=${m.id}`}>
-                  <Button variant="primary">Issue lines</Button>
+                  <Button variant="primary">Issue material</Button>
                 </Link>
               )}
               {m.transactions.length === 0 && <Button onClick={() => setCancelling(true)}>Cancel MRS</Button>}
@@ -566,14 +567,17 @@ export function MrsDetailPage() {
         </Link>
         <StatusBadge kind="wo" value={m.workOrder.status} />
         <span className="text-muted">
-          {m.workOrder.quantity} {m.workOrder.uom} · {m.pjo.pjoNo} · BOM Rev {String(m.pjo.componentRevision ?? 0).padStart(2, "0")}
+          {formatQty(m.workOrder.quantity)} {m.workOrder.uom}, {m.pjo.pjoNo}, BOM Rev {String(m.pjo.componentRevision ?? 0).padStart(2, "0")}
         </span>
-        <span className="text-muted">· created by {m.createdBy ?? "—"} {formatDateTime(m.createdAt)}</span>
+        <span className="text-muted">Created by {m.createdBy ?? "—"}, {formatDateTime(m.createdAt)}</span>
       </div>
-      {m.status === "CLOSED" && <p className="mb-4 rounded-md bg-info-soft p-3 text-sm text-info">Closed {formatDateTime(m.closedAt)} when the production order was completed. No more material can move on it.</p>}
-      <Card title="Lines" className="mb-4">
+      {m.status === "CLOSED" && <p className="mb-4 rounded-md edge bg-info-soft p-3 text-sm text-info">Closed {formatDateTime(m.closedAt)} when the production order was completed. No more material can move on it.</p>}
+      <Card title="Materials" className="mb-4">
+        <Paged rows={m.lines}>
+        {(shown) => (
+        <>
         <ul className="-my-2 divide-y divide-line sm:hidden">
-          {m.lines.map((l) => {
+          {shown.map((l) => {
             const acts = types.filter((t) => can(MOVEMENT_PERMISSION[t]) && allowed(t, l, open));
             return (
               <li key={l.id} className="py-3">
@@ -584,8 +588,8 @@ export function MrsDetailPage() {
                 <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
                   {[
                     ["Requested", l.requested],
-                    ["Issued + add.", `${l.issued} + ${l.additional}`],
-                    ["Out on line", l.onHand],
+                    ["Issued + add.", `${formatQty(l.issued)} + ${formatQty(l.additional)}`],
+                    ["Still on the line", l.onHand],
                     ["Returned", l.returned],
                     ["Rejected", l.rejected],
                     ["Scrapped", l.scrapped],
@@ -599,12 +603,12 @@ export function MrsDetailPage() {
                 <p className="mt-1 text-xs text-muted">
                   Unit {l.uom}
                   {l.calculated && <span> · {calculatedText(l.calculated)}</span>}
-                  {Number(l.remainingToIssue) > 0 && <span className="text-warning"> · {l.remainingToIssue} still to issue</span>}
+                  {Number(l.remainingToIssue) > 0 && <span className="text-warning"> · {formatQty(l.remainingToIssue)} still to issue</span>}
                 </p>
                 {acts.length > 0 && (
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     {acts.map((t) => (
-                      <Button key={t} size="sm" variant={t === "ISSUE" ? "primary" : undefined} onClick={() => setMove({ type: t, lineId: l.id })}>
+                      <Button key={t} size="sm" onClick={() => setMove({ type: t, lineId: l.id })}>
                         {MOVEMENT_LABEL[t]}
                       </Button>
                     ))}
@@ -616,7 +620,7 @@ export function MrsDetailPage() {
         </ul>
         <div className="relative hidden overflow-x-auto sm:block">
           <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted uppercase">
+            <thead className="text-xs text-muted">
               <tr>
                 <th className="px-2 py-2">Material</th>
                 <th className="px-2 py-2 text-right">Requested</th>
@@ -625,12 +629,12 @@ export function MrsDetailPage() {
                 <th className="px-2 py-2 text-right">Returned</th>
                 <th className="px-2 py-2 text-right">Rejected</th>
                 <th className="px-2 py-2 text-right">Scrapped</th>
-                <th className="px-2 py-2 text-right">Out on line</th>
+                <th className="px-2 py-2 text-right">Still on the line</th>
                 <th className="px-2 py-2" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {m.lines.map((l) => (
+              {shown.map((l) => (
                 <tr key={l.id} className="align-top">
                   <td className="px-2 py-2">
                     <p className="font-medium">{l.materialCode}</p>
@@ -639,24 +643,24 @@ export function MrsDetailPage() {
                     </p>
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">
-                    {l.requested} <span className="text-xs text-muted">{l.uom}</span>
+                    {formatQty(l.requested)} <span className="text-xs text-muted">{l.uom}</span>
                     {l.calculated && <p className="text-xs text-muted">{calculatedText(l.calculated)}</p>}
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">
-                    {l.issued}
-                    {Number(l.remainingToIssue) > 0 && <p className="text-xs text-warning">{l.remainingToIssue} to issue</p>}
+                    {formatQty(l.issued)}
+                    {Number(l.remainingToIssue) > 0 && <p className="text-xs text-warning">{formatQty(l.remainingToIssue)} to issue</p>}
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums">{l.additional}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{l.returned}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{l.rejected}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{l.scrapped}</td>
-                  <td className="px-2 py-2 text-right font-medium tabular-nums">{l.onHand}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.additional)}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.returned)}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.rejected)}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.scrapped)}</td>
+                  <td className="px-2 py-2 text-right font-medium tabular-nums">{formatQty(l.onHand)}</td>
                   <td className="px-2 py-2">
                     <div className="flex flex-wrap justify-end gap-1">
                       {types
                         .filter((t) => can(MOVEMENT_PERMISSION[t]) && allowed(t, l, open))
                         .map((t) => (
-                          <Button key={t} size="sm" variant={t === "ISSUE" ? "primary" : undefined} onClick={() => setMove({ type: t, lineId: l.id })}>
+                          <Button key={t} size="sm" onClick={() => setMove({ type: t, lineId: l.id })}>
                             {MOVEMENT_LABEL[t]}
                           </Button>
                         ))}
@@ -667,6 +671,9 @@ export function MrsDetailPage() {
             </tbody>
           </table>
         </div>
+        </>
+        )}
+        </Paged>
       </Card>
       <Card title={`Movements (${m.transactions.length})`}>
         {m.transactions.length === 0 ? (
@@ -692,8 +699,10 @@ export function MrsDetailPage() {
   );
 }
 
-function MovementTable({ rows, showType }: { rows: MovementRow[]; showType?: boolean }) {
+function MovementTable({ rows: all, showType }: { rows: MovementRow[]; showType?: boolean }) {
   return (
+    <Paged rows={all}>
+    {(rows) => (
     <>
     <ul className="-my-2 divide-y divide-line sm:hidden">
       {rows.map((t) => (
@@ -703,7 +712,7 @@ function MovementTable({ rows, showType }: { rows: MovementRow[]; showType?: boo
             {showType && <Badge tone={t.type === "ISSUE" ? "primary" : t.type === "RETURN" ? "info" : t.type === "ADDITIONAL_ISSUE" ? "warning" : "danger"}>{MOVEMENT_LABEL[t.type]}</Badge>}
           </div>
           <p>
-            {t.materialCode} · <b className="tabular-nums">{t.qty} {t.uom}</b>
+            {t.materialCode} · <b className="tabular-nums">{formatQty(t.qty)} {t.uom}</b>
             {t.lotRef && <span className="text-muted"> · lot {t.lotRef}</span>}
           </p>
           {(t.reason || t.machine || t.process) && <p className="text-xs text-muted">{[t.reason, t.machine, t.process].filter(Boolean).join(" · ")}</p>}
@@ -715,7 +724,7 @@ function MovementTable({ rows, showType }: { rows: MovementRow[]; showType?: boo
     </ul>
     <div className="relative hidden overflow-x-auto sm:block">
       <table className="w-full text-left text-sm">
-        <thead className="text-xs text-muted uppercase">
+        <thead className="text-xs text-muted">
           <tr>
             <th className="px-2 py-2">No.</th>
             {showType && <th className="px-2 py-2">Type</th>}
@@ -738,7 +747,7 @@ function MovementTable({ rows, showType }: { rows: MovementRow[]; showType?: boo
               )}
               <td className="px-2 py-2">{t.materialCode}</td>
               <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
-                {t.qty} {t.uom}
+                {formatQty(t.qty)} {t.uom}
               </td>
               <td className="px-2 py-2">{t.lotRef ?? "—"}</td>
               <td className="px-2 py-2">
@@ -754,6 +763,8 @@ function MovementTable({ rows, showType }: { rows: MovementRow[]; showType?: boo
       </table>
     </div>
     </>
+    )}
+    </Paged>
   );
 }
 
@@ -823,7 +834,7 @@ const REGISTER_TABS: { type: Exclude<MovementType, "ISSUE">; label: string; perm
 ];
 
 /**
- * Planning › Material Movement: one register for MRS Additional Issued, MRS
+ * Material › Material Movement: one register for MRS Additional Issued, MRS
  * Return, MRS Reject and Scrap Bad Material (tabs, ?type=), plus All
  * movements. Each person sees the tabs their permissions allow.
  */
@@ -866,7 +877,7 @@ export function MaterialMovementPage() {
         </div>
       ),
     },
-    { key: "qty", header: "Qty", className: "text-right", cell: (t) => <span className="tabular-nums whitespace-nowrap">{t.qty} {t.uom}</span> },
+    { key: "qty", header: "Qty", className: "text-right", cell: (t) => <span className="tabular-nums whitespace-nowrap">{formatQty(t.qty)} {t.uom}</span> },
     { key: "lot", header: "Lot / roll", hideOnMobile: true, cell: (t) => t.lotRef ?? "—" },
     ...(type !== "RETURN"
       ? [
@@ -890,8 +901,8 @@ export function MaterialMovementPage() {
     <>
       <PageHeader
         title="Material Movement"
-        description="Material moved after the MRS issue: additional issue (beyond the request, with a reason), return to the store, reject (damaged / defective) and scrap during production."
-        crumbs={[{ label: "Planning" }, { label: "Material Movement" }]}
+        description="Extra material issued, returned, rejected or scrapped after the first issue."
+        crumbs={[{ label: "Material" }, { label: "Material Movement" }]}
       />
       <Tabs tabs={tabs} value={all ? "ALL" : type} onChange={(id) => set({ type: id, view: "" })} />
       {tab === "reasons" && category ? (

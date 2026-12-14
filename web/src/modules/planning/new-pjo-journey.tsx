@@ -199,7 +199,7 @@ export function NewPjoJourneyPage() {
     <>
       <PageHeader
         title="New Production Job Order"
-        description="One journey from what to make to Job Orders and material, ready for the shopfloor."
+        description="Choose what to make, then the quantity, Job Orders and material."
         crumbs={[{ label: "Planning" }, { label: "Production Job Order", to: "/planning/production-job-order" }, { label: "New" }]}
       />
       <Card className="mb-4">
@@ -319,7 +319,7 @@ export function NewPjoJourneyPage() {
               {needError && <p className="mt-2 text-sm text-danger">{needError.message}</p>}
               <div className="relative mt-3 overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="text-xs text-muted uppercase">
+                  <thead className="text-xs text-muted">
                     <tr>
                       <th className="px-2 py-2">Material</th>
                       <th className="px-2 py-2 text-right">QPA</th>
@@ -425,7 +425,7 @@ export function NewPjoJourneyPage() {
           <NextJourney
             items={[
               { label: "Issue material", detail: "The store issues the MRS lines (by lot when the part needs IQC).", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
-              { label: "Run the Job Orders", detail: "Operators scan the Job Order barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/daily-job-information" className="text-xs text-primary hover:underline">Daily Job Info</Link> },
+              { label: "Run the Job Orders", detail: "Operators scan the Job Order barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "Complete the Job Orders", detail: "When the last process is done, confirm the Job Order complete." },
               { label: "OQC", detail: "Offer the finished labels to QC; a passed lot is released.", action: <Link to="/qc/oqc-check-in-out" className="text-xs text-primary hover:underline">OQC</Link> },
               { label: "Shipping labels", detail: "Print carton labels for the released quantity.", action: <Link to="/qc/shipping-label" className="text-xs text-primary hover:underline">Labels</Link> },
@@ -436,7 +436,7 @@ export function NewPjoJourneyPage() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button disabled={index === 0 || !!running} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>
@@ -463,7 +463,7 @@ export function NewPjoJourneyPage() {
 function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: Pick) => void; error?: string }) {
   const [mode, setMode] = useState<"card" | "father">("card");
   const [q, setQ] = useState("");
-  const cards = useProducts({ page: 1, q, card: "released", status: "ACTIVE" });
+  const cards = useProducts({ page: 1, pageSize: 25, q, card: "released", status: "ACTIVE" });
   const fathers = useQuery({ queryKey: ["boms", "no-part", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", product: "without", pageSize: 20 })}`), enabled: mode === "father" });
   const tile = (p: Pick, sub: string, badge: ReactNode) => (
     <button
@@ -507,8 +507,8 @@ function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: P
       {mode === "card" && cards.data && !cards.data.data.length && (
         <p className="mt-3 text-sm text-muted">
           No finished-good part with a released Master Card{q ? " matches" : ""}. Release one under{" "}
-          <Link to="/bom/master-card" className="text-primary hover:underline">
-            BOM › Master Card
+          <Link to="/bom" className="text-primary hover:underline">
+            Master Card
           </Link>
           .
         </p>

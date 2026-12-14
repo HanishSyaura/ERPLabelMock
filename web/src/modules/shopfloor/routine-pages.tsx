@@ -34,7 +34,7 @@ export function RoutineMasterPage() {
     <>
       <PageHeader
         title="Routine Master"
-        description="Standard process sequences. A Job Order copies its route from a routine when it is created, so later edits don't change existing Job Orders."
+        description="Standard process orders for a label. Changing one doesn't affect Job Orders already created."
         crumbs={[{ label: "Master Data" }, { label: "Routine Master" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New routine</Button>}
       />

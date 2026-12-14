@@ -75,7 +75,7 @@ export function DefectMasterPage() {
     <>
       <PageHeader
         title="Defect Master"
-        description="Central defect codes for IQC, OQC and production waste. A critical defect always fails the inspection."
+        description="Defects an inspector or operator can choose for IQC, OQC and production waste. A critical defect always fails the lot."
         crumbs={[{ label: "Master Data" }, { label: "Defect Master" }]}
         actions={
           manage && (
@@ -200,7 +200,7 @@ export function InspectionTemplatePage() {
     <>
       <PageHeader
         title="Inspection Template"
-        description="The checks an IQC or OQC inspection records: pass / fail checks and measurements with limits. An IQC template linked to a part category is used for that category's lots."
+        description="The checks an inspector fills in. A part category can have its own IQC template."
         crumbs={[{ label: "Master Data" }, { label: "Inspection Template" }]}
         actions={
           manage && (

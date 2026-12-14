@@ -112,7 +112,7 @@ export function DieCutPage() {
     <>
       <PageHeader
         title="Die Cut Master"
-        description="Cutting dies by die no.: label size and shape, layout across and around, rotary repeat, condition and where the die is kept."
+        description="Every cutting die: its label size, layout, condition and where it is kept."
         crumbs={[{ label: "Master Data" }, { label: "Die Cut Master" }]}
         actions={
           manage && (

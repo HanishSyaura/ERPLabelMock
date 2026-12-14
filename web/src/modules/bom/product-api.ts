@@ -47,7 +47,6 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
-  printingMachines?: PrintingMachineRow[];
 }
 export interface BomDetailRow {
   sonCode: string;
@@ -61,22 +60,10 @@ export interface BomDetailRow {
 export interface ProcessDetailRow {
   seq: number;
   machineCategoryId?: string | null;
-  defaultMachineId?: string | null;
-  setupMins?: number | null;
   outputPerPress?: number | null;
   noOfPrint?: number | null;
-  speed?: number | null;
-  speedUom?: string | null;
   setupWasteM?: number | null;
   runningWastePct?: number | null;
-}
-export interface PrintingMachineRow {
-  machineCategoryId?: string | null;
-  machineId?: string | null;
-  noOfPrint?: number | null;
-  setupMins?: number | null;
-  outputPerPress?: number | null;
-  speed?: number | null;
 }
 export interface QpaLine {
   sonCode: string;
@@ -213,7 +200,7 @@ export interface AvailableFatherCode {
   artworkFile: FileInfo | null;
 }
 
-export const useProducts = (p: { page: number; q?: string; status?: string; card?: string }) =>
+export const useProducts = (p: { page: number; pageSize?: number; q?: string; status?: string; card?: string }) =>
   useQuery({
     queryKey: ["products", p],
     queryFn: () => api.list<ProductRow>(`/products${qs(p)}`),

@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
-import { EmptyState, ErrorState, LoadingState, PageHeader, Tabs } from "@/components/common";
-import { Badge, Button, Card } from "@/components/ui";
-import { PHASE_NAMES } from "@/config/navigation";
+import { useParams, useSearchParams } from "react-router";
+import { EmptyState, ErrorState, LoadingState, PageHeader, Paged, Tabs } from "@/components/common";
+import { Badge, Button, Card, LinkButton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { formatDateTime, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
@@ -45,9 +44,10 @@ function Detail({ bom }: { bom: BomDetail }) {
       <PageHeader
         title={bom.fatherCode}
         description={bom.labelDescription}
-        crumbs={[{ label: "BOM" }, { label: "Bill of Material", to: "/bom" }, { label: bom.fatherCode }]}
+        crumbs={[{ label: "Master Card", to: "/bom" }, { label: bom.fatherCode }]}
         actions={
           <>
+            {bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}`}>Open Master Card</LinkButton>}
             {can("bom.status") && (
               <Button onClick={() => setDialog({ kind: "status" })} variant={active ? "secondary" : "primary"}>
                 {active ? "Deactivate" : "Activate"}
@@ -155,11 +155,11 @@ function Detail({ bom }: { bom: BomDetail }) {
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-sm">
                 <p className="font-medium">Finished-good part {bom.finishedPart.code}</p>
-                <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} The card is maintained under BOM › Master Card.</p>
+                <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} Open it to edit, revise or release the card.</p>
               </div>
-              <Link to={`/bom/master-card/${bom.finishedPart.productId}`}>
-                <Button variant="primary">Open Master Card</Button>
-              </Link>
+              <LinkButton variant="primary" to={`/bom/master-card/${bom.finishedPart.productId}`}>
+                Open Master Card
+              </LinkButton>
             </div>
           </Card>
         ) : (
@@ -167,16 +167,16 @@ function Detail({ bom }: { bom: BomDetail }) {
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-muted">No finished-good part uses this Father Code yet. Create the part in Part Master with this Father Code as its Artwork No.; its Master Card then appears here.</p>
               {can("bom.material.manage") && (
-                <Link to="/master-data/part-master?new=fg">
-                  <Button variant="primary">New finished-good part</Button>
-                </Link>
+                <LinkButton variant="primary" to="/master-data/part-master?new=fg">
+                  New finished-good part
+                </LinkButton>
               )}
             </div>
           </Card>
         ))}
       {tab === "artwork" && <ArtworkRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreArtwork", revisionNo: n })} />}
       {tab === "components" && <ComponentRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreComponents", revisionNo: n })} />}
-      {tab === "usage" && <ProductionUsage />}
+      {tab === "usage" && <ProductionUsage bom={bom} />}
       {tab === "history" && <History bomId={bom.id} />}
 
       {dialog?.kind === "artwork" && <EditArtworkDialog bom={bom} onClose={close} />}
@@ -239,9 +239,11 @@ const Info = ({ label, children }: { label: string; children: ReactNode }) => (
 
 function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCodeId" | "materialId" | "status" | "materialActive"> & Partial<ComponentLine>)[]; actions?: (l: ComponentLine) => ReactNode }) {
   return (
+    <Paged rows={lines}>
+    {(shown) => (
     <div className="relative -mx-4 overflow-x-auto">
       <table className="w-full text-left text-sm">
-        <thead className="bg-surface-2 text-xs font-medium tracking-wide text-muted uppercase">
+        <thead className="bg-surface-2 text-xs font-medium text-muted">
           <tr>
             <th className="px-4 py-2">Son Code</th>
             <th className="px-3 py-2">Component / Material Code</th>
@@ -254,7 +256,7 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
-          {lines.map((l) => (
+          {shown.map((l) => (
             <tr key={l.sonCode}>
               <td className="px-4 py-2 font-medium whitespace-nowrap">{l.sonCode}</td>
               <td className="px-3 py-2 whitespace-nowrap">{l.materialCode}</td>
@@ -280,6 +282,8 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
         </tbody>
       </table>
     </div>
+    )}
+    </Paged>
   );
 }
 
@@ -304,7 +308,7 @@ function ArtworkRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n: n
       {revs.data.map((r) => {
         const current = r.revisionNo === bom.artwork.revisionNo;
         return (
-          <div key={r.revisionNo} className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-3 sm:flex-row sm:items-center">
+          <div key={r.revisionNo} className="flex min-w-0 flex-col gap-3 rounded-md edge bg-surface p-3 sm:flex-row sm:items-center">
             <ArtworkThumb file={r.file} className="size-16" />
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
@@ -362,7 +366,7 @@ function ComponentRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n:
   return (
     <div className="space-y-2">
       {revs.data.map((r) => (
-        <div key={r.revisionNo} className="rounded-lg border border-line bg-surface">
+        <div key={r.revisionNo} className="rounded-md edge bg-surface">
           <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
             <button className="flex min-w-0 flex-1 items-start gap-2 text-left" onClick={() => setOpen(open === r.revisionNo ? null : r.revisionNo)} aria-expanded={open === r.revisionNo}>
               {open === r.revisionNo ? <ChevronDown className="mt-0.5 size-4 shrink-0" /> : <ChevronRight className="mt-0.5 size-4 shrink-0" />}
@@ -426,18 +430,20 @@ function RevisionLines({ bomId, revisionNo }: { bomId: string; revisionNo: numbe
   if (!q.data.lines.length) return <p className="text-sm text-muted">This revision has no components.</p>;
   return (
     <div>
-      <p className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Component list in BOM {rev(revisionNo)}</p>
+      <p className="mb-1 text-xs font-semibold text-muted">Component list in BOM {rev(revisionNo)}</p>
       <ComponentTable lines={q.data.lines.map((l) => ({ ...l, materialCode: l.materialCode ?? "", materialDescription: l.materialDescription ?? "", quantity: l.quantity ?? null, uom: l.uom ?? null, remarks: l.remarks ?? null }))} />
     </div>
   );
 }
 
-function ProductionUsage() {
+/** Orders belong to the Master Card of the part that owns this Father Code. */
+function ProductionUsage({ bom }: { bom: BomDetail }) {
   return (
     <Card>
       <EmptyState
-        title="No production records yet"
-        description={`Production Job Orders arrive in ${PHASE_NAMES[3]}. When a job is released it records this Father Code with the exact artwork and BOM revisions, and they will be listed here automatically (read-only).`}
+        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Father Code yet"}
+        description={bom.finishedPart ? "Each order keeps the exact artwork and BOM revisions it was created with." : "It needs a finished-good part with a released Master Card first."}
+        action={bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}?mc=orders`}>See orders</LinkButton>}
       />
     </Card>
   );
@@ -448,7 +454,7 @@ function History({ bomId }: { bomId: string }) {
   if (h.isPending) return <LoadingState />;
   if (h.error) return <ErrorState error={h.error} onRetry={() => void h.refetch()} />;
   return (
-    <div className="rounded-lg border border-line bg-surface">
+    <div className="rounded-md edge bg-surface">
       <ul className="divide-y divide-line">
         {h.data.map((row) => (
           <li key={row.id} className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:gap-4">

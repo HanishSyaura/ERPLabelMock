@@ -6,10 +6,11 @@ import { addDays, dateColumn, dateColumnKey, dayKey, dayRange } from "../../lib/
 import { ok, query } from "../../lib/http";
 import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { requireAuth } from "../../middleware/auth";
-import { hasPermission, requireUser } from "../../middleware/context";
+import { hasPermission, requireUser, type AuthUser } from "../../middleware/context";
 import { lineBalances } from "../planning/material.service";
 import { rejectHold, rejectView } from "../shopfloor/reject-limit";
 import { isStanding, processQuantities } from "../shopfloor/state";
+import { notifications } from "./notifications.service";
 
 /**
  * Manufacturing dashboard (mounted at /dashboard). Every figure is counted
@@ -34,7 +35,8 @@ const PERIODS = { today: 1, "7d": 7, "30d": 30 } as const;
 const humanize = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
 
 type Severity = "critical" | "high" | "medium" | "low";
-interface Alert {
+export const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+export interface Alert {
   key: string;
   severity: Severity;
   type: string;
@@ -58,10 +60,8 @@ export function dashboardRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
 
-  r.get("/", requireAuth, async (req, res) => {
-    const user = requireUser(req);
+  const build = async (user: AuthUser, f: { period: keyof typeof PERIODS; processId?: string }) => {
     const can = (k: string) => hasPermission(user, k);
-    const f = query(req, z.object({ period: z.enum(["today", "7d", "30d"]).default("today"), processId: z.uuid().optional() }));
     const now = deps.now();
     const todayKey = dayKey(now);
     const todayCol = dateColumn(todayKey);
@@ -122,6 +122,11 @@ export function dashboardRoutes(deps: Deps) {
         db.workOrder.findMany({ where: { status: "COMPLETED", completedAt: periodRange }, select: { quantity: true, uom: true, processes: { orderBy: { seq: "desc" }, take: 1, select: { goodQty: true } } } }),
       ]);
       const byStatus = Object.fromEntries(groups.map((g) => [g.status, g._count._all]));
+      // Planned finish of each Job Order in the applied production schedule.
+      const applied = await db.scheduleRun.findFirst({ where: { status: "APPLIED" }, orderBy: { decidedAt: "desc" }, select: { id: true } });
+      const planEnds = new Map(
+        applied ? (await db.scheduleOperation.groupBy({ by: ["workOrderId"], where: { runId: applied.id }, _max: { plannedEnd: true } })).map((g) => [g.workOrderId, g._max.plannedEnd!]) : [],
+      );
       const weekCol = dateColumn(addDays(todayKey, 7));
       const soonCol = dateColumn(addDays(todayKey, 2));
       const heldStep = (w: (typeof open)[number], p: (typeof open)[number]["processes"][number] | undefined) => (p ? rejectHold(p.process.name, p.process, p, w.quantity) : null);
@@ -136,7 +141,8 @@ export function dashboardRoutes(deps: Deps) {
           fatherCode: w.pjo.bom.fatherCode, labelDescription: w.pjo.artworkRevision.labelDescription, uom: w.uom,
           planned: q(w.quantity), output: q(output), remaining: q(maxQ(D(w.quantity).minus(output), ZERO)),
           requiredDate: req ? dateColumnKey(req) : null, plannedDate: w.plannedDate ? dateColumnKey(w.plannedDate) : null, due,
-          scheduled: !!w.plannedDate || w._count.scheduleEntries > 0,
+          scheduled: !!w.plannedDate || planEnds.has(w.id) || w._count.scheduleEntries > 0,
+          plannedEnd: planEnds.get(w.id) ?? null,
           currentProcess: current ? `${current.seq}/${w.processes.length} ${current.process.name}` : "All steps done",
           rejectHeld: w.processes.some((p) => heldStep(w, p)),
           allStepsDone: w.processes.length > 0 && w.processes.every((p) => p.status === "COMPLETED"),
@@ -182,9 +188,11 @@ export function dashboardRoutes(deps: Deps) {
       for (const x of rows) {
         const path = `/planning/job-order/${x.id}`;
         if (x.due === "overdue")
-          alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${x.remaining} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
+          alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${Number(x.remaining).toLocaleString("en-US")} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
         else if (x.status === "RELEASED" && x._req && x._req <= soonCol)
           alerts.push({ key: `wo-notstarted-${x.id}`, severity: "medium", type: "Not started, due soon", record: x.woNo, reason: `Required ${x.requiredDate}; no Check In yet.`, at: null, role: "Production Supervisor", action: "Check In on a machine", path });
+        else if (x.plannedEnd && x.requiredDate && x.plannedEnd > dayRange(x.requiredDate).end)
+          alerts.push({ key: `wo-planlate-${x.id}`, severity: "medium", type: "Schedule finishes late", record: x.woNo, reason: `Required ${x.requiredDate}; the applied schedule finishes it ${dayKey(x.plannedEnd)}.`, at: null, role: "Production Planner", action: "Reschedule, insert as urgent or agree a new date", path: "/planning/machine-schedule" });
         if (x.allStepsDone && !x.rejectHeld && x.status !== "ON_HOLD")
           // Held steps first: completion is refused until the reject is approved.
           alerts.push({ key: `wo-confirm-${x.id}`, severity: "low", type: "Awaiting completion", record: x.woNo, reason: "Every route step is completed; the Job Order is not confirmed complete.", at: null, role: "Production Planner", action: "Confirm completion", path });
@@ -288,7 +296,7 @@ export function dashboardRoutes(deps: Deps) {
         alerts.push({ key: `mc-${c.id}`, severity: "medium", type: "Machine change waiting", record: "Machine change", reason: c.reason, at: c.requestedAt, role: "Production Supervisor", action: "Approve or reject the change", path: "/shopfloor/machine-output-control?tab=changes" });
       const startOfToday = dayRange(todayKey).start;
       for (const s of sessions.filter((x) => x.checkInAt < startOfToday))
-        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/wip-check-in-out?status=RUNNING" });
+        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/machine-output-control?tab=history&status=RUNNING" });
     }
 
     // ----- Operator: my running sessions ----------------------------------------
@@ -413,11 +421,21 @@ export function dashboardRoutes(deps: Deps) {
     const who = await userNames(db, recent.map((a) => a.userId));
     out.activity = recent.map(({ userId, ...a }) => ({ ...a, by: userId ? (who.get(userId) ?? null) : null }));
 
-    const sev = { critical: 0, high: 1, medium: 2, low: 3 };
-    alerts.sort((a, b) => sev[a.severity] - sev[b.severity] || (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
+    alerts.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
     out.alerts = alerts;
     out.kpis = kpis;
-    res.json(ok(out));
+    return { out, alerts };
+  };
+
+  r.get("/", requireAuth, async (req, res) => {
+    const f = query(req, z.object({ period: z.enum(["today", "7d", "30d"]).default("today"), processId: z.uuid().optional() }));
+    res.json(ok((await build(requireUser(req), f)).out));
+  });
+
+  /** Notification pane: the dashboard alerts plus what waits on the schedule. */
+  r.get("/notifications", requireAuth, async (req, res) => {
+    const user = requireUser(req);
+    res.json(ok(await notifications(deps, user, (await build(user, { period: "today" })).alerts)));
   });
 
   /** Quick find across the records the user may see: PJO, Job Order, Father Code, product, part, MRS, inspection. */

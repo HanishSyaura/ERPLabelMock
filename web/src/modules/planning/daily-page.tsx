@@ -1,10 +1,10 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DataTable, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Input } from "@/components/ui";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { dayLabel, localDay, shiftDay, useDaily, type DailyJob } from "./ops-api";
 
 type Section = "planned" | "inProgress" | "completed";
@@ -23,7 +23,7 @@ function StepProgress({ r }: { r: DailyJob }) {
         {r.steps.done} / {r.steps.total} steps
       </p>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+        <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -46,7 +46,7 @@ const labelCell = (r: DailyJob) => (
 );
 const qtyCell = (r: DailyJob) => (
   <span className="whitespace-nowrap tabular-nums">
-    {r.quantity} {r.uom}
+    {formatQty(r.quantity)} {r.uom}
   </span>
 );
 const stepCell = (r: DailyJob) =>
@@ -98,8 +98,8 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
         className: "text-right",
         cell: (r) => (
           <span className="whitespace-nowrap tabular-nums">
-            {r.outputToday.good}
-            {r.outputToday.reject !== "0" && <span className="text-danger"> / {r.outputToday.reject} rej</span>}
+            {formatQty(r.outputToday.good)}
+            {r.outputToday.reject !== "0" && <span className="text-danger"> / {formatQty(r.outputToday.reject)} rej</span>}
           </span>
         ),
       },
@@ -129,7 +129,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
       className: "text-right",
       cell: (r) => (
         <span className="whitespace-nowrap tabular-nums">
-          {r.finishedQty} / {r.quantity} {r.uom}
+          {formatQty(r.finishedQty)} / {formatQty(r.quantity)} {r.uom}
         </span>
       ),
     },
@@ -138,7 +138,12 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
   ];
 }
 
-export function DailyJobInformationPage() {
+/**
+ * Daily jobs (Job Order › Daily jobs tab): Job Orders pulled straight from
+ * released Production Job Orders – waiting to start, in production, and
+ * completed on the day.
+ */
+export function DailyJobsTab() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const date = params.get("date") ?? localDay();
@@ -162,23 +167,17 @@ export function DailyJobInformationPage() {
 
   return (
     <>
-      <PageHeader
-        title="Daily Job Information"
-        description="Job Orders pulled straight from released Production Job Orders: waiting to start, in production, and completed on the day."
-        crumbs={[{ label: "Planning" }, { label: "Daily Job Information" }]}
-        actions={
-          <div className="flex w-full items-center gap-1 sm:w-auto">
-            <Button size="sm" icon={<ChevronLeft className="size-4" />} onClick={() => set({ date: shiftDay(date, -1) })} aria-label="Previous day" />
-            <Input type="date" value={date} onChange={(e) => e.target.value && set({ date: e.target.value })} className="w-auto flex-1 sm:w-40 sm:flex-none" aria-label="Day" />
-            <Button size="sm" icon={<ChevronRight className="size-4" />} onClick={() => set({ date: shiftDay(date, 1) })} aria-label="Next day" />
-            {date !== today && (
-              <Button size="sm" onClick={() => set({ date: "" })}>
-                Today
-              </Button>
-            )}
-          </div>
-        }
-      />
+      <div className="mb-3 flex w-full items-center gap-1 sm:w-auto">
+        <Button size="sm" icon={<ChevronLeft className="size-4" />} onClick={() => set({ date: shiftDay(date, -1) })} aria-label="Previous day" />
+        <Input type="date" value={date} onChange={(e) => e.target.value && set({ date: e.target.value })} className="w-auto flex-1 sm:w-40 sm:flex-none" aria-label="Day" />
+        <Button size="sm" icon={<ChevronRight className="size-4" />} onClick={() => set({ date: shiftDay(date, 1) })} aria-label="Next day" />
+        {date !== today && (
+          <Button size="sm" onClick={() => set({ date: "" })}>
+            Today
+          </Button>
+        )}
+        <span className="ml-2 hidden text-sm text-muted sm:inline">{dayLabel(date)}</span>
+      </div>
       {sum && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
@@ -189,7 +188,7 @@ export function DailyJobInformationPage() {
               ["Output recorded", daily.data ? [...daily.data.inProgress, ...daily.data.completed].filter((r) => r.outputToday.good !== "0").length : 0, "Job Orders with output on the day"],
             ] as const
           ).map(([label, n, hint]) => (
-            <div key={label} className="min-w-0 rounded-lg border border-line bg-surface p-3">
+            <div key={label} className="min-w-0 rounded-md edge bg-surface p-3">
               <p className="text-xs text-muted">{label}</p>
               <p className="text-xl font-semibold tabular-nums">{n}</p>
               <p className="truncate text-xs text-muted">{hint}</p>
@@ -202,7 +201,7 @@ export function DailyJobInformationPage() {
           id: s.id,
           label: (
             <>
-              {s.label} <span className="ml-1 rounded-full bg-surface-2 px-1.5 text-xs tabular-nums">{count(s.id) ?? "…"}</span>
+              {s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{count(s.id) ?? "…"}</span>
             </>
           ),
         }))}
@@ -210,6 +209,7 @@ export function DailyJobInformationPage() {
         onChange={(id) => set({ section: id })}
       />
       <DataTable
+        key={`${date}-${section}`}
         columns={columnsFor(section, today)}
         rows={rows}
         rowKey={(r) => r.id}

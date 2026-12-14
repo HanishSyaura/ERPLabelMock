@@ -248,7 +248,7 @@ export function AddSonCodesDialog({ bom, onClose }: { bom: BomDetail; onClose: (
         {lines.map((l, i) => (
           <div key={l.key} className="rounded-lg border border-line p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted uppercase">Line {i + 1}</span>
+              <span className="text-xs font-semibold text-muted">Line {i + 1}</span>
               {lines.length > 1 && (
                 <Button size="sm" variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label={`Remove line ${i + 1}`} />
               )}

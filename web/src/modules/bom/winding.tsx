@@ -72,13 +72,13 @@ export function WindingPicker({ value, onChange, disabled, error }: { value: str
                     )}
                   >
                     {on && (
-                      <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-primary text-white shadow">
+                      <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-action text-on-fill shadow">
                         <Check className="size-4" strokeWidth={3} />
                       </span>
                     )}
                     <WindingIcon position={n} className="h-36 w-auto transition-transform group-hover:scale-[1.04] sm:h-40" />
                     <span className="mt-1 flex items-center gap-1.5">
-                      <span className={cn("grid size-7 place-items-center rounded-full text-sm font-bold", on ? "bg-primary text-white" : "bg-slate-100 text-slate-900")}>{n}</span>
+                      <span className={cn("grid size-7 place-items-center rounded-full text-sm font-bold", on ? "bg-action text-on-fill" : "bg-slate-100 text-slate-900")}>{n}</span>
                       <span className="text-xs font-medium text-slate-600">{INFO[n]!.short}</span>
                     </span>
                   </button>

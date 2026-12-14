@@ -657,6 +657,8 @@ model Process {
   description       String?      @db.VarChar(255)
   /// Typical position in the flow (display order only; routes define the real order).
   sequence          Int          @default(0)
+  /// The step needs the die of the Master Card: two Job Orders can't use one die at the same time.
+  usesDie     Boolean      @default(false) @map("uses_die")
   /// Reject % of a route step above which operators are warned (null = no warning).
   rejectWarnPct     Decimal?     @map("reject_warn_pct") @db.Decimal(5, 2)
   /// Reject % above which a supervisor must approve before work continues (null = never).
@@ -670,6 +672,7 @@ model Process {
   categories   MachineCategoryProcess[]
   routineSteps RoutineStep[]
   woProcesses  WorkOrderProcess[]
+  machineRates MachineProcessRate[]
 
   @@map("processes")
 }
@@ -739,9 +742,85 @@ model Machine {
   breakdowns      MachineBreakdown[]
   devices         HandheldDevice[]
   scheduleEntries ScheduleEntry[]
+  processRates    MachineProcessRate[]
+  scheduleOps     ScheduleOperation[]
+  interruptions   QueueInterruption[]  @relation("InterruptedMachine")
+  resumptions     QueueInterruption[]  @relation("ResumeMachine")
 
   @@index([status])
   @@map("machines")
+}
+
+enum RatePer {
+  MINUTE
+  HOUR
+}
+
+/// Planning capacity: run speed and setup time of one machine for one process
+/// (only processes of the machine's category count). Used by scheduling only.
+model MachineProcessRate {
+  machineId     String   @map("machine_id") @db.Char(36)
+  processId     String   @map("process_id") @db.Char(36)
+  /// Good output per `ratePer` at rated speed, in `rateUom`.
+  rate          Decimal  @db.Decimal(18, 4)
+  rateUom       String   @map("rate_uom") @db.VarChar(10)
+  ratePer       RatePer  @map("rate_per")
+  /// Make-ready / changeover before each job on this machine.
+  setupMinutes  Int      @default(0) @map("setup_minutes")
+  /// Planned efficiency applied to the rate (100 = rated speed).
+  efficiencyPct Int      @default(100) @map("efficiency_pct")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById   String?  @map("updated_by") @db.Char(36)
+  machine       Machine  @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  process       Process  @relation(fields: [processId], references: [id], onDelete: Restrict)
+
+  @@id([machineId, processId])
+  @@index([processId])
+  @@map("machine_process_rates")
+}
+
+/// Plant shift (every machine follows the plant shifts). Plant local time;
+/// an end time before the start time runs past midnight.
+model Shift {
+  id           String       @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code         String       @unique @db.VarChar(30)
+  name         String       @db.VarChar(80)
+  startTime    String       @map("start_time") @db.VarChar(5)
+  endTime      String       @map("end_time") @db.VarChar(5)
+  /// Breaks with clock times inside the shift: [{ name, start, end, machineRuns }].
+  breaks       Json
+  /// ISO weekdays the shift normally runs (1 = Monday ... 7 = Sunday).
+  weekdays     Json
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+
+  @@map("shifts")
+}
+
+enum CalendarDayKind {
+  CLOSED
+  WORKING
+}
+
+/// Exception to the normal shift pattern for one plant day: CLOSED (holiday,
+/// shutdown) or WORKING with the listed shifts (e.g. Saturday overtime).
+model PlantCalendarDay {
+  id          String          @id @default(uuid()) @db.Char(36)
+  day         DateTime        @unique @db.Date
+  kind        CalendarDayKind
+  /// WORKING: ids of the shifts that run that day.
+  shiftIds    Json?           @map("shift_ids")
+  note        String?         @db.VarChar(255)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?         @map("created_by") @db.Char(36)
+  updatedById String?         @map("updated_by") @db.Char(36)
+
+  @@map("plant_calendar_days")
 }
 
 /// Handheld device (id generated on the device). A device may be pinned to a
@@ -916,6 +995,7 @@ model WorkOrder {
   processes       WorkOrderProcess[]
   sessions        ProductionSession[]
   scheduleEntries ScheduleEntry[]
+  scheduleOps     ScheduleOperation[]
   requisitions    MaterialRequisition[]
   inspections     QcInspection[]
 
@@ -953,6 +1033,9 @@ model WorkOrderProcess {
   changes         MachineChange[]
   scheduleEntries ScheduleEntry[]
   rejectApprovals RejectApproval[]
+  scheduleOps     ScheduleOperation[]
+  interruptions   QueueInterruption[]  @relation("InterruptedStep")
+  cutQueueFor     QueueInterruption[]  @relation("UrgentStep")
 
   @@unique([workOrderId, seq])
   @@index([assignedMachineId])
@@ -1015,7 +1098,8 @@ model ProductionSession {
   woProcess        WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
   machine          Machine          @relation(fields: [machineId], references: [id], onDelete: Restrict)
 
-  outputs ProductionOutput[]
+  outputs       ProductionOutput[]
+  interruptions QueueInterruption[]
 
   @@index([machineId, status])
   @@index([woProcessId, status])
@@ -1143,6 +1227,8 @@ model MachineBreakdown {
   lastConfirmedGood    Decimal?        @map("last_confirmed_good") @db.Decimal(18, 4)
   status               BreakdownStatus @default(OPEN)
   maintenanceNote      String?         @map("maintenance_note") @db.VarChar(500)
+  /// When maintenance expects the machine back (auto schedule plans on it from then).
+  expectedReadyAt      DateTime?       @map("expected_ready_at") @db.DateTime(3)
   maintenanceStartedAt DateTime?       @map("maintenance_started_at") @db.DateTime(3)
   maintenanceById      String?         @map("maintenance_by") @db.Char(36)
   resolvedAt           DateTime?       @map("resolved_at") @db.DateTime(3)
@@ -1234,6 +1320,130 @@ model ScheduleEntry {
   @@unique([woProcessId, machineId, planDate])
   @@index([planDate, machineId, seq])
   @@map("schedule_entries")
+}
+
+enum ScheduleRunKind {
+  AUTO
+  URGENT_INSERT
+}
+
+enum ScheduleRunStatus {
+  DRAFT
+  APPLIED
+  SUPERSEDED
+  DISCARDED
+}
+
+/// One calculation of the production schedule. A DRAFT is a preview; applying
+/// it supersedes the previous APPLIED run (only one is applied at a time).
+/// Runs and their operations are never edited after creation, only their status.
+model ScheduleRun {
+  id                String            @id @default(uuid()) @db.Char(36)
+  runNo             String            @unique @map("run_no") @db.VarChar(30)
+  kind              ScheduleRunKind
+  status            ScheduleRunStatus @default(DRAFT)
+  /// Scheduling starts here (the moment the run was calculated).
+  fromAt            DateTime          @map("from_at") @db.DateTime(3)
+  horizonEnd        DateTime          @map("horizon_end") @db.DateTime(3)
+  /// Operations of the applied plan starting before this stay where they are.
+  frozenUntil       DateTime          @map("frozen_until") @db.DateTime(3)
+  urgentWorkOrderId String?           @map("urgent_work_order_id") @db.Char(36)
+  reason            String?           @db.VarChar(500)
+  /// Counts, late Job Orders, unscheduled steps and (urgent) impact.
+  summary           Json
+  createdAt         DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  createdById       String            @map("created_by") @db.Char(36)
+  decidedAt         DateTime?         @map("decided_at") @db.DateTime(3)
+  decidedById       String?           @map("decided_by") @db.Char(36)
+
+  operations    ScheduleOperation[]
+  interruptions QueueInterruption[]
+
+  @@index([status, createdAt])
+  @@map("schedule_runs")
+}
+
+/// One Job Order route step planned on a machine in a run.
+model ScheduleOperation {
+  id           String           @id @default(uuid()) @db.Char(36)
+  runId        String           @map("run_id") @db.Char(36)
+  workOrderId  String           @map("work_order_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  machineId    String           @map("machine_id") @db.Char(36)
+  /// Order on the machine within the run (1 = first).
+  seq          Int
+  plannedStart DateTime         @map("planned_start") @db.DateTime(3)
+  plannedEnd   DateTime         @map("planned_end") @db.DateTime(3)
+  setupMinutes Int              @map("setup_minutes")
+  runMinutes   Int              @map("run_minutes")
+  /// Remaining quantity planned, in the Job Order unit.
+  qty          Decimal          @db.Decimal(18, 4)
+  uom          String           @db.VarChar(10)
+  /// Kept from the previous plan (running now or inside the frozen window).
+  frozen       Boolean          @default(false)
+  run          ScheduleRun      @relation(fields: [runId], references: [id], onDelete: Restrict)
+  workOrder    WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess    WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  machine      Machine          @relation(fields: [machineId], references: [id], onDelete: Restrict)
+
+  /// A split step has one row per machine.
+  @@unique([runId, woProcessId, machineId])
+  @@index([runId, machineId, seq])
+  @@index([woProcessId])
+  @@map("schedule_operations")
+}
+
+enum InterruptAction {
+  PAUSE
+  MOVE
+}
+
+enum InterruptStatus {
+  REQUESTED
+  WAITING
+  RESUMED
+  CLOSED
+  CANCELLED
+}
+
+/// A cut queue that stops a running Job Order: the operator checks it out
+/// (REQUESTED -> WAITING), the urgent step runs on that machine, and the stopped
+/// step continues on resumeMachine (RESUMED). Sessions are never stopped by the system.
+model QueueInterruption {
+  id                String            @id @default(uuid()) @db.Char(36)
+  runId             String            @map("run_id") @db.Char(36)
+  action            InterruptAction
+  status            InterruptStatus   @default(REQUESTED)
+  /// Machine the urgent step takes over.
+  machineId         String            @map("machine_id") @db.Char(36)
+  /// Machine the stopped step continues on (same machine for PAUSE).
+  resumeMachineId   String            @map("resume_machine_id") @db.Char(36)
+  sessionId         String            @map("session_id") @db.Char(36)
+  woProcessId       String            @map("wo_process_id") @db.Char(36)
+  urgentWoProcessId String            @map("urgent_wo_process_id") @db.Char(36)
+  reason            String?           @db.VarChar(500)
+  /// The person applying it may approve machine changes; otherwise a supervisor decides.
+  moveApproved      Boolean           @default(false) @map("move_approved")
+  requestedAt       DateTime          @map("requested_at") @db.DateTime(3)
+  requestedById     String            @map("requested_by") @db.Char(36)
+  stoppedAt         DateTime?         @map("stopped_at") @db.DateTime(3)
+  resumedAt         DateTime?         @map("resumed_at") @db.DateTime(3)
+  closedAt          DateTime?         @map("closed_at") @db.DateTime(3)
+  run               ScheduleRun       @relation(fields: [runId], references: [id], onDelete: Restrict)
+  machine           Machine           @relation("InterruptedMachine", fields: [machineId], references: [id], onDelete: Restrict)
+  resumeMachine     Machine           @relation("ResumeMachine", fields: [resumeMachineId], references: [id], onDelete: Restrict)
+  session           ProductionSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  woProcess         WorkOrderProcess  @relation("InterruptedStep", fields: [woProcessId], references: [id], onDelete: Restrict)
+  urgentWoProcess   WorkOrderProcess  @relation("UrgentStep", fields: [urgentWoProcessId], references: [id], onDelete: Restrict)
+
+  @@index([status, machineId])
+  @@index([runId])
+  @@index([machineId])
+  @@index([resumeMachineId])
+  @@index([sessionId])
+  @@index([woProcessId])
+  @@index([urgentWoProcessId])
+  @@map("queue_interruptions")
 }
 
 enum MrsStatus {
@@ -1597,6 +1807,14 @@ model QcDefect {
 enum BarcodeKind {
   CODE128
   QR
+  NONE
+}
+
+/// What a label template prints on (modules/qc/label-fields.ts).
+enum LabelType {
+  SHIPPING
+  MACHINE
+  JOB_ORDER
 }
 
 /// Shipping label template: size, the fields printed and the barcode.
@@ -1606,11 +1824,16 @@ model LabelTemplate {
   name         String       @db.VarChar(80)
   widthMm      Int          @map("width_mm")
   heightMm     Int          @map("height_mm")
-  /// Ordered list of field keys (LABEL_FIELDS in the label routes).
+  type         LabelType    @default(SHIPPING)
+  /// Ordered list of field keys (LABEL_FIELDS of its type, label-fields.ts).
   fields       Json
   barcode      BarcodeKind  @default(CODE128)
   /// Field whose value goes into the barcode.
   barcodeField String       @default("labelNo") @map("barcode_field") @db.VarChar(30)
+  /// Look: company name / logo, title, bottom line, caption and size per field (labelOptionsSchema).
+  options      Json?
+  /// The template used when nobody chooses one (one per type).
+  isDefault    Boolean      @default(false) @map("is_default")
   status       RecordStatus @default(ACTIVE)
   createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
@@ -1619,6 +1842,7 @@ model LabelTemplate {
 
   labels ShippingLabel[]
 
+  @@index([type, status])
   @@map("label_templates")
 }
 

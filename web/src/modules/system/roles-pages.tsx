@@ -45,7 +45,7 @@ export function RolesPage() {
     <>
       <PageHeader
         title="Roles & Permissions"
-        description="Roles are configurable. The templates are the suggested operational roles; adjust their permissions to match how the factory works."
+        description="What each role may see and do. Adjust them to match how the factory works."
         crumbs={[{ label: "System" }, { label: "Roles & Permissions" }]}
         actions={
           can("system.roles.manage") && (
@@ -220,7 +220,7 @@ function RoleEditor({ role, catalog }: { role: RoleDetail; catalog: PermissionDe
             <div className="space-y-4">
               {[...areas.entries()].map(([area, perms]) => (
                 <div key={area}>
-                  <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{area}</p>
+                  <p className="mb-2 text-xs font-semibold text-muted">{area}</p>
                   <div className="space-y-2">
                     {perms.map((p) => {
                       const cannotGrant = !mine.has(p.key) && !selected.has(p.key);

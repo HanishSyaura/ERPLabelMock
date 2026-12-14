@@ -1,6 +1,7 @@
 import { Loader2, X } from "lucide-react";
 import {
   forwardRef,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -10,16 +11,18 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
+import { Link } from "react-router";
 import { cn } from "@/lib/utils";
+import { InlineDialog } from "./embed";
 
 /* ---------- Button ---------- */
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg" | "xl";
 const variants: Record<Variant, string> = {
-  primary: "bg-primary text-on-primary hover:bg-primary-hover border-transparent",
-  secondary: "bg-surface text-text border-line hover:bg-surface-2",
+  primary: "press bg-action text-on-fill border-edge",
+  secondary: "press bg-surface text-text border-edge hover:bg-surface-2",
   ghost: "bg-transparent text-text border-transparent hover:bg-neutral-soft",
-  danger: "bg-danger text-on-primary border-transparent hover:opacity-90",
+  danger: "press bg-danger-fill text-on-fill border-edge hover:opacity-90",
 };
 const sizes: Record<Size, string> = {
   // Phones get 40–44px touch targets; desktop keeps the compact sizes.
@@ -29,6 +32,9 @@ const sizes: Record<Size, string> = {
   // Handheld: large touch targets
   xl: "h-14 px-6 text-lg gap-3",
 };
+
+const buttonBase =
+  "inline-flex shrink-0 items-center justify-center rounded-md border-(length:--edge-w) font-medium whitespace-nowrap transition-[color,background-color,translate,box-shadow] duration-100 disabled:cursor-not-allowed disabled:opacity-50";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
@@ -46,7 +52,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-md border font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        buttonBase,
         variants[variant],
         sizes[size],
         className,
@@ -59,9 +65,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
+/** A link that looks like a button (never a button inside a link). */
+export function LinkButton({ to, variant = "secondary", size = "md", className, children }: { to: string; variant?: Variant; size?: Size; className?: string; children: ReactNode }) {
+  return (
+    <Link to={to} className={cn(buttonBase, variants[variant], sizes[size], className)}>
+      {children}
+    </Link>
+  );
+}
+
 /* ---------- Form controls ---------- */
 const control =
-  "w-full rounded-md border border-line bg-surface px-3 text-base sm:text-sm text-text placeholder:text-muted/70 focus:border-focus focus:outline-none focus:ring-2 focus:ring-focus/25 disabled:bg-surface-2 disabled:text-muted aria-[invalid=true]:border-danger";
+  "w-full rounded-md edge bg-surface px-3 text-base sm:text-sm text-text placeholder:text-muted/70 focus:border-focus focus:outline-none focus:ring-2 focus:ring-focus/25 disabled:bg-surface-2 disabled:text-muted aria-[invalid=true]:border-danger";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
   return <input ref={ref} className={cn(control, "h-11 sm:h-9", className)} {...rest} />;
@@ -136,15 +151,15 @@ const tones: Record<Tone, string> = {
   info: "bg-info-soft text-info",
 };
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cn("inline-flex items-center gap-1 rounded-md border-(length:--badge-edge-w) border-edge px-2 py-0.5 text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 
 export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("min-w-0 rounded-lg border border-line bg-surface", className)}>
+    <section className={cn("min-w-0 rounded-lg edge lift bg-surface", className)}>
       {(title || actions) && (
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <h2 className="text-sm font-semibold">{title}</h2>
+        <header className="flex items-center justify-between gap-3 edge-b px-4 py-3">
+          <h2 className="text-[0.9375rem] font-semibold">{title}</h2>
           {actions}
         </header>
       )}
@@ -173,10 +188,11 @@ export function Dialog({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
 }) {
+  const inline = useContext(InlineDialog);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
+    if (!d || inline) return;
     if (open && !d.open) {
       d.showModal();
       // showModal() focuses the first focusable element (the Close button);
@@ -189,7 +205,20 @@ export function Dialog({
       });
     }
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, inline]);
+  if (inline)
+    return open ? (
+      <section className="min-w-0 rounded-md edge lift bg-surface">
+        <header className="edge-b px-5 py-4">
+          <h2 className="text-lg leading-snug font-bold">{title}</h2>
+          {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
+        </header>
+        <InlineDialog.Provider value={false}>
+          <div className="px-5 py-4">{children}</div>
+          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3 max-sm:[&>*]:flex-1">{footer}</footer>}
+        </InlineDialog.Provider>
+      </section>
+    ) : null;
   return (
     <dialog
       ref={ref}
@@ -199,15 +228,15 @@ export function Dialog({
         onClose();
       }}
       className={cn(
-        "m-auto w-[calc(100%-2rem)] rounded-xl border border-line bg-surface p-0 text-text shadow-2xl backdrop:bg-black/50 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none",
+        "m-auto w-[calc(100%-2rem)] rounded-xl edge bg-surface p-0 text-text backdrop:bg-black/50 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none",
         size === "sm" ? "max-w-md" : size === "md" ? "max-w-xl" : size === "lg" ? "max-w-3xl" : "max-w-6xl",
       )}
     >
       {open && (
         <div className="flex max-h-[92dvh] flex-col sm:max-h-[85vh]">
-          <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+          <header className="flex items-start justify-between gap-4 edge-b px-5 py-4">
             <div className="min-w-0">
-              <h2 className="text-base font-semibold">{title}</h2>
+              <h2 className="text-lg leading-snug font-bold">{title}</h2>
               {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
             </div>
             <button onClick={onClose} className="-m-1 rounded p-2 text-muted hover:bg-neutral-soft hover:text-text sm:m-0 sm:p-1" aria-label="Close">

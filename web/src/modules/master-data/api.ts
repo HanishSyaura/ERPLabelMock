@@ -240,7 +240,7 @@ export const usePartGroups = (p: { categoryId?: string; status?: RecordStatus } 
 export const usePart = (id: string) => useQuery({ queryKey: ["materials", "detail", id], queryFn: () => api.get<PartDetail>(`/materials/${id}`) });
 export const useParts = (p: { page: number; q?: string; status?: string; partType?: string; categoryId?: string; groupId?: string }) =>
   useQuery({ queryKey: ["materials", p], queryFn: () => api.list<Part>(`/materials${qs(p)}`), placeholderData: (prev) => prev });
-export const useDieCuts = (p: { page: number; q?: string; status?: string; dieType?: string; width?: string; height?: string }) =>
+export const useDieCuts = (p: { page: number; pageSize?: number; q?: string; status?: string; dieType?: string; width?: string; height?: string }) =>
   useQuery({ queryKey: ["die-cuts", p], queryFn: () => api.list<DieCut>(`/die-cuts${qs(p)}`), placeholderData: (prev) => prev });
 
 /** Mutation that refreshes the master data lists afterwards. */

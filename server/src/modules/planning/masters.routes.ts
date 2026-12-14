@@ -40,7 +40,7 @@ export function planningMasterRoutes(deps: Deps) {
 
   // ----- Process ---------------------------------------------------------
   const limit = pctIn.nullable().optional();
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit });
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional() });
   const pct = (v: Process["rejectWarnPct"]) => (v === null ? null : q(v));
   const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct) });
   /** The warning must come before the approval. */
@@ -208,9 +208,21 @@ export function planningMasterRoutes(deps: Deps) {
         ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }, { location: { contains: q.q } }] } : {}),
       },
       orderBy: { code: "asc" },
-      include: { category: { select: { id: true, code: true, name: true } }, devices: { select: { id: true, name: true } } },
+      include: {
+        category: { select: { id: true, code: true, name: true, processes: { select: { processId: true, process: { select: { name: true, sequence: true } } } } } },
+        devices: { select: { id: true, name: true } },
+        processRates: { select: { processId: true } },
+      },
     });
-    res.json(ok(rows));
+    res.json(
+      ok(
+        rows.map(({ processRates, category: { processes, ...category }, ...m }) => {
+          const ids = new Set(processes.map((p) => p.processId));
+          const names = [...processes].sort((a, b) => a.process.sequence - b.process.sequence).map((p) => p.process.name);
+          return { ...m, category: { ...category, processes: names }, processCount: ids.size, rateCount: processRates.filter((x) => ids.has(x.processId)).length };
+        }),
+      ),
+    );
   });
   r.post("/machines", MANAGE, async (req, res) => {
     const user = requireUser(req);
@@ -237,6 +249,9 @@ export function planningMasterRoutes(deps: Deps) {
         await activeCategory(tx, input.categoryId);
         const running = await tx.productionSession.count({ where: { machineId: id, status: "RUNNING" } });
         if (running) throw errors.rule("MACHINE_BUSY", "Check out the running session before changing the machine category.");
+        // Speeds of processes the new category doesn't do no longer apply.
+        const keep = (await tx.machineCategoryProcess.findMany({ where: { categoryId: input.categoryId } })).map((p) => p.processId);
+        await tx.machineProcessRate.deleteMany({ where: { machineId: id, processId: { notIn: keep } } });
       }
       const m = await tx.machine.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "MACHINE_UPDATED", entityType: "machine", entityId: id, recordRef: m.code, previous: change.previous, next: change.next });

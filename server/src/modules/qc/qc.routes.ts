@@ -12,7 +12,7 @@ import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
 import * as svc from "./inspection.service";
-import { LABEL_FIELDS, type LabelField } from "./masters.routes";
+import { LABEL_FIELDS, type ShippingField } from "./label-fields";
 
 /**
  * IQC / OQC Check In / Check Out and Shipping Labels (mounted at /qc).
@@ -221,11 +221,13 @@ export function qcRoutes(deps: Deps) {
 
   // ----- Shipping labels ---------------------------------------------------------
   r.get("/labels", requireAnyPermission("qc.label.view", "qc.label.generate"), async (req, res) => {
-    const f = query(req, z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(500).default(25), q: z.string().trim().max(60).optional(), status: z.enum(["ACTIVE", "VOID"]).optional(), ids: z.string().max(20000).optional() }));
+    const f = query(req, z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(500).default(25), q: z.string().trim().max(60).optional(), status: z.enum(["ACTIVE", "VOID"]).optional(), printed: z.enum(["yes", "no"]).optional(), ids: z.string().max(20000).optional() }));
     const ids = f.ids ? f.ids.split(",").filter(Boolean).slice(0, 500) : null;
     const where: Prisma.ShippingLabelWhereInput = {
       ...(ids ? { id: { in: ids } } : {}),
       ...(f.status ? { status: f.status } : {}),
+      // Only labels that can be printed: no = still to print, yes = printed at least once.
+      ...(f.printed ? { AND: [{ status: "ACTIVE" }, { printCount: f.printed === "no" ? 0 : { gt: 0 } }] } : {}),
       ...(f.q ? { OR: [{ labelNo: { contains: f.q } }, { inspection: { inspNo: { contains: f.q } } }, { inspection: { workOrder: { woNo: { contains: f.q } } } }] } : {}),
     };
     const [total, rows] = await Promise.all([
@@ -240,25 +242,50 @@ export function qcRoutes(deps: Deps) {
     );
   });
 
+  /** Released OQC lots with quantity left to label (id, labelled, remaining). Every released lot is checked, however old. */
+  async function lotsToLabel() {
+    const released: Prisma.QcInspectionWhereInput = { type: "OQC", status: { in: ["PASSED", "ACCEPTED"] } };
+    const [lots, sums] = await Promise.all([
+      db.qcInspection.findMany({ where: released, select: { id: true, status: true, qty: true, goodQty: true } }),
+      db.shippingLabel.groupBy({ by: ["inspectionId"], where: { status: "ACTIVE", inspection: released }, _sum: { qty: true } }),
+    ]);
+    const done = new Map(sums.map((s) => [s.inspectionId, D(s._sum.qty ?? 0)]));
+    return lots
+      .map((i) => {
+        const labelled = done.get(i.id) ?? D(0);
+        return { id: i.id, labelled, remaining: svc.releasedQty(i).minus(labelled) };
+      })
+      .filter((x) => x.remaining.gt(0));
+  }
+
   /** OQC lots that can still be labelled. */
   r.get("/labels/ready", requirePermission("qc.label.generate"), async (_req, res) => {
+    const left = new Map((await lotsToLabel()).map((x) => [x.id, x]));
     const lots = await db.qcInspection.findMany({
-      where: { type: "OQC", status: { in: ["PASSED", "ACCEPTED"] } },
+      where: { id: { in: [...left.keys()] } },
       orderBy: { checkedOutAt: "desc" },
-      take: 50,
-      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } } } } } }, labels: { where: { status: "ACTIVE" }, select: { qty: true } } },
+      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } } } } } } },
     });
     res.json(
       ok(
-        lots
-          .map((i) => {
-            const labelled = i.labels.reduce((s, l) => s.plus(D(l.qty)), D(0));
-            const remaining = svc.releasedQty(i).minus(labelled);
-            return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder?.pjo.bom.fatherCode ?? null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining) };
-          })
-          .filter((x) => Number(x.remainingQty) > 0),
+        lots.map((i) => {
+          const { labelled, remaining } = left.get(i.id)!;
+          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder?.pjo.bom.fatherCode ?? null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining) };
+        }),
       ),
     );
+  });
+
+  /** What waits on the Shipping Label page: lots to label, labels to print, and OQC lots still held (first 20 listed). */
+  r.get("/labels/summary", requireAnyPermission("qc.label.view", "qc.label.generate"), async (req, res) => {
+    const held: Prisma.QcInspectionWhereInput = { type: "OQC", OR: [OPEN, { status: "REWORK", reinspection: { is: null } }] };
+    const [ready, toPrint, heldCount, heldLots] = await Promise.all([
+      hasPermission(requireUser(req), "qc.label.generate") ? lotsToLabel().then((l) => l.length) : null,
+      db.shippingLabel.count({ where: { status: "ACTIVE", printCount: 0 } }),
+      db.qcInspection.count({ where: held }),
+      db.qcInspection.findMany({ where: held, orderBy: { checkedInAt: "asc" }, take: 20, select: { id: true, inspNo: true, status: true, qty: true, uom: true, workOrder: { select: { woNo: true } } } }),
+    ]);
+    res.json(ok({ ready, toPrint, held: heldCount, heldLots: heldLots.map((i) => ({ id: i.id, inspNo: i.inspNo, status: i.status, qty: q(i.qty), uom: i.uom, woNo: i.workOrder?.woNo ?? null })) }));
   });
 
   r.post("/labels", requirePermission("qc.label.generate"), async (req, res) => {
@@ -271,13 +298,13 @@ export function qcRoutes(deps: Deps) {
         where: { id: input.inspectionId },
         include: {
           labels: { where: { status: "ACTIVE" }, select: { qty: true } },
-          workOrder: { include: { pjo: { include: { bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } }, product: { select: { productCode: true, name: true, customerName: true, customerPartNo: true } } } } } },
+          workOrder: { include: { pjo: { include: { bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, revisionNo: true } }, product: { select: { productCode: true, name: true, customerName: true, customerPartNo: true } }, masterCardRevision: { select: { spec: true } } } } } },
         },
       });
       if (!insp || insp.type !== "OQC") throw errors.validation([{ path: "inspectionId", message: "Choose an OQC lot" }]);
       if (insp.status !== "PASSED" && insp.status !== "ACCEPTED") throw errors.rule("NOT_RELEASED", `${insp.inspNo} isn't released by QC.`);
       const template = await tx.labelTemplate.findUnique({ where: { id: input.templateId } });
-      if (!template || template.status !== "ACTIVE") throw errors.validation([{ path: "templateId", message: "Choose an active label template" }]);
+      if (!template || template.status !== "ACTIVE" || template.type !== "SHIPPING") throw errors.validation([{ path: "templateId", message: "Choose an active shipping label template" }]);
       const labelled = insp.labels.reduce((s, l) => s.plus(D(l.qty)), D(0));
       const remaining = svc.releasedQty(insp).minus(labelled);
       const total = D(input.totalQty);
@@ -288,7 +315,9 @@ export function qcRoutes(deps: Deps) {
       if (cartons > 500) throw errors.validation([{ path: "qtyPerCarton", message: `That makes ${cartons} labels; at most 500 at a time` }]);
       const wo = insp.workOrder!;
       const pjo = wo.pjo;
-      const base: Partial<Record<LabelField, string | null>> = {
+      const spec = (pjo.masterCardRevision?.spec ?? {}) as { endUser?: string | null; supplierCode?: string | null; labelsPerRoll?: number | null };
+      const company = await tx.documentSetting.findUnique({ where: { id: "company" }, select: { companyName: true } });
+      const base: Partial<Record<ShippingField, string | null>> = {
         customerName: pjo.product?.customerName ?? null,
         productCode: pjo.product?.productCode ?? pjo.productRef ?? null,
         productName: pjo.product?.name ?? null,
@@ -296,6 +325,10 @@ export function qcRoutes(deps: Deps) {
         customerRef: pjo.customerRef,
         fatherCode: pjo.bom.fatherCode,
         labelDescription: pjo.artworkRevision.labelDescription,
+        artworkRevision: String(pjo.artworkRevision.revisionNo).padStart(2, "0"),
+        endUser: spec.endUser ?? null,
+        supplierCode: spec.supplierCode ?? null,
+        labelsPerRoll: spec.labelsPerRoll != null ? String(spec.labelsPerRoll) : null,
         pjoNo: pjo.pjoNo,
         woNo: wo.woNo,
         lotNo: insp.inspNo,
@@ -307,9 +340,9 @@ export function qcRoutes(deps: Deps) {
         const cartonQty = c < cartons ? per : total.minus(per.times(cartons - 1));
         const labelNo = await nextNumber(tx, "LBL", now);
         const data: Record<string, string | null> = { ...base, labelNo, qty: `${q(cartonQty)} ${insp.uom}`, cartonNo: `${c} / ${cartons}` };
-        const fields = (template.fields as string[]).filter((k) => (LABEL_FIELDS as readonly string[]).includes(k));
+        const fields = (template.fields as string[]).filter((k) => (LABEL_FIELDS.SHIPPING as readonly string[]).includes(k));
         const l = await tx.shippingLabel.create({
-          data: { labelNo, inspectionId: insp.id, templateId: template.id, cartonNo: c, cartonCount: cartons, qty: cartonQty, uom: insp.uom, data: { ...data, fields, barcode: template.barcode, barcodeValue: data[template.barcodeField] ?? labelNo, widthMm: template.widthMm, heightMm: template.heightMm } as Prisma.InputJsonValue, createdById: user.id },
+          data: { labelNo, inspectionId: insp.id, templateId: template.id, cartonNo: c, cartonCount: cartons, qty: cartonQty, uom: insp.uom, data: { ...data, fields, barcode: template.barcode, barcodeValue: data[template.barcodeField] ?? labelNo, widthMm: template.widthMm, heightMm: template.heightMm, options: template.options, companyName: company?.companyName ?? null } as Prisma.InputJsonValue, createdById: user.id },
         });
         ids.push(l.id);
       }

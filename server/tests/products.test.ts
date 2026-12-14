@@ -216,13 +216,16 @@ describe("Master Card sections and QPA", () => {
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const sons = (await w.admin.get(`/boms/${w.bomId2}`).expect(200)).body.data.components.map((c: { sonCode: string }) => c.sonCode);
-    // A machine of another category is refused as the default machine.
+    // A step takes a machine category that can do its process, never a machine.
     const pr = (await w.admin.post("/planning/processes", { code: "PRINT", name: "Printing", sequence: 10 }).expect(201)).body.data.id;
-    const cat = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
-    const cat2 = (await w.admin.post("/planning/machine-categories", { code: "OTHER", name: "Other", processIds: [pr] }).expect(201)).body.data.id;
-    const m = (await w.admin.post("/planning/machines", { code: "P-1", name: "Press 1", categoryId: cat2 }).expect(201)).body.data.id;
-    const bad = await w.planner.patch(`/products/${id}/cards/${d.id}`, { spec: { ...SPEC, processDetail: [{ seq: 1, machineCategoryId: cat, defaultMachineId: m }] } }).expect(422);
-    expect(bad.body.issues[0].path).toBe("spec.processDetail.0.defaultMachineId");
+    const sl = (await w.admin.post("/planning/processes", { code: "SLIT", name: "Slitting", sequence: 20 }).expect(201)).body.data.id;
+    const press = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
+    const slitter = (await w.admin.post("/planning/machine-categories", { code: "SLITTER", name: "Slitter", processIds: [sl] }).expect(201)).body.data.id;
+    const routineId = (await w.admin.post("/shopfloor/routines", { code: "R-PR", name: "Print", processIds: [pr] }).expect(201)).body.data.id;
+    const save = (machineCategoryId: string) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...SPEC, processDetail: [{ seq: 1, machineCategoryId }] } });
+    const bad = await save(slitter).expect(422);
+    expect(bad.body.issues[0]).toMatchObject({ path: "spec.processDetail.0.machineCategoryId", message: "Machines in SLITTER can't do Printing" });
+    await save(press).expect(200);
 
     await w.planner
       .patch(`/products/${id}/cards/${d.id}`, {

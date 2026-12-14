@@ -57,14 +57,17 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("planning", "Job Order", "planning.jo.release", "Release, hold and cancel Job Orders"),
   p("planning", "Job Order", "planning.jo.complete", "Confirm Job Order (Work Order) completion"),
   p("planning", "Daily Job Information", "planning.daily.view", "View Daily Job Information"),
+  p("planning", "Production Schedule", "planning.schedule.view", "View the production schedule (machine timeline)"),
+  p("planning", "Production Schedule", "planning.schedule.manage", "Run auto scheduling and apply the schedule"),
+  p("planning", "Production Schedule", "planning.schedule.urgent", "Insert urgent Job Orders ahead of the queue (reschedule)"),
   p("planning", "Material Requisition Sheet", "planning.mrs.view", "View Material Requisition Sheets"),
   p("planning", "Material Requisition Sheet", "planning.mrs.issue", "Create MRS and issue material"),
   p("planning", "MRS Additional Issued", "planning.mrs.additional", "Issue additional material"),
   p("planning", "Production Order Complete Utility", "planning.completion.complete", "Complete production orders"),
   p("planning", "Production Order Complete Utility", "planning.completion.override", "Complete with authorised exceptions (override)"),
   p("planning", "Reason Codes", "planning.reason.manage", "Maintain reasons for additional issue, reject and scrap"),
-  p("planning", "Masters", "planning.master.view", "View Machine, Machine Category and Process"),
-  p("planning", "Masters", "planning.master.manage", "Maintain Machine, Machine Category and Process"),
+  p("planning", "Masters", "planning.master.view", "View Machine, Machine Category, Process, machine speeds and the shift calendar"),
+  p("planning", "Masters", "planning.master.manage", "Maintain Machine, Machine Category, Process, machine speeds and the shift calendar"),
 
   // C. Shopfloor
   p("shopfloor", "Routines", "shopfloor.routine.view", "View Routine and Production Routine Masters"),
@@ -154,6 +157,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "planning.reason.manage",
       "planning.completion.complete",
       "planning.completion.override",
+      "planning.schedule.urgent",
       "reports.export",
     ],
   },
@@ -177,6 +181,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     description: "Material issue, additional issue, returns and rejects.",
     permissions: [
       "shopfloor.handheld",
+      "shopfloor.machine.change",
       "planning.jo.view",
       "planning.pjo.view",
       "planning.mrs.view",
@@ -196,6 +201,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     description: "Records IQC and OQC inspections and prints labels.",
     permissions: [
       "shopfloor.handheld",
+      "shopfloor.machine.change",
       "bom.view",
       "planning.jo.view",
       "planning.pjo.view",
@@ -214,7 +220,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "QC_SUPERVISOR",
     name: "QC Supervisor",
     description: "All QC functions including dispositions, templates and the Defect Master.",
-    permissions: [...views, ...all("qc."), "shopfloor.handheld", "reports.export"],
+    permissions: [...views, ...all("qc."), "shopfloor.handheld", "shopfloor.machine.change", "reports.export"],
   },
   {
     code: "MANAGEMENT",

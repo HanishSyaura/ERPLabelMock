@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Plus, Trash2, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -119,7 +120,7 @@ export function IqcReceivingJourney() {
       <Card className="mb-4">
         <Journey steps={steps} current={step} />
       </Card>
-      {error && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{error}</p>}
+      {error && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{error}</p>}
 
       {step === "lot" && (
         <Card title="1. The lot received">
@@ -162,7 +163,7 @@ export function IqcReceivingJourney() {
       {step === "inspect" && i && (
         <Card title={`2. Inspect ${i.inspNo}`}>
           <p className="mb-3 text-sm text-muted">
-            {i.part?.code} · lot {i.lotRef} · {i.qty} {i.uom} {i.sampleSize ? `(sample ${i.sampleSize})` : "(100 %)"}
+            {i.part?.code} · lot {i.lotRef} · {formatQty(i.qty)} {i.uom} {i.sampleSize ? `(sample ${i.sampleSize})` : "(100 %)"}
           </p>
           {i.checks.length === 0 && <p className="mb-3 text-sm text-muted">No template checks: record defects and the reject quantity.</p>}
           <ul className="space-y-3">
@@ -306,7 +307,7 @@ export function IqcReceivingJourney() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <span className="text-xs text-muted">
             Step {index + 1} of 4 · {steps[index]!.label}
           </span>

@@ -17,7 +17,7 @@ export function ReasonCodePage() {
     <>
       <PageHeader
         title="Reason Code"
-        description="Reasons used by MRS Additional Issued, MRS Reject and Scrap Bad Material. Deactivate a reason instead of deleting it; past movements keep it."
+        description="Reasons people choose when material is issued extra, rejected or scrapped."
         crumbs={[{ label: "Master Data" }, { label: "Reason Code" }]}
       />
       <Tabs tabs={CATEGORIES.map((c) => ({ id: c.id, label: c.label }))} value={category} onChange={(id) => setParams({ category: id })} />

@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Barcode as BarcodeIcon, Plus, Users } from "lucide-react";
+import { Barcode as BarcodeIcon, Gauge, Plus, Users } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router";
-import { Barcode, BarcodePrintDialog } from "@/components/barcode";
-import { DataTable, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { Navigate, useSearchParams } from "react-router";
+import { RecordLabelDialog } from "@/modules/labels/record-label";
+import { DataTable, PageHeader, SearchInput, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Button, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
@@ -11,6 +11,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { MachineRatesDialog } from "./capacity-pages";
 import { useDevices, useMachineCategories, useMachines, usePlanningMutation, useProcesses, type Device, type Machine, type MachineCategory, type Process } from "./api";
 
 // ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ export function ProcessPage() {
     <>
       <PageHeader
         title="Process"
-        description="Manufacturing activities (printing, lamination, die cutting, slitting…). Machine categories say which machines can do each process."
+        description="The steps a label goes through, such as printing, die cutting and slitting."
         crumbs={[{ label: "Master Data" }, { label: "Process" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New process</Button>}
       />
@@ -72,10 +73,11 @@ const Empty = ({ text }: { text: string }) => <p className="px-4 py-12 text-cent
 function ProcessDialog({ process, onClose }: { process: Process | null; onClose: () => void }) {
   const toast = useToast();
   const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "" });
+  const [usesDie, setUsesDie] = useState(process?.usesDie ?? false);
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => {
     const { code, ...rest } = form;
-    const payload = { ...rest, sequence: Number(form.sequence) || 0, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
+    const payload = { ...rest, sequence: Number(form.sequence) || 0, usesDie, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
     return process ? api.patch(`/planning/processes/${process.id}`, payload) : api.post("/planning/processes", { ...payload, code });
   });
   const submit = (e: FormEvent) => {
@@ -94,6 +96,13 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           {(p) => <Input {...p} inputMode="numeric" value={form.sequence} onChange={set("sequence")} />}
         </Field>
         <Field label="Description" className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" className="mt-1" checked={usesDie} onChange={(e) => setUsesDie(e.target.checked)} />
+          <span>
+            Uses the die on the Master Card
+            <span className="block text-muted">Auto schedule then never plans two Job Orders with the same die at the same time.</span>
+          </span>
+        </label>
         <fieldset className="grid gap-4 border-t border-line pt-4 sm:col-span-2 sm:grid-cols-2">
           <legend className="float-left mb-1 w-full text-sm font-medium sm:col-span-2">Reject limit</legend>
           <p className="clear-both text-xs text-muted sm:col-span-2">
@@ -152,7 +161,7 @@ export function MachineCategoryPage() {
     <>
       <PageHeader
         title="Machine Category"
-        description="Groups machines of the same type. Each category lists the processes it can do and the operators authorised to run it."
+        description="Machines of the same type, what they can do, and who may run them."
         crumbs={[{ label: "Master Data" }, { label: "Machine Category" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New category</Button>}
       />
@@ -284,22 +293,25 @@ function OperatorsDialog({ category, editable, onClose }: { category: MachineCat
 // ---------------------------------------------------------------------------
 
 export function MachinePage() {
-  const { can } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "devices" ? "devices" : "machines";
+  const [params] = useSearchParams();
+  if (params.get("tab") === "devices") return <Navigate to="/master-data/handheld-device" replace />;
   return (
     <>
       <PageHeader
         title="Machine"
-        description="Each machine has a unique code printed as its barcode. Operators scan it on shared handhelds; a handheld can also be pinned to one machine."
+        description="Every machine and its barcode. Operators scan the barcode to start work."
         crumbs={[{ label: "Master Data" }, { label: "Machine" }]}
       />
-      <Tabs
-        value={tab}
-        onChange={(t) => setParams(t === "machines" ? {} : { tab: t })}
-        tabs={[{ id: "machines", label: "Machines" }, ...(can("shopfloor.device.manage") || can("planning.master.view") ? [{ id: "devices" as const, label: "Handheld devices" }] : [])]}
-      />
-      {tab === "machines" ? <MachineList /> : <DeviceList />}
+      <MachineList />
+    </>
+  );
+}
+
+export function HandheldDevicePage() {
+  return (
+    <>
+      <PageHeader title="Handheld Device" description="Handhelds that have signed in. Pin one to a machine so it opens there directly." crumbs={[{ label: "Master Data" }, { label: "Handheld Device" }]} />
+      <DeviceList />
     </>
   );
 }
@@ -312,12 +324,22 @@ function MachineList() {
   const list = useMachines({ q, status });
   const [editing, setEditing] = useState<Machine | "new" | null>(null);
   const [label, setLabel] = useState<Machine | null>(null);
+  const [rates, setRates] = useState<Machine | null>(null);
   const columns: Column<Machine>[] = [
     { key: "code", header: "Machine Code", cell: (m) => <span className="font-medium">{m.code}</span> },
     { key: "name", header: "Machine Name", cell: (m) => m.name },
     { key: "cat", header: "Machine Category", cell: (m) => m.category.name },
     { key: "loc", header: "Location", hideOnMobile: true, cell: (m) => m.location ?? <span className="text-muted">—</span> },
     { key: "state", header: "Machine Status", cell: (m) => (m.isActive ? <StatusBadge kind="machine" value={m.status} /> : <StatusBadge kind="record" value="INACTIVE" />) },
+    {
+      key: "speeds",
+      header: "Speeds",
+      cell: (m) => (
+        <Button size="sm" variant="ghost" icon={<Gauge className="size-4" />} onClick={(e) => (e.stopPropagation(), setRates(m))}>
+          {m.processCount ? `${m.rateCount} / ${m.processCount}` : "—"}
+        </Button>
+      ),
+    },
     { key: "dev", header: "Handheld", hideOnMobile: true, cell: (m) => (m.devices.length ? m.devices.map((d) => d.name ?? d.id.slice(0, 8)).join(", ") : <span className="text-muted">Shared</span>) },
     {
       key: "act",
@@ -359,17 +381,9 @@ function MachineList() {
         empty={<Empty text="No machines yet." />}
       />
       {editing && <MachineDialog machine={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {rates && <MachineRatesDialog machine={rates} onClose={() => setRates(null)} />}
       {label && (
-        <BarcodePrintDialog title={`Machine barcode – ${label.code}`} onClose={() => setLabel(null)}>
-          <div className="flex flex-col items-center gap-2 text-center">
-            <p className="text-xl font-bold">{label.code}</p>
-            <p className="text-sm">
-              {label.name} · {label.category.name}
-            </p>
-            <Barcode value={label.code} />
-            <Barcode value={label.code} kind="qrcode" scale={4} />
-          </div>
-        </BarcodePrintDialog>
+        <RecordLabelDialog type="MACHINE" title={`Machine label – ${label.code}`} values={{ machineCode: label.code, machineName: label.name, category: label.category.name, processes: label.category.processes?.join(", ") || null }} onClose={() => setLabel(null)} />
       )}
     </>
   );
