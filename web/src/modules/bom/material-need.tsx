@@ -57,7 +57,7 @@ export const allowanceText = (a: MaterialRequirement["allowance"]) =>
     .map((s) => `${s.process ?? `Step ${s.seq}`}: ${[...(Number(s.setupWasteM) ? [`${groupQty(s.setupWasteM)} m setup`] : []), ...(Number(s.runningWastePct) ? [`${s.runningWastePct}% running`] : [])].join(", ")}`)
     .join(" · ");
 
-/** Net, setup, running and total of every Son Code for one quantity on a Master Card. */
+/** Net, setup, running and total of every Component Code for one quantity on a Master Card. */
 export function MaterialNeedPanel({ productId, cardId, uom }: { productId: string; cardId: string; uom: string }) {
   const [qty, setQty] = useState("10000");
   const [asked, setAsked] = useState(qty);
@@ -80,7 +80,7 @@ export function MaterialNeedPanel({ productId, cardId, uom }: { productId: strin
         ) : !r.data ? (
           <LoadingState />
         ) : !r.data.lines.length ? (
-          <p className="py-4 text-center text-sm text-muted">The Father Code has no Son Codes yet.</p>
+          <p className="py-4 text-center text-sm text-muted">The Parent Code has no Component Codes yet.</p>
         ) : (
           <>
             <p className="mb-2 text-xs text-muted">{r.data.allowance.length ? `Waste allowance – ${allowanceText(r.data.allowance)}` : "This card has no waste allowance: the material is QPA × quantity."}</p>

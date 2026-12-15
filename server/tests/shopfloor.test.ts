@@ -44,7 +44,7 @@ async function setup(): Promise<World> {
   for (const cat of [flexo, slitter]) await admin.put(`/planning/machine-categories/${cat}/operators`, { userIds: [opUser.id] }).expect(200);
   await admin.put(`/planning/machine-categories/${flexo}/operators`, { userIds: [opUser.id, op2User.id] }).expect(200);
 
-  // Father Code -> Production Job Order -> Job Order (Work Order) with route PRINT -> SLIT
+  // Parent Code -> Production Job Order -> Job Order (Work Order) with route PRINT -> SLIT
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const up = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
   const bomId = (await admin.post("/boms", { fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;

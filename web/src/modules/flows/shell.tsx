@@ -286,7 +286,7 @@ export function JobOrderPicker({ status, onPick, empty = "No Job Orders match." 
   const list = useQuery({ queryKey: ["planning", "wos", "flow-pick", status, q], queryFn: () => api.list<WoRow>(`/planning/work-orders${qs({ status, q, pageSize: 30 })}`) });
   return (
     <Card title="Job Order">
-      <SearchInput value={q} onChange={setQ} placeholder="Job Order, order, Father Code, label" />
+      <SearchInput value={q} onChange={setQ} placeholder="Job Order, order, Parent Code, label" />
       <div className="mt-3">
         {list.isPending ? (
           <LoadingState />

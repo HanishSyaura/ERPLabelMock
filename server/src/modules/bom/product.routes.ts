@@ -75,7 +75,7 @@ export function productRoutes(deps: Deps) {
         take: f.pageSize,
         include: {
           bom: { select: { fatherCode: true, labelDescription: true, currentArtworkRevNo: true, artworkRevisions: { orderBy: { revisionNo: "desc" }, take: 1, select: { file: true } } } },
-          cards: { where: { status: { in: ["DRAFT", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
+          cards: { where: { status: { in: ["DRAFT", "SAMPLE", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
           part: { select: { id: true, nmiNo: true } },
         },
       }),
@@ -105,7 +105,7 @@ export function productRoutes(deps: Deps) {
     );
   });
 
-  /** Active Father Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
+  /** Active Parent Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
   r.get("/available-father-codes", requireAnyPermission("bom.product.manage", "bom.material.manage"), async (req, res) => {
     const f = query(req, z.object({ q: z.string().trim().max(60).optional() }));
     const rows = await db.bom.findMany({
@@ -130,9 +130,9 @@ export function productRoutes(deps: Deps) {
 
   r.put("/:id/require-approval", requirePermission("bom.mastercard.release"), async (req, res) => {
     const { id } = params(req, idParam);
-    const { requireApproval } = body(req, z.object({ requireApproval: z.boolean() }));
-    await db.$transaction((tx) => svc.setRequireApproval(tx, actor(req), id, requireApproval));
-    res.json(ok({ requireApproval }));
+    const rules = body(req, z.object({ requireApproval: z.boolean().optional(), requireSample: z.boolean().optional() }));
+    await db.$transaction((tx) => svc.setReleaseRules(tx, actor(req), id, rules));
+    res.json(ok(rules));
   });
   /** Artwork revisions a proof can be sent for. */
   r.get("/:id/artwork-revisions", requirePermission("bom.view"), async (req, res) => {
@@ -162,7 +162,7 @@ export function productRoutes(deps: Deps) {
     if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
     res.json(ok(await svc.cardConversion(db, cardId, f)));
   });
-  /** Material for a quantity: net + setup + running waste per Son Code, from this revision's data. */
+  /** Material for a quantity: net + setup + running waste per Component Code, from this revision's data. */
   r.get("/:id/cards/:cardId/material-requirement", requirePermission("bom.view"), async (req, res) => {
     const { id, cardId } = params(req, cardParams);
     const f = query(

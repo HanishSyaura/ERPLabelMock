@@ -33,7 +33,7 @@ export interface ConversionFacts {
   feedLengthMm: number | null;
   actualUps: number | null;
   labelsPerRoll: number | null;
-  /** Width and weight of the web being converted (one Son Code). */
+  /** Width and weight of the web being converted (one Component Code). */
   webWidthMm: number | null;
   gsm: number | null;
 }

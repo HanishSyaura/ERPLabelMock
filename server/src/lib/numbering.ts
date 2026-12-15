@@ -43,4 +43,5 @@ export const NUMBER_SEQUENCES = [
   { key: "APR", prefix: "APR", padding: 5, yearly: true },
   { key: "ROL", prefix: "ROL", padding: 6, yearly: true },
   { key: "SCH", prefix: "SCH", padding: 5, yearly: true },
+  { key: "SMP", prefix: "SMP", padding: 5, yearly: true },
 ] as const;

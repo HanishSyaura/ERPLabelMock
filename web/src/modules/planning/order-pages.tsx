@@ -16,6 +16,7 @@ import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
+import { SampleNotice } from "@/modules/sample/sample-link";
 import { ApproveRejectDialog } from "./approve-reject-dialog";
 import { CorrectOutputDialog } from "./correct-output-dialog";
 import { AuthorizeDialog, ChangeMachineDialog, JobOrderDialog } from "./order-dialogs";
@@ -68,14 +69,16 @@ export function PjoListPage() {
       header: "Production Job Order",
       cell: (p) => (
         <div>
-          <p className="font-medium whitespace-nowrap">{p.pjoNo}</p>
+          <p className="font-medium whitespace-nowrap">
+            {p.pjoNo} {p.kind === "SAMPLE" && <Badge tone="warning">Sample</Badge>}
+          </p>
           <p className="text-xs text-muted">{p.customerRef ?? "—"}</p>
         </div>
       ),
     },
     {
       key: "fc",
-      header: "Father Code / Label",
+      header: "Parent Code / Label",
       cell: (p) => (
         <div className="min-w-0">
           <p className="font-medium">{p.fatherCode}</p>
@@ -119,7 +122,7 @@ export function PjoListPage() {
         onRowClick={(p) => navigate(`/planning/production-job-order/${p.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Father Code" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Parent Code" />
             {PJO_STAGES.find((s) => s.id === stage)!.statuses.length > 0 && (
               <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-40" aria-label="Status">
                 <option value="">All statuses</option>
@@ -161,6 +164,7 @@ export function PjoDetailPage() {
         crumbs={[{ label: "Planning" }, { label: "Production Job Order", to: "/planning/production-job-order" }, { label: p.pjoNo }]}
         actions={
           <>
+            {p.sample && <SampleNotice sample={p.sample} />}
             <PrintDocumentButton type="PJO" id={p.id} />
             {(p.status === "RELEASED" || p.status === "CLOSED") && (
               <Link to={`/planning/production-job-order/${p.id}/finish`}>
@@ -215,12 +219,12 @@ export function PjoDetailPage() {
                   ? p.bom.newerRevisionAvailable
                     ? p.product
                       ? "A newer Master Card is released; releasing this order will use it."
-                      : "The Father Code has newer revisions; releasing will use them."
+                      : "The Parent Code has newer revisions; releasing will use them."
                     : "These revisions are frozen when the order is released."
                   : "Frozen at release. Later BOM changes don't affect this order."}
               </p>
               <Link to={`/bom/${p.bom.id}`} className="text-xs text-primary hover:underline">
-                Open Father Code
+                Open Parent Code
               </Link>
             </div>
           </div>
@@ -342,14 +346,16 @@ function JobOrderList() {
       header: "Job Order",
       cell: (w) => (
         <div>
-          <p className="font-medium whitespace-nowrap">{w.woNo}</p>
+          <p className="font-medium whitespace-nowrap">
+            {w.woNo} {w.sample && <Badge tone="warning">Sample</Badge>}
+          </p>
           <p className="text-xs text-muted">{w.pjoNo}</p>
         </div>
       ),
     },
     {
       key: "fc",
-      header: "Father Code / Label",
+      header: "Parent Code / Label",
       cell: (w) => (
         <div className="min-w-0">
           <p className="font-medium">{w.fatherCode}</p>
@@ -394,7 +400,7 @@ function JobOrderList() {
         onRowClick={(w) => navigate(`/planning/job-order/${w.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, Father Code, label" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, Parent Code, label" />
             <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-48" aria-label="Status">
               <option value="">All statuses</option>
               <option value="RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED,ON_HOLD">Open (released to production)</option>
@@ -450,6 +456,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         crumbs={[{ label: "Planning" }, { label: "Job Order", to: "/planning/job-order" }, { label: wo.woNo }]}
         actions={
           <>
+            {wo.pjo.sample && <SampleNotice sample={wo.pjo.sample} />}
             <PrintDocumentButton type="JOB_ORDER" id={wo.id} label="Print traveller" />
             <Button icon={<BarcodeIcon className="size-4" />} onClick={() => setDialog({ kind: "barcode" })}>
               Barcode

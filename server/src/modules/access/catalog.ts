@@ -8,7 +8,7 @@
  * Keys are added per phase. A key for a function that is not built yet is
  * still listed so roles can be prepared, and its menu says "not built yet".
  */
-export type ModuleKey = "system" | "bom" | "planning" | "shopfloor" | "qc" | "reports";
+export type ModuleKey = "system" | "bom" | "planning" | "shopfloor" | "qc" | "sample" | "reports";
 
 export interface PermissionDef {
   key: string;
@@ -33,21 +33,21 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("system", "Audit", "system.audit.view", "View the audit trail"),
   p("system", "Documents", "system.documents.manage", "Design printed document templates (header, content, footer) and the company letterhead"),
 
-  // A. BOM (Father Code -> Son Codes)
-  p("bom", "Father Code", "bom.view", "View Father Codes, artwork, Son Codes and revision history"),
-  p("bom", "Father Code", "bom.create", "Create Father Codes"),
-  p("bom", "Father Code", "bom.edit", "Edit the label description (creates an artwork revision)"),
-  p("bom", "Father Code", "bom.status", "Activate / deactivate Father Codes"),
+  // A. BOM (Parent Code -> Component Codes)
+  p("bom", "Parent Code", "bom.view", "View Parent Codes, artwork, Component Codes and revision history"),
+  p("bom", "Parent Code", "bom.create", "Create Parent Codes"),
+  p("bom", "Parent Code", "bom.edit", "Edit the label description (creates an artwork revision)"),
+  p("bom", "Parent Code", "bom.status", "Activate / deactivate Parent Codes"),
   p("bom", "Artwork", "bom.artwork.upload", "Upload and replace artwork (creates an artwork revision)"),
   p("bom", "Artwork", "bom.artwork.revise", "Manage artwork revisions (restore a previous artwork revision)"),
-  p("bom", "Son Code", "bom.son.add", "Add Son Codes"),
-  p("bom", "Son Code", "bom.son.edit", "Edit Son Codes"),
-  p("bom", "Son Code", "bom.son.remove", "Remove Son Codes"),
-  p("bom", "Son Code", "bom.revision.manage", "Manage BOM component revisions (restore a previous component list)"),
+  p("bom", "Component Code", "bom.son.add", "Add Component Codes"),
+  p("bom", "Component Code", "bom.son.edit", "Edit Component Codes"),
+  p("bom", "Component Code", "bom.son.remove", "Remove Component Codes"),
+  p("bom", "Component Code", "bom.revision.manage", "Manage BOM component revisions (restore a previous component list)"),
   p("bom", "Product", "bom.product.manage", "Create and edit products and Master Card drafts"),
   p("bom", "Product", "bom.mastercard.release", "Release Master Card revisions (production uses them)"),
   p("bom", "Customer Approval", "bom.approval.manage", "Send proofs and colours to the customer and record the answer"),
-  p("bom", "Material", "bom.material.manage", "Maintain the material reference list used by Son Codes"),
+  p("bom", "Material", "bom.material.manage", "Maintain the material reference list used by Component Codes"),
 
   // B. Planning
   p("planning", "Production Job Order", "planning.pjo.view", "View Production Job Orders"),
@@ -122,6 +122,11 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("qc", "Colour Standard Master", "qc.colour.view", "View the Colour Standard Master and check a colour reading"),
   p("qc", "Colour Standard Master", "qc.colour.manage", "Maintain the Colour Standard Master (targets and tolerances)"),
 
+  // E. Sample management
+  p("sample", "Sample Request", "sample.view", "View sample requests, their rounds and approved samples"),
+  p("sample", "Sample Request", "sample.manage", "Register sample requests, make sample rounds (freezes the Master Card draft and makes the sample Job Order), send samples and record the customer's answer"),
+  p("sample", "Sample Request", "sample.approve", "Accept or decline sample requests and approve or fail a sample before it leaves"),
+
   // Reports & dashboards (Phase 6)
   p("reports", "Reports", "reports.view", "View dashboards and reports"),
   p("reports", "Reports", "reports.export", "Export reports (Excel / CSV / PDF)"),
@@ -156,7 +161,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "PRODUCTION_PLANNER",
     name: "Production Planner",
     description: "BOM and Planning: job orders, daily job information, MRS, planning masters.",
-    permissions: [...views, ...all("bom."), ...all("planning."), "reports.export"].filter(
+    permissions: [...views, ...all("bom."), ...all("planning."), "sample.manage", "reports.export"].filter(
       (k) => k !== "planning.completion.override",
     ),
   },
@@ -247,7 +252,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "QC_SUPERVISOR",
     name: "QC Supervisor",
     description: "All QC functions including dispositions, templates and the Defect Master.",
-    permissions: [...views, ...all("qc."), "shopfloor.handheld", "shopfloor.machine.change", "reports.export"],
+    permissions: [...views, ...all("qc."), "sample.approve", "shopfloor.handheld", "shopfloor.machine.change", "reports.export"],
   },
   {
     code: "MANAGEMENT",

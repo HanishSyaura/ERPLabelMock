@@ -95,6 +95,8 @@ const inkPages = () => import("@/modules/planning/ink-pages");
 const InkBatchPage = lazyNamed(inkPages, "InkBatchPage");
 const InkBatchDetailPage = lazyNamed(inkPages, "InkBatchDetailPage");
 const CustomerApprovalPage = lazyNamed(() => import("@/modules/bom/approval-page"), "CustomerApprovalPage");
+const SampleRequestPage = lazyNamed(() => import("@/modules/sample/sample-page"), "SampleRequestPage");
+const SampleDetailPage = lazyNamed(() => import("@/modules/sample/sample-page"), "SampleDetailPage");
 const ShiftHandoverPage = lazyNamed(() => import("@/modules/shopfloor/handover-page"), "ShiftHandoverPage");
 const RollPage = lazyNamed(() => import("@/modules/shopfloor/roll-page"), "RollPage");
 const MaintenancePage = lazyNamed(() => import("@/modules/shopfloor/maintenance-page"), "MaintenancePage");
@@ -146,6 +148,7 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "ink-batch": InkBatchPage,
   "machine-maintenance": MaintenancePage,
   "customer-approval": CustomerApprovalPage,
+  "sample-request": SampleRequestPage,
   "shift-handover": ShiftHandoverPage,
   "roll-tracking": RollPage,
   "in-process-inspection": ProcessInspectionPage,
@@ -166,6 +169,7 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/:id", "bom.view", BomDetailPage],
   ["/bom/products/:id", "bom.view", ProductDetailPage],
   ["/bom/master-card/:id", "bom.view", MasterCardPage],
+  ["/sample/sample-request/:id", "sample.view", SampleDetailPage],
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
   ["/master-data/part-master/new", "bom.material.manage", NewPartJourney],
   ["/master-data/part-master/:id", "bom.view", PartDetailPage],

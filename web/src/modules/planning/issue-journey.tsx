@@ -80,7 +80,7 @@ export function IssueMaterialJourney() {
 
       {step === "mrs" && (
         <Card title="1. Which MRS?">
-          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Father Code" />
+          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Parent Code" />
           <ul className="mt-3 divide-y divide-line">
             {rows.map((r) => (
               <li key={r.id}>

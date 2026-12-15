@@ -24,6 +24,7 @@ import { downtimeRoutes } from "./modules/shopfloor/downtime.routes";
 import { handoverRoutes } from "./modules/shopfloor/handover.routes";
 import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
 import { rollRoutes } from "./modules/shopfloor/rolls.routes";
+import { sampleRoutes } from "./modules/sample/sample.routes";
 import { setupRoutes } from "./modules/shopfloor/setup.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
 import { partTaxonomyRoutes } from "./modules/masterdata/parts.routes";
@@ -118,6 +119,7 @@ export function createApp(deps: Deps) {
     ["/shopfloor", setupRoutes(deps)],
     ["/shopfloor/handovers", handoverRoutes(deps)],
     ["/rolls", rollRoutes(deps)],
+    ["/samples", sampleRoutes(deps)],
     ["/maintenance", maintenanceRoutes(deps)],
     ["/ink/formulas", inkFormulaRoutes(deps)],
     ["/ink", inkRoutes(deps)],

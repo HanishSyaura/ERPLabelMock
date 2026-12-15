@@ -70,8 +70,8 @@ describe("artwork upload", () => {
   });
 });
 
-describe("Father Code and artwork revisions", () => {
-  it("creates a Father Code at artwork revision 1 with a generated code and audit", async () => {
+describe("Parent Code and artwork revisions", () => {
+  it("creates a Parent Code at artwork revision 1 with a generated code and audit", async () => {
     const bom = await createFather(admin);
     expect(bom.fatherCode).toBe("BOM-000001");
     const detail = await admin.get(`/boms/${bom.id}`).expect(200);
@@ -166,7 +166,7 @@ describe("Father Code and artwork revisions", () => {
     await artist.patch(`/boms/${bom.id}/artwork`, { fileId: up.file.id }).expect(200);
   });
 
-  it("deactivated Father Codes can't feed new production; historical rows can't be deleted", async () => {
+  it("deactivated Parent Codes can't feed new production; historical rows can't be deleted", async () => {
     const bom = await createFather(admin, "Sambal 200g");
     await admin.get(`/boms/${bom.id}/production-snapshot`).expect(200);
     await admin.put(`/boms/${bom.id}/status`, { status: "INACTIVE", reason: "Product discontinued" }).expect(200);
@@ -177,7 +177,7 @@ describe("Father Code and artwork revisions", () => {
     await expect(t.db.bomArtworkRevision.update({ where: { id: rev.id }, data: { labelDescription: "x" } })).rejects.toThrow(/immutable/);
   });
 
-  it("lists with thumbnail info, Son Code count, search by material code and paging", async () => {
+  it("lists with thumbnail info, Component Code count, search by material code and paging", async () => {
     const a = await createFather(admin, "Apple Juice", "apple.png", "#0a0");
     await createFather(admin, "Banana Chips", "banana.png", "#ff0");
     const m = await material(admin, "PP-WHITE-80");
@@ -190,8 +190,8 @@ describe("Father Code and artwork revisions", () => {
   });
 });
 
-describe("Son Codes and component revisions", () => {
-  it("adds several Son Codes in one component revision, filling description and unit from the material", async () => {
+describe("Component Codes and component revisions", () => {
+  it("adds several Component Codes in one component revision, filling description and unit from the material", async () => {
     const bom = await createFather(admin);
     const face = await material(admin, "pp-white-80", "PP White 80mic face stock", "M2");
     const ribbon = await material(admin, "RIB-WAX-110", "Wax ribbon 110mm", "ROLL");
@@ -220,7 +220,7 @@ describe("Son Codes and component revisions", () => {
     expect(history.body.data[0].remarks).toContain("Duplicate component confirmed: INK-CYAN");
   });
 
-  it("edits, removes and never reuses Son Codes; each change is one revision with a diff", async () => {
+  it("edits, removes and never reuses Component Codes; each change is one revision with a diff", async () => {
     const bom = await createFather(admin);
     const a = await material(admin, "MAT-A", "Material A", "PCS");
     const b = await material(admin, "MAT-B", "Material B", "KG");
@@ -257,7 +257,7 @@ describe("Son Codes and component revisions", () => {
       ["BOM-000001-01", "2"],
       ["BOM-000001-02", "1"],
     ]);
-    // A removed Son Code can't be edited
+    // A removed Component Code can't be edited
     const gone = await admin.patch(`/boms/${bom.id}/son-codes/${sonB.sonCodeId}`, { quantity: 9 });
     expect(gone.body.code).toBe("SON_CODE_NOT_ACTIVE");
   });
@@ -270,7 +270,7 @@ describe("Son Codes and component revisions", () => {
     expect(stale.status).toBe(409);
   });
 
-  it("restores an earlier component list as a new revision and reactivates its Son Codes", async () => {
+  it("restores an earlier component list as a new revision and reactivates its Component Codes", async () => {
     const bom = await createFather(admin);
     const a = await material(admin, "MAT-A");
     const b = await material(admin, "MAT-B");
@@ -310,7 +310,7 @@ describe("Son Codes and component revisions", () => {
     expect(frozen.labelDescription).toBe("Snapshot Label");
   });
 
-  it("enforces Son Code permissions", async () => {
+  it("enforces Component Code permissions", async () => {
     const bom = await createFather(admin);
     const m = await material(admin, "MAT-P");
     await t.createUser("op", ["PRODUCTION_OPERATOR"]);

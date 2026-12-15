@@ -5,6 +5,7 @@ import {
   Database,
   Factory,
   FileImage,
+  FlaskConical,
   LayoutDashboard,
   PackageOpen,
   Route,
@@ -57,7 +58,7 @@ export const NAV_MODULES: NavModule[] = [
     label: "Master Card",
     icon: FileImage,
     pages: [
-      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Father Code (artwork + label description) with its Son Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
+      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Parent Code (artwork + label description) with its Component Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
       { id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." },
     ],
   },
@@ -105,6 +106,15 @@ export const NAV_MODULES: NavModule[] = [
     ],
   },
   {
+    id: "sample",
+    label: "Sample",
+    icon: FlaskConical,
+    single: true,
+    pages: [
+      { id: "sample-request", label: "Sample Request", path: "/sample/sample-request", permission: "sample.view", phase: 7, built: true, summary: "Samples asked for by customers or inside: accepted, made as a sample Job Order from a frozen Master Card revision, approved inside, sent, answered by the customer; the approved one is the golden sample." },
+    ],
+  },
+  {
     id: "reports",
     label: "Reports",
     icon: BarChart3,
@@ -120,7 +130,7 @@ export const NAV_MODULES: NavModule[] = [
     icon: Database,
     supporting: true,
     pages: [
-      { id: "part-master", label: "Part Master", group: "Part Master", tab: "Parts", path: "/master-data/part-master", permission: "bom.view", phase: 2, built: true, summary: "Parts production uses (label stock, film, ink, varnish, foil, ribbon, core…) with category, group and specifications. Son Codes pick from here." },
+      { id: "part-master", label: "Part Master", group: "Part Master", tab: "Parts", path: "/master-data/part-master", permission: "bom.view", phase: 2, built: true, summary: "Parts production uses (label stock, film, ink, varnish, foil, ribbon, core…) with category, group and specifications. Component Codes pick from here." },
       { id: "part-group-master", label: "Part Group Master", group: "Part Master", tab: "Groups", path: "/master-data/part-group-master", permission: "bom.view", phase: 2, built: true, summary: "Groups inside a part category, e.g. PP white gloss under Label stock." },
       { id: "part-category-master", label: "Part Category Master", group: "Part Master", tab: "Categories", path: "/master-data/part-category-master", permission: "bom.view", phase: 2, built: true, summary: "Part categories and their kind, which decides the specification fields." },
       { id: "die-cut-master", label: "Die Cut Master", path: "/master-data/die-cut-master", permission: "planning.master.view", phase: 3, built: true, summary: "Cutting dies: label size and shape, across × around, rotary repeat, condition and location." },

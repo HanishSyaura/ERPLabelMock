@@ -15,6 +15,7 @@ const MODULE_LABELS: Record<string, string> = {
   planning: "Planning",
   shopfloor: "Shopfloor",
   qc: "QC",
+  sample: "Sample",
   reports: "Reports & Dashboards",
 };
 const ADMIN = "ADMINISTRATOR";

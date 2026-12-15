@@ -75,9 +75,17 @@ export interface Routine {
 }
 
 export type PjoStage = "planned" | "in_progress" | "completed";
+/** A sample's order or Job Order points back to its Sample Request. */
+export interface SampleLink {
+  requestId: string;
+  requestNo: string;
+  roundNo: number;
+}
 export interface PjoRow {
   id: string;
   pjoNo: string;
+  kind: "PRODUCTION" | "SAMPLE";
+  sample: SampleLink | null;
   status: PjoStatus;
   stage: PjoStage;
   fatherCode: string;
@@ -97,6 +105,8 @@ export interface PjoRow {
 export interface PjoDetail {
   id: string;
   pjoNo: string;
+  kind: "PRODUCTION" | "SAMPLE";
+  sample: SampleLink | null;
   status: PjoStatus;
   customerRef: string | null;
   productRef: string | null;
@@ -128,6 +138,7 @@ export interface WoRow {
   woNo: string;
   status: WoStatus;
   pjoNo: string;
+  sample: boolean;
   fatherCode: string;
   labelDescription: string;
   artworkFile: FileInfo;
@@ -187,6 +198,8 @@ export interface WoView {
   pjo: {
     id: string;
     pjoNo: string;
+    kind: "PRODUCTION" | "SAMPLE";
+    sample: SampleLink | null;
     status: PjoStatus;
     customerRef: string | null;
     fatherCode: string;

@@ -352,7 +352,7 @@ try {
   if (await db.product.findUnique({ where: { productCode: "BP-PCM500" } })) {
     console.log("Order scenarios already loaded – masters checked, nothing else to do.");
   } else {
-    console.log("Father Codes, products and Master Cards…");
+    console.log("Parent Codes, products and Master Cards…");
     const SPEC = { winding: "3", coreMm: 76, maxRollDiameterMm: 300, rollsPerCarton: 12, printMethod: "UV flexo" };
     // The die (or feed length / UPS for the flatbed pharma die) is on the first card, so the
     // first orders can be scheduled (web metres per label).
@@ -373,7 +373,7 @@ try {
       bom[f.key] = created.id;
       await post(`/boms/${created.id}/son-codes`, { lines: f.lines.map(([code, qty]) => ({ materialId: part[code as string], quantity: qty })) });
       const [productCode, name, customerName, customerPartNo] = f.product;
-      // The finished label is a Part Master item; its Artwork No. (Father Code) gets the Master Card.
+      // The finished label is a Part Master item; its Artwork No. (Parent Code) gets the Master Card.
       const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
       const p = { id: fgPart.product.id };
       const card = await post<{ id: string }>(`/products/${p.id}/cards`);

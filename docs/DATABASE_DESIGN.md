@@ -40,10 +40,10 @@ MySQL 8.4, utf8mb4, InnoDB, all timestamps `DATETIME(3)` in UTC. Prisma schema:
 | Table | Purpose |
 | --- | --- |
 | `stored_files` | File metadata (name, type, size, SHA-256, storage key, thumbnail key, preview kind, attached_at) |
-| `materials` | Material reference list for Son Codes (code immutable) |
-| `boms` | Father Code: code, status, current label description (+ normalised key for duplicates), current artwork / component revision numbers, next Son Code sequence |
+| `materials` | Material reference list for Component Codes (code immutable) |
+| `boms` | Parent Code: code, status, current label description (+ normalised key for duplicates), current artwork / component revision numbers, next Component Code sequence |
 | `bom_artwork_revisions` | Immutable: revision no., label description, file, change type, note, restored-from |
-| `bom_son_codes` | Son Code identity per Father Code (`<father>-NN`, never reused), status ACTIVE / REMOVED |
+| `bom_son_codes` | Component Code identity per Parent Code (`<father>-NN`, never reused), status ACTIVE / REMOVED |
 | `bom_component_revisions` | Immutable: revision no., change type, added / modified / removed diff (JSON), note |
 | `bom_component_lines` | Immutable snapshot of every line in a component revision (material code / description copied, quantity DECIMAL(18,4), unit, remarks) |
 
@@ -66,8 +66,8 @@ BOM reference", and the immutability triggers guarantee it can't drift.
 | `machines` | Machine master: code (= barcode, immutable), category, `is_active`, operational `status` (+ `status_changed_at`) |
 | `handheld_devices` | Device id from the handheld, optional pinned machine, last user / seen |
 | `routines`, `routine_steps` | Routine Master (ordered processes) |
-| `production_routines` | Production Routine Master: Father Code (unique) → routine |
-| `production_job_orders` | PJO: Father Code + **frozen** `artwork_revision_id` / `component_revision_id`, order qty + unit, status |
+| `production_routines` | Production Routine Master: Parent Code (unique) → routine |
+| `production_job_orders` | PJO: Parent Code + **frozen** `artwork_revision_id` / `component_revision_id`, order qty + unit, status |
 | `work_orders` | Job Order (= Work Order): number (= barcode), PJO, quantity, status, hold reason, completion |
 | `work_order_processes` | Route step: process, status, assigned machine, supervisor authorisations (partial transfer, split, extra qty), running good / reject totals |
 | `production_sessions` | One Check In → Check Out cycle: Job Order step, machine, operator, times, status, Check Out type, session totals, devices |
@@ -87,9 +87,9 @@ in the same transaction as the output rows; tests assert they equal the sums of
 
 | Table | Purpose |
 | --- | --- |
-| `products` | Label item the customer orders: product code (immutable), name, customer, part no., unit, Father Code (unique: one per product), status, current released card revision |
+| `products` | Label item the customer orders: product code (immutable), name, customer, part no., unit, Parent Code (unique: one per product), status, current released card revision |
 | `master_card_revisions` | Approved bundle per revision: status Draft / Released / Superseded, artwork revision, component revision, routine, `spec` JSON (size, across, gaps, core, labels per roll, winding 1–8, print, finishing, die / plate refs, customer requirements), change note, released by / at |
-| `production_job_orders` + | `product_id`, `master_card_revision_id` (the card a PJO froze; null for Father Codes without a product) |
+| `production_job_orders` + | `product_id`, `master_card_revision_id` (the card a PJO froze; null for Parent Codes without a product) |
 
 Triggers: `master_card_revisions` reject content changes and deletes once not
 Draft (a Released row may only become Superseded); `products` reject DELETE.
@@ -156,6 +156,17 @@ Triggers: `material_transactions` reject UPDATE / DELETE; `material_requisitions
 | `ink_formulas`, `ink_formula_lines` | Ink recipe with shares in % |
 
 New columns: `products.require_approval`, `processes.setup_template_id`, `print_tools.max_impressions` / `used_impressions`, `maintenance_plans.interval_hours` / `hours_from`, `ink_batches.formula_id`. Label template type `ROLL`. The Master Card colours live in the card's `spec` JSON (`colourSpec`), with `standardRevisionId` frozen at release.
+
+## Sample management (2026-12-15)
+
+| Table | Holds |
+|---|---|
+| `sample_requests` | Who asked for which sample, why, how many, by when; accepted / declined once; closed by an approved round or cancelled. Never deleted |
+| `sample_rounds` | One attempt: the card revision, its sample PJO and Job Order, internal decision, dispatch and receipt, the customer's answer and evaluation (JSON), golden flag. Each step written once. Never deleted |
+
+New: `master_card_revisions.status` SAMPLE (frozen for a sample; the trigger keeps it
+unchanged and never back to DRAFT), `production_job_orders.kind` (PRODUCTION / SAMPLE),
+`products.require_sample`. Number sequence SMP.
 
 ## Planned tables by phase
 

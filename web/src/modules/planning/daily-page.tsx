@@ -65,7 +65,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
   if (section === "planned")
     return [
       { key: "job", header: "Job Order", cell: jobCell },
-      { key: "label", header: "Father Code / Label", cell: labelCell },
+      { key: "label", header: "Parent Code / Label", cell: labelCell },
       { key: "qty", header: "Quantity", className: "text-right", cell: qtyCell },
       {
         key: "date",
@@ -89,7 +89,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
   if (section === "inProgress")
     return [
       { key: "job", header: "Job Order", cell: jobCell },
-      { key: "label", header: "Father Code / Label", hideOnMobile: true, cell: labelCell },
+      { key: "label", header: "Parent Code / Label", hideOnMobile: true, cell: labelCell },
       { key: "step", header: "Current step / machine", cell: stepCell },
       { key: "progress", header: "Progress", cell: (r) => <StepProgress r={r} /> },
       {
@@ -122,7 +122,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
     ];
   return [
     { key: "job", header: "Job Order", cell: jobCell },
-    { key: "label", header: "Father Code / Label", cell: labelCell },
+    { key: "label", header: "Parent Code / Label", cell: labelCell },
     {
       key: "fin",
       header: "Finished / ordered",
@@ -217,7 +217,7 @@ export function DailyJobsTab() {
         error={daily.error}
         onRetry={() => void daily.refetch()}
         onRowClick={(r) => navigate(`/planning/job-order/${r.id}`)}
-        toolbar={<SearchInput value={search} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, customer ref, Father Code" />}
+        toolbar={<SearchInput value={search} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, customer ref, Parent Code" />}
         empty={<p className="px-4 py-12 text-center text-sm text-muted">{search ? "No Job Orders match your search." : SECTIONS.find((s) => s.id === section)!.empty}</p>}
       />
     </>

@@ -17,13 +17,13 @@ import { UOM_CODES, UOMS } from "./uom";
 /**
  * Part Master (table "materials", mounted at /materials): every item code –
  * raw materials, packaging, and finished labels. A finished-good part's
- * Artwork No. is its Father Code (one each); giving it one creates the record
+ * Artwork No. is its Parent Code (one each); giving it one creates the record
  * that holds its Master Card revisions. Sections follow TBS: General,
  * Engineering, Shipping, UOM Conversion, Others, Location Qty.
  *
  * - Revision No. rises (with Date Revised) when the description,
  *   specification, unit or engineering / technical data change.
- * - Obsolete = deactivated: it can't be used for new Son Codes or IQC.
+ * - Obsolete = deactivated: it can't be used for new Component Codes or IQC.
  * - Stock (Location Qty, reorder, DO hold) is keyed in by hand until the WMS
  *   integration; nothing in this system moves it.
  * - Require IQC: an issue of this part needs a lot that passed IQC.
@@ -83,7 +83,7 @@ const baseShape = {
   description: z.string().trim().min(1, "Enter the description").max(255),
   uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
   partType: z.enum(PART_TYPES).optional(),
-  bomId: z.uuid({ message: "Choose the Artwork No. (Father Code)" }).nullable().optional(),
+  bomId: z.uuid({ message: "Choose the Artwork No. (Parent Code)" }).nullable().optional(),
   nmiNo: text(40),
   specification: text(1000),
   source: text(40),
@@ -158,13 +158,13 @@ async function checkUnique(tx: Tx, id: string | null, nmiNo: string | null | und
   if (other && other.id !== id) throw errors.validation([{ path: "nmiNo", message: `NMI No. ${nmiNo} is already used by ${other.code}` }]);
 }
 
-/** One Father Code is the Artwork No. of one finished-good part. */
+/** One Parent Code is the Artwork No. of one finished-good part. */
 async function checkArtwork(tx: Tx, id: string | null, bomId: string | null | undefined) {
   if (!bomId) return;
   const bom = await tx.bom.findUnique({ where: { id: bomId }, include: { finishedPart: { select: { id: true, code: true } } } });
-  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Father Code" }]);
+  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
-  if (bom.finishedPart && bom.finishedPart.id !== id) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.finishedPart.code}. One Father Code belongs to one finished-good part.` }]);
+  if (bom.finishedPart && bom.finishedPart.id !== id) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.finishedPart.code}. One Parent Code belongs to one finished-good part.` }]);
 }
 
 async function attachImage(tx: Tx, fileId: string | null | undefined, now: Date) {

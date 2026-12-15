@@ -10,7 +10,7 @@ import { diff, recordAudit } from "../audit/audit.service";
 
 /**
  * Routine Master (ordered process steps) and Production Routine Master
- * (which routine a Father Code follows by default). A Work Order copies its
+ * (which routine a Parent Code follows by default). A Work Order copies its
  * route from here at creation, so later routine edits never change existing
  * Work Orders.
  */

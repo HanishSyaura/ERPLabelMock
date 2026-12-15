@@ -108,5 +108,14 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
     const first = waiting[0];
     if (first) out.push({ key: `apr-${waiting.map((w) => w.approvalNo).join()}`, area: "ORDERS", severity: "low", type: "Customer approval", record: waiting.length === 1 ? first.approvalNo : `${waiting.length} approvals`, reason: `Waiting for the customer, the oldest (${first.customerName}) since ${dayKey(first.sentAt)}.`, at: first.sentAt, role: "Production Planner", action: "Record the answer", path: "/bom/customer-approval?status=WAITING" });
   }
+  if (can("sample.approve")) {
+    for (const s of await db.sampleRequest.findMany({ where: { status: "REQUESTED" }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, requestNo: true, description: true, customerName: true, createdAt: true } }))
+      out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "QC Supervisor", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });
+    for (const o of await db.sampleRound.findMany({ where: { status: "IN_PRODUCTION", workOrder: { status: { in: ["COMPLETED", "PARTIALLY_COMPLETED"] } } }, take: 20, include: { request: { select: { id: true, requestNo: true } }, workOrder: { select: { woNo: true, completedAt: true } } } }))
+      out.push({ key: `smp-int-${o.id}`, area: "QUALITY", severity: "medium", type: "Sample to approve", record: `${o.request.requestNo} round ${o.roundNo}`, reason: `${o.workOrder.woNo} is finished. Check the sample before it leaves.`, at: o.workOrder.completedAt, role: "QC Supervisor", action: "Pass or fail the sample", path: `/sample/sample-request/${o.request.id}` });
+  }
+  if (can("sample.manage"))
+    for (const o of await db.sampleRound.findMany({ where: { status: "INTERNAL_PASSED" }, take: 20, include: { request: { select: { id: true, requestNo: true, customerName: true } } } }))
+      out.push({ key: `smp-send-${o.id}`, area: "ORDERS", severity: "low", type: "Sample to send", record: `${o.request.requestNo} round ${o.roundNo}`, reason: `Approved inside, not sent to ${o.request.customerName ?? "the customer"} yet.`, at: o.internalAt, role: "Production Planner", action: "Send it", path: `/sample/sample-request/${o.request.id}` });
   return out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
 }

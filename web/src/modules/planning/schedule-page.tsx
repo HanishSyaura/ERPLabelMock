@@ -150,7 +150,7 @@ function OperationList({ run, onOpen }: { run: ScheduleRun; onOpen: (workOrderId
         columns={opColumns(onOpen)}
         rows={rows}
         rowKey={(o) => o.id}
-        toolbar={<SearchInput value={q} onChange={setQ} placeholder="Search Job Order, process, Father Code" />}
+        toolbar={<SearchInput value={q} onChange={setQ} placeholder="Search Job Order, process, Parent Code" />}
         empty={<p className="px-4 py-8 text-center text-sm text-muted">Nothing planned in these days.</p>}
       />
       {run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
@@ -363,7 +363,7 @@ export function UrgentDialog({ onClose, onDone }: { onClose: () => void; onDone:
     >
       <form id="urgent-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
         <div className="sm:col-span-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search Job Order, order, Father Code" />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search Job Order, order, Parent Code" />
         </div>
         <Field label="Job Order" required className="sm:col-span-2" error={field("workOrderId")}>
           {(p) => (

@@ -22,7 +22,7 @@ architecture to preserve):
 | Phase | Content | Status |
 | --- | --- | --- |
 | 1 – System Foundation | Architecture, auth, users, roles & permissions, audit trail, navigation, shared UI, API conventions, number sequences | **Done** (see "Phase 1 delivered") |
-| 2 – BOM | Father Code (artwork + label description) → Son Codes (components), independent artwork and component revisions, duplicate detection, material reference list | **Done** (see "Phase 2 delivered") |
+| 2 – BOM | Parent Code (artwork + label description) → Component Codes (components), independent artwork and component revisions, duplicate detection, material reference list | **Done** (see "Phase 2 delivered") |
 | 3 – Planning | Production Job Order, Job Order, Daily Job Information, MRS, MRS Additional Issued, Production Order Complete Utility, Machine, Machine Category, Process | **Done** – all menu pages built; Pre-Plan removed on 2026-11-23 at the user's request (see "Phase 3 / 4 completion delivered") |
 | 4 – Shopfloor | Routine masters, Machine Output Control, WIP Check In/Out, MRS Return/Reject, Scrap, handheld scanning UI | **Done** – all seven menu pages built; material movements are desktop screens for now (handheld screens for them not built) |
 | 5 – QC | IQC, OQC, inspection templates, Shipping Label, Defect Master | **Done** (2026-11-23) – built on the assumptions under C |
@@ -52,13 +52,13 @@ Frontend (`web/`)
 - Menu pages of later phases render a plain "Not built yet – Phase N" page (no fake screens).
 - Shared components: `PageHeader`, `DataTable` (server paging/sorting), `Dialog`, `Field`, `ConfirmDialog`, toasts, empty/error/loading states; colour tokens with light/dark themes.
 
-## Phase 2 delivered – BOM (Father Code → Son Codes)
+## Phase 2 delivered – BOM (Parent Code → Component Codes)
 
-Structure: **Father Code** (artwork, label description, artwork revision,
-status) → many **Son Codes** (component / material code and description,
+Structure: **Parent Code** (artwork, label description, artwork revision,
+status) → many **Component Codes** (component / material code and description,
 optional required quantity and unit, remarks, status).
 
-- **Father Code** generated from the `BOM` number sequence (`BOM-000001`).
+- **Parent Code** generated from the `BOM` number sequence (`BOM-000001`).
   User inputs: artwork file + label description only.
 - **Artwork upload:** PDF, AI, EPS, SVG, PNG, JPG; drag and drop; streamed to
   disk with a size cap (`ARTWORK_MAX_MB`, default 50); file type checked from
@@ -71,7 +71,7 @@ optional required quantity and unit, remarks, status).
   content (checksum) or the label description really changes (whitespace-only
   edits and identical re-uploads are ignored). Previous files stay
   downloadable. "Restore" copies an old revision forward as a new one.
-- **Son Codes** (`BOM-000001-01`, `-02`…): added from the material list, several
+- **Component Codes** (`BOM-000001-01`, `-02`…): added from the material list, several
   at once; description and unit filled from the material; never reused after
   removal. Same material twice in one BOM needs explicit confirmation
   (recorded in the audit). Removing = status REMOVED + new revision.
@@ -83,10 +83,10 @@ optional required quantity and unit, remarks, status).
 - **Optimistic concurrency:** writes carry the revision the user saw; a stale
   write gets 409 "changed by someone else".
 - **Immutability:** revision tables and component lines reject UPDATE / DELETE
-  (DB triggers); Father Codes and Son Codes reject DELETE (status only).
+  (DB triggers); Parent Codes and Component Codes reject DELETE (status only).
 - **Production integration:** `GET /boms/:id/production-snapshot` returns the
-  exact Father Code, artwork revision id and component revision id a
-  Production Job Order will store at release (inactive Father Codes refused).
+  exact Parent Code, artwork revision id and component revision id a
+  Production Job Order will store at release (inactive Parent Codes refused).
   The Production Usage tab lists jobs once Phase 3 exists; until then it says
   so plainly.
 - **Material reference list** (BOM › Materials tab): code (immutable,
@@ -97,28 +97,28 @@ optional required quantity and unit, remarks, status).
   `bom.status`, `bom.artwork.upload`, `bom.artwork.revise` (restore),
   `bom.son.add`, `bom.son.edit`, `bom.son.remove`, `bom.revision.manage`
   (restore component list), `bom.material.manage`.
-- **Audit:** Father Code created, artwork replaced, label description changed,
-  artwork restored, Son Codes added / modified / removed, component revision
+- **Audit:** Parent Code created, artwork replaced, label description changed,
+  artwork restored, Component Codes added / modified / removed, component revision
   restored, status changes, material changes — each with before / after
-  values; shown on the Father Code's History tab.
+  values; shown on the Parent Code's History tab.
 - Tests: 21 BOM tests (upload validation, revisions, duplicates, diffs,
   concurrency, immutability, permissions, snapshot).
 
 **Phase 2 assumptions to confirm**
-- Son Code format `<Father Code>-NN` (system-generated). If TBS uses its own
+- Component Code format `<Parent Code>-NN` (system-generated). If TBS uses its own
   son item codes, tell us the format.
-- Father Code format `BOM-000001`. The prefix is configurable
+- Parent Code format `BOM-000001`. The prefix is configurable
   (`number_sequences`) if the factory uses another pattern.
 - Materials are kept in a local reference list until we know whether they
   should come from TBS (question below).
-- Father Codes are deactivated, never deleted (even unused ones), so the
+- Parent Codes are deactivated, never deleted (even unused ones), so the
   numbering and audit stay continuous.
 
 ## Handheld shopfloor workflow delivered (Phase 3/4 slice)
 
 Built from the "Revised handheld shopfloor workflow" brief. Decisions
 confirmed by the business owner on 2026-11-20:
-- **Work Order = TBS "Job Order"**: a Production Job Order (one Father Code,
+- **Work Order = TBS "Job Order"**: a Production Job Order (one Parent Code,
   customer reference, order quantity) is split into Job Orders. Each Job
   Order has its own barcode (its number), quantity and process route.
 - **Handheld = installable web app** at `/hh` (Android Chrome, home-screen
@@ -136,17 +136,17 @@ Planning
   label; operational status separate from active/inactive), **Handheld
   devices** (registered on first use, can be pinned to a machine by a
   supervisor).
-- **Production Job Order**: Father Code picker; the current artwork and
+- **Production Job Order**: Parent Code picker; the current artwork and
   component revisions are re-snapshotted and frozen at release.
 - **Job Order**: quantity limited to what's left on the PJO; route from a
-  routine, chosen processes, or the Father Code's Production Routine (copied,
+  routine, chosen processes, or the Parent Code's Production Routine (copied,
   so later routine edits don't change it); release / hold / cancel; explicit
   **completion confirmation** (never automatic; reason required when short of
   target); printable traveller with barcode; production journey view.
 
 Shopfloor
 - **Routine Master** (ordered process steps), **Production Routine Master**
-  (Father Code → default routine).
+  (Parent Code → default routine).
 - **Session engine** (`server/src/modules/shopfloor/session.service.ts`):
   Check In validates Job Order status, previous process (or authorised partial
   transfer), machine category supports the process, machine active and not in
@@ -200,35 +200,35 @@ Shopfloor
 ## Product Master and Master Card delivered (2026-11-20)
 
 Agreed design (interface demo approved): a **Product** is the label item the
-customer orders and owns exactly one Father Code; a **Master Card revision** is
+customer orders and owns exactly one Parent Code; a **Master Card revision** is
 the approved bundle production runs from: one specification + one artwork
 revision + one BOM (component) revision + routing + tooling references.
 
 - **Where:** BOM › Products tab (menu names stay TBS) and the product page
   `/bom/products/:id` with tabs Master Card, Specification, BOM, Orders, History.
 - **Product** (`products`): product code (usually the ERP item code; upper-case,
-  immutable), name, customer, customer part no., unit, Father Code (unique),
+  immutable), name, customer, customer part no., unit, Parent Code (unique),
   status (deactivate with a reason; never deleted).
 - **Master Card** (`master_card_revisions`): one draft at a time, prefilled from
-  the latest released revision, the Father Code's current artwork + BOM
+  the latest released revision, the Parent Code's current artwork + BOM
   revisions and its Production Routine. "Use latest artwork + BOM" pulls newer
-  Father Code revisions into the draft. Release needs label width, height,
+  Parent Code revisions into the draft. Release needs label width, height,
   across, core, labels per roll, winding (positions 1–8) and a component list;
   the previous released revision becomes Superseded. Released / superseded
   revisions are frozen by database triggers; drafts can be discarded.
   Permissions `bom.product.manage` and `bom.mastercard.release`.
-- **Production Job Orders:** for a Father Code that belongs to a product, PJO
+- **Production Job Orders:** for a Parent Code that belongs to a product, PJO
   create, edit and release freeze the product's released Master Card (its
   artwork and BOM revision ids plus `master_card_revision_id`); without a
-  released card, or with an inactive product, the PJO is refused. Father Codes
-  without a product keep the earlier rule (current Father Code revisions). The
+  released card, or with an inactive product, the PJO is refused. Parent Codes
+  without a product keep the earlier rule (current Parent Code revisions). The
   PJO page shows the Master Card revision, a product link and "newer Master
   Card released" when applicable.
 - Tests: `server/tests/products.test.ts` (5 tests).
 
 **Assumptions to confirm (Product / Master Card)**
-- Every Father Code that has a product must run from a released Master Card;
-  Father Codes without a product still work as before so existing orders and
+- Every Parent Code that has a product must run from a released Master Card;
+  Parent Codes without a product still work as before so existing orders and
   data are untouched.
 - Dies and plates are free-text references on the Master Card until a tooling
   master exists.
@@ -245,14 +245,14 @@ revision + one BOM (component) revision + routing + tooling references.
 - **Unit conversion – waste + colour plan, step 1 of 8** (2026-12-14, user request): labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg from the Master Card (feed length, actual UPS, labels per roll) and the web part's width and gsm, each with its formula. Shown on the Master Card (Material Spec) and the Job Order (Unit conversion tab, using the order's frozen card). Display only: no stored quantity or rule changed yet. Next steps: waste by type and reason, output correction, reject limits, waste allowance in the MRS, Colour Standard Master, colour spec on the Master Card, customer colour approval. Assumptions to confirm: metres are the full web before slitting; rolls are finished rolls; gsm in Part Master is the total of face, adhesive and liner; width and gsm are read live from Part Master, not frozen with the card. Tests: `server/tests/conversion.test.ts`.
 - **Workflow audit – cancellation and closure** (2026-11-24): (1) cancelling a Job Order or order now cancels its MRS that never moved material (before, they stayed Open forever and counted as waiting for material); an MRS with material out stays open so it can be returned, and the dashboard shows "Material out on a cancelled job" until it is; (2) cancelling an order cancels and audits each Job Order (before: one bulk update, no Job Order audit, MRS untouched); (3) order completion is blocked while finished output is still in OQC (in inspection / on hold), and warns for rework not yet reinspected; (4) MRS list filter `activeJob=1` (live Job Orders), used by the dashboard. Open decisions: Check In before material is issued (currently allowed, dashboard alert only); whether OQC is mandatory before an order can close (currently not); material variance vs the Master Card QPA at closure (not computed yet).
 - **Operational dashboard** (2026-11-24, user request): the "All modules" shortcuts are gone (sidebar unchanged). Filters: period (today / 7 / 30 days) and process. KPIs (active orders, Job Orders ready / in progress / completed in the period / overdue, MRS waiting, active WIP steps, QC lots pending) open the matching filtered lists. Sections: alerts & pending actions (breakdowns, overdue or soon-due Job Orders not started, orders without Job Orders, production running without full material, failed lots on hold, pending machine changes, sessions open since a previous day, Job Orders with every step done but not confirmed), production progress by unit, production schedule (sortable), machines with current session / operator / last output / breakdown, good output per day, WIP (running / waiting / paused), material movements, IQC / OQC results for the period, recent activity, and "My work" for operators. Audit fixes: plant-day comparison of required dates (was off by a day in UTC+8); Job Order / PJO / MRS status filters validated (an invalid value used to be a server error). Not available as data (so not shown): pending additional-issue requests (additional issue is a direct transaction), WMS stock availability (Location Qty is manual).
-- **Document templates + dashboard polish** (2026-11-24, user request): System › **Document Templates** lets users design every printed document – Production Job Order, Job Order traveller, Material Requisition Sheet, Master Card, IQC and OQC reports – with a live preview: paper size / orientation / margins / text size / colour, header (company letterhead with logo, title, subtitle, document no., date, barcode, every page or first page only), content sections (show / hide, order, titles, table columns and their order), notes / declaration, up to 4 signature boxes and a three-part footer with fill-ins and page x of y. Each detail page has **Print** (any printer or Save as PDF) and **Download PDF**; the template is chosen per print (default preselected). Tables `document_templates` (one default per document, audited) and `document_settings` (letterhead); permission `system.documents.manage`. The **Dashboard** now shows live figures from transactions (orders overdue / due, Job Orders running / on hold, machines, breakdowns, MRS to issue, IQC / OQC lots), a "Needs attention" list, orders by required date, good output for 7 days, machine status and 30-day first-pass rates, a quick find across PJO / Job Order / MRS / Father Code / Master Card / part / inspection, and compact guided flows and module links. Covered by `server/tests/documents.test.ts`.
-- **Complete onboarding + handheld Quality** (2026-11-24, user request): the sidebar highlights only the most specific menu item (Master Card no longer lights up Bill of Material). **Product onboarding** now captures every field each record needs: Artwork → Son Codes (BOM qty + Manual QPA) → Part (code, NMI No., UOM, source, category / group, specification, cartons per pallet) → Customer (Master Card header + full AFRF-CS with the printing-direction picker) → Label (label, print & finishing, delivery, tooling) → Material & process (die + Die Cut Spec, routing + Process Detail per step: machine category, default machine, setup, output / press, no. of print, speed) → Review → Done. The part's engineering data (label W × H, pcs per roll, rolls per pack) is copied from the card. **Handheld Quality** runs in handheld format (`handheld-quality.tsx`): `/hh/qc/iqc` (scan part → lot → Check In → Pass/Fail and measure tiles, defect counters, reject qty → Check Out → PASS/FAIL + disposition → store into a location → done) and `/hh/qc/oqc` (offer a Job Order by scan / list, or open a waiting lot → inspect → decide). Handheld functions never open desktop pages.
+- **Document templates + dashboard polish** (2026-11-24, user request): System › **Document Templates** lets users design every printed document – Production Job Order, Job Order traveller, Material Requisition Sheet, Master Card, IQC and OQC reports – with a live preview: paper size / orientation / margins / text size / colour, header (company letterhead with logo, title, subtitle, document no., date, barcode, every page or first page only), content sections (show / hide, order, titles, table columns and their order), notes / declaration, up to 4 signature boxes and a three-part footer with fill-ins and page x of y. Each detail page has **Print** (any printer or Save as PDF) and **Download PDF**; the template is chosen per print (default preselected). Tables `document_templates` (one default per document, audited) and `document_settings` (letterhead); permission `system.documents.manage`. The **Dashboard** now shows live figures from transactions (orders overdue / due, Job Orders running / on hold, machines, breakdowns, MRS to issue, IQC / OQC lots), a "Needs attention" list, orders by required date, good output for 7 days, machine status and 30-day first-pass rates, a quick find across PJO / Job Order / MRS / Parent Code / Master Card / part / inspection, and compact guided flows and module links. Covered by `server/tests/documents.test.ts`.
+- **Complete onboarding + handheld Quality** (2026-11-24, user request): the sidebar highlights only the most specific menu item (Master Card no longer lights up Bill of Material). **Product onboarding** now captures every field each record needs: Artwork → Component Codes (BOM qty + Manual QPA) → Part (code, NMI No., UOM, source, category / group, specification, cartons per pallet) → Customer (Master Card header + full AFRF-CS with the printing-direction picker) → Label (label, print & finishing, delivery, tooling) → Material & process (die + Die Cut Spec, routing + Process Detail per step: machine category, default machine, setup, output / press, no. of print, speed) → Review → Done. The part's engineering data (label W × H, pcs per roll, rolls per pack) is copied from the card. **Handheld Quality** runs in handheld format (`handheld-quality.tsx`): `/hh/qc/iqc` (scan part → lot → Check In → Pass/Fail and measure tiles, defect counters, reject qty → Check Out → PASS/FAIL + disposition → store into a location → done) and `/hh/qc/oqc` (offer a Job Order by scan / list, or open a waiting lot → inspect → decide). Handheld functions never open desktop pages.
 - **More journeys + handheld modules** (2026-11-24): **IQC receiving** (`/qc/iqc-check-in-out/receive`: Lot → Check In → Inspect → Check Out → Decide/disposition → Store into Location Qty → Done), **Issue material** (`/planning/material-requisition-sheet/issue`: pick MRS → qty + lot per line, lots suggested from Location Qty → Done), **Finish order** (`/planning/production-job-order/:id/finish`: Job Orders → OQC → labels → close, each step green from live data), **New part** (`/master-data/part-master/new`: Type → General → Technical (by category kind) → Shipping & IQC → Review → Done). Handheld home is modules first (Production blue, Material amber, Quality green) with functions inside each module and a coloured module band on every screen (`handheld-home.tsx`).
-- **Guided journeys** (2026-11-24, user request): a reusable step bar (`components/journey.tsx`) shows each create flow from start to end. **New Production Job Order** (`/planning/production-job-order/new`): Product → Order → Job Orders (split, route from the Master Card) → Material (MRS per Job Order = Master Card QPA × quantity, rounded up) → Review (release order / Job Orders / raise MRS, or keep draft) → Done (what was created + next steps on the floor). **Product onboarding** (`/bom/new-product`, from BOM › Master Card › New Master Card and Bill of Material › New product): Artwork (new Father Code or one without a part) → Son Codes → finished-good part → Master Card essentials (customer, size, across, core, labels per roll, printing direction, die, routing) → Review (release when complete) → Done. Records are created through the normal APIs in order; a failure part-way lists what was created. Covered by `server/tests/onboarding-flow.test.ts`.
-- **Menu clean-up** (2026-11-24, user request – no two menu items open the same page): BOM module = Bill of Material + Master Card (own list and page; the Father Code page links to it). MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material are one menu item, Planning › Material Movement, with the four as tabs (visible with any of their permissions; old URLs redirect). Production Order Complete Utility left the menu (orders complete from the PJO page; its check page stays). The Master Card draft form is split into six steps with error markers and a sticky Save / Next bar.
-- **Part Master and Master Card per TBS** (2026-11-24, user confirmed): Part Master holds every item (raw material, packaging, finished good) with the TBS sections – General (part code, Artwork No., description, specification, group, category, UOM, source, NMI No., revision no. / date revised raised automatically by technical changes, ID / date update), Engineering (pcs per roll / sheet, roll / pcs per pack, carton per pallet, material type, H × W × L, decision cost, tariff code), Shipping (reorder level / qty, max qty, lead time, over-receive tolerance, custom code, obsolete + date + by, Require IQC, control point), UOM Conversion, Others (image, remark) and Location Qty (warehouse, location, shelf, lot, DO hold qty, qty). Stock fields are keyed in by hand until the WMS / sales / purchase integration (user decision). The former Product is now the finished-good part: its Artwork No. (Father Code) carries the Master Card, shown as a tab of the Father Code page. NMI No. is the same on the part and the card. Master Card sections: header (NMI, part code, artwork no., H × W, customer code, customer part code, end user, prepared / approved by), AFRF-CS, Material Spec (BOM detail with width / length / height / Manual QPA, Die Cut Spec with die code, feed length, sample count, feed / actual UPS) and Process Detail (per routine step: machine category, default machine, setup, output per press, no. of print, speed + UOM; printing machine list). **QPA is calculated and the formula is shown in the UI** (user request, to check with the client): m² parts = width × feed length ÷ actual UPS ÷ 1,000,000; m parts = feed length ÷ actual UPS ÷ 1,000; cores = 1 ÷ labels per roll; packaging = 1 ÷ (labels per roll × rolls per carton); other units = BOM quantity; Manual QPA overrides; no waste allowance yet. Release needs a QPA for every Son Code. Released cards copy customer code / part code to the part's card holder (used by labels).
-- **Part and die masters** (2026-11-23, user request): Part Master = the former Material list (same `materials` table, so Son Codes and the MRS keep working) with Part Category (code, name, kind) and Part Group (inside one category) masters, and optional label-industry specs: stock form, width mm, roll length m, thickness µm, gsm, face / finish, adhesive, liner, core ID mm, colour / Pantone, ink-varnish-ribbon-plate system, supplier + supplier part no., shelf life days, certifications. Which specs show depends on the category kind (assumption, configurable in `PART_KIND_FIELDS`). The old free-text material category was migrated into Part Category rows (kind Other). Die Cut Master: die no., type (rotary solid / flexible / flatbed), cut (kiss / through / perforation), shape, label width × height, corner radius, across × around, gaps, gear teeth + repeat (1/8" circular pitch = 3.175 mm per tooth; repeat derived from the teeth when not given; labels around must fit the repeat; rotary dies need teeth or repeat), condition, location, supplier; retired with a reason, never deleted. No stock, cost or die-impression counting. Not yet linked: Master Card ↔ die (follow-up).
-- **Module merges** (2026-11-23, user approved): (1) Production Routine Master retired — the routine is set only on the Master Card; a new Job Order with no route given uses the routine on its PJO's frozen Master Card (Father Codes without a product pick a routine or processes). The `production_routines` table is kept, unused. (2) Orders are completed from the Production Job Order detail page (Completion card: checks, override, note); the Production Order Complete Utility menu opens the In Progress orders, and its check page stays at `/planning/production-order-complete-utility/:id`. (3) BOM page: one Father Code list with the owning product and Master Card status (filter with / without product, search by product or customer); the Products tab is gone. (4) MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material are tabs of one Material Movement register (shared search and date range, plus "All movements").
+- **Guided journeys** (2026-11-24, user request): a reusable step bar (`components/journey.tsx`) shows each create flow from start to end. **New Production Job Order** (`/planning/production-job-order/new`): Product → Order → Job Orders (split, route from the Master Card) → Material (MRS per Job Order = Master Card QPA × quantity, rounded up) → Review (release order / Job Orders / raise MRS, or keep draft) → Done (what was created + next steps on the floor). **Product onboarding** (`/bom/new-product`, from BOM › Master Card › New Master Card and Bill of Material › New product): Artwork (new Parent Code or one without a part) → Component Codes → finished-good part → Master Card essentials (customer, size, across, core, labels per roll, printing direction, die, routing) → Review (release when complete) → Done. Records are created through the normal APIs in order; a failure part-way lists what was created. Covered by `server/tests/onboarding-flow.test.ts`.
+- **Menu clean-up** (2026-11-24, user request – no two menu items open the same page): BOM module = Bill of Material + Master Card (own list and page; the Parent Code page links to it). MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material are one menu item, Planning › Material Movement, with the four as tabs (visible with any of their permissions; old URLs redirect). Production Order Complete Utility left the menu (orders complete from the PJO page; its check page stays). The Master Card draft form is split into six steps with error markers and a sticky Save / Next bar.
+- **Part Master and Master Card per TBS** (2026-11-24, user confirmed): Part Master holds every item (raw material, packaging, finished good) with the TBS sections – General (part code, Artwork No., description, specification, group, category, UOM, source, NMI No., revision no. / date revised raised automatically by technical changes, ID / date update), Engineering (pcs per roll / sheet, roll / pcs per pack, carton per pallet, material type, H × W × L, decision cost, tariff code), Shipping (reorder level / qty, max qty, lead time, over-receive tolerance, custom code, obsolete + date + by, Require IQC, control point), UOM Conversion, Others (image, remark) and Location Qty (warehouse, location, shelf, lot, DO hold qty, qty). Stock fields are keyed in by hand until the WMS / sales / purchase integration (user decision). The former Product is now the finished-good part: its Artwork No. (Parent Code) carries the Master Card, shown as a tab of the Parent Code page. NMI No. is the same on the part and the card. Master Card sections: header (NMI, part code, artwork no., H × W, customer code, customer part code, end user, prepared / approved by), AFRF-CS, Material Spec (BOM detail with width / length / height / Manual QPA, Die Cut Spec with die code, feed length, sample count, feed / actual UPS) and Process Detail (per routine step: machine category, default machine, setup, output per press, no. of print, speed + UOM; printing machine list). **QPA is calculated and the formula is shown in the UI** (user request, to check with the client): m² parts = width × feed length ÷ actual UPS ÷ 1,000,000; m parts = feed length ÷ actual UPS ÷ 1,000; cores = 1 ÷ labels per roll; packaging = 1 ÷ (labels per roll × rolls per carton); other units = BOM quantity; Manual QPA overrides; no waste allowance yet. Release needs a QPA for every Component Code. Released cards copy customer code / part code to the part's card holder (used by labels).
+- **Part and die masters** (2026-11-23, user request): Part Master = the former Material list (same `materials` table, so Component Codes and the MRS keep working) with Part Category (code, name, kind) and Part Group (inside one category) masters, and optional label-industry specs: stock form, width mm, roll length m, thickness µm, gsm, face / finish, adhesive, liner, core ID mm, colour / Pantone, ink-varnish-ribbon-plate system, supplier + supplier part no., shelf life days, certifications. Which specs show depends on the category kind (assumption, configurable in `PART_KIND_FIELDS`). The old free-text material category was migrated into Part Category rows (kind Other). Die Cut Master: die no., type (rotary solid / flexible / flatbed), cut (kiss / through / perforation), shape, label width × height, corner radius, across × around, gaps, gear teeth + repeat (1/8" circular pitch = 3.175 mm per tooth; repeat derived from the teeth when not given; labels around must fit the repeat; rotary dies need teeth or repeat), condition, location, supplier; retired with a reason, never deleted. No stock, cost or die-impression counting. Not yet linked: Master Card ↔ die (follow-up).
+- **Module merges** (2026-11-23, user approved): (1) Production Routine Master retired — the routine is set only on the Master Card; a new Job Order with no route given uses the routine on its PJO's frozen Master Card (Parent Codes without a product pick a routine or processes). The `production_routines` table is kept, unused. (2) Orders are completed from the Production Job Order detail page (Completion card: checks, override, note); the Production Order Complete Utility menu opens the In Progress orders, and its check page stays at `/planning/production-order-complete-utility/:id`. (3) BOM page: one Parent Code list with the owning product and Master Card status (filter with / without product, search by product or customer); the Products tab is gone. (4) MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material are tabs of one Material Movement register (shared search and date range, plus "All movements").
 - **Master Data module** (2026-11-23, user request): Material (moved from the BOM page tab), Process, Machine Category, Machine (+ handheld devices), Routine Master, Production Routine Master, Reason Code (new page; replaces the Reasons tab on MRS Additional Issued / MRS Reject / Scrap Bad Material) and Defect Master (Phase 5) are grouped under one menu. TBS menu names unchanged; old URLs redirect.
 - **Pre-Plan**: removed on 2026-11-23 at the user's request. Jobs go straight from the Production Job Order to Daily Job Information. The `schedule_entries` table stays in the database (unused) so no history is lost.
 - **Daily Job Information**: Job Orders pulled straight from released Production Job Orders, in three sections. Planned: Job Order of a released PJO with no production session yet (planned date, late / today flag, material readiness). In Progress: has a session and is not completed (current step and machine, steps done, output recorded on the selected day, running / paused / on hold). Completed: Job Orders confirmed complete on the selected day (finished vs ordered). The Production Job Order list uses the same three sections: Planned = draft, or released with no production yet; In Progress = released with production started; Completed = closed or cancelled.
@@ -335,7 +335,7 @@ Assumptions to confirm:
   The latest answer per artwork or colour revision counts; a new revision needs
   a new approval.
 - A set-up sheet never blocks production; a measurement without min / max is
-  only recorded. "Last time" = the latest record of the same Father Code on the
+  only recorded. "Last time" = the latest record of the same Parent Code on the
   same machine.
 - A handover is received by another person than the one who gave it; it is not
   required before Check In.
@@ -361,14 +361,62 @@ masters; a Pantone / CMYK library (licensed data); multi-level BOM, routing
 revisions and approval; weekly / monthly plan with a drag Gantt; spare part
 stock; pre-press step-and-repeat and plate mounting.
 
+## Sample management delivered (2026-12-15)
+
+User request: a sample module (pasted list of 10 sections). Built as phase 1 and 2
+on top of the Master Card, Job Order and QC, not as a second production system:
+
+- **Sample Request** (menu Sample): who asks (customer / internal), why (new product,
+  artwork revision, colour matching, material change, RFID, other), sample type
+  (artwork, colour proof, material, printing, finishing, die-cut, adhesive,
+  pre-production, RFID functional, RFID encoding), label, quantity, required date,
+  requirements. Accepted or declined once (`sample.approve`), or cancelled.
+- **Rounds** (development, revision management): one Master Card revision per round. A
+  complete draft is frozen for the sample (card status SAMPLE); a sample or released
+  revision is used as it is. The round makes a released sample order (PJO kind SAMPLE)
+  and Job Order with the card's route: production, waste, set-up, in-process inspection
+  and OQC are recorded there as usual. A failed or rejected round needs a new round,
+  usually on a new revision; the history keeps every round.
+- **Internal approval** (pass / fail with a note), **dispatch** (quantity, courier,
+  tracking), **receipt** by the customer, **customer answer** with an evaluation per
+  aspect (artwork, colour, material, printing, die cut, finishing, adhesive, RFID).
+- **Golden sample** = the approved round. It closes the request, and the card's
+  artwork and colours count as approved by the customer (Customer Approval rows).
+  "Approved sample needed before release" per label blocks a release without one;
+  the frozen revision is then released exactly as it was sampled (= mass production
+  authorisation).
+- Notifications: request to accept, finished sample to pass or fail, sample to send.
+
+Assumptions to confirm:
+
+- QC Supervisor accepts requests and passes samples (`sample.approve`); Production
+  Planner registers, makes rounds, sends and records the answer (`sample.manage`).
+- A draft must pass the release checks (except the customer's answers) before it can
+  be frozen for a sample.
+- A sample Job Order is normal production: it uses machines, the schedule, MRS,
+  dashboards and reports like any other.
+- An internal request is approved by the internal pass; nothing is sent.
+- Samples made = good output of the last route step; up to that many can be sent.
+- The customer answer can't be changed; a new opinion needs a new round.
+- An approved sample counts for the customer approval of the card's artwork and
+  colours; a rejected one records nothing in Customer Approval.
+- Rounds and requests are never deleted.
+
+Not built yet: sample inventory (storage location, barcode, issue / return,
+retention period, disposal), packing list, delivery tracking with the courier,
+sample reports (lead time, pending, rejection, feedback; the Job Order reports
+already include sample Job Orders), RFID inlay / encoding / readability tests
+(need reader and encoder hardware, and the chip and EPC scheme on the Master Card),
+customer master.
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed
 to be configurable and the assumption is recorded here.
 
-**Product ↔ Father Code** – **answered 2026-11-20**: one Father Code belongs to
+**Product ↔ Parent Code** – **answered 2026-11-20**: one Parent Code belongs to
 exactly one product. The same artwork is never shared by two products; a
-different product (e.g. another roll format) gets its own Father Code. So the
+different product (e.g. another roll format) gets its own Parent Code. So the
 product specification can live with the product / Master Card without a
 separate many-to-many link. Product Master / Master Card is built (see below).
 
@@ -401,7 +449,7 @@ sheets, kg)? Conversion rules (e.g. labels per metre from the artwork
 repeat)? *Design:* unit of measure per transaction line, no single global unit.
 
 **Also needed before Phase 3 / 4**
-- **Material master source.** Son Codes (and later MRS) need material codes and
+- **Material master source.** Component Codes (and later MRS) need material codes and
   descriptions, but general inventory is out of scope. Phase 2 added a minimal
   local list (BOM › Materials). Keep maintaining it here, import it once from
   TBS (CSV), or sync it from TBS regularly (database view / API)?

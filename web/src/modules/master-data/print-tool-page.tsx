@@ -150,7 +150,7 @@ export function PrintToolPage() {
         onRowClick={manage ? (tool) => setDialog({ kind: "edit", tool }) : undefined}
         toolbar={
           <>
-            <SearchInput value={get("q")} onChange={(v) => set({ q: v })} placeholder="Tool no., Father Code, colour" />
+            <SearchInput value={get("q")} onChange={(v) => set({ q: v })} placeholder="Tool no., Parent Code, colour" />
             <Select value={get("type")} onChange={(e) => set({ type: e.target.value })} className="sm:w-44" aria-label="Type">
               <option value="">All types</option>
               {Object.entries(TYPE_LABEL).map(([k, l]) => (
@@ -230,9 +230,9 @@ function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }
           {!anilox && (
             <>
               <LookupField
-                label="Father Code"
+                label="Parent Code"
                 required
-                placeholder="Father Code or label"
+                placeholder="Parent Code or label"
                 value={bom}
                 onChange={(b) => {
                   setBom(b);
@@ -383,7 +383,7 @@ function StatusDialog({ tool, onClose }: { tool: PrintTool; onClose: () => void 
 type ToolState = "READY" | "NOT_VERIFIED" | "OTHER_ARTWORK" | "DAMAGED";
 const STATE: Record<ToolState, [string, Tone]> = { READY: ["Ready", "success"], NOT_VERIFIED: ["Not checked", "warning"], OTHER_ARTWORK: ["Other artwork revision", "danger"], DAMAGED: ["Damaged", "danger"] };
 
-/** Job Order page: plates, cylinders and screens of its Father Code against the artwork frozen on the order. */
+/** Job Order page: plates, cylinders and screens of its Parent Code against the artwork frozen on the order. */
 export function WorkOrderToolsCard({ workOrderId, artworkRevision }: { workOrderId: string; artworkRevision: number }) {
   const tools = useQuery({ queryKey: ["print-tools", "wo", workOrderId], queryFn: () => api.get<(PrintTool & { state: ToolState })[]>(`/print-tools/for-work-order/${workOrderId}`) });
   const { can } = useAuth();

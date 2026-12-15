@@ -11,9 +11,9 @@ import { NewFatherCodeDialog } from "./bom-dialogs";
 
 /**
  * Master Card menu page (Bill of Material and Master Card merged, 2026-12-04):
- * one list of labels. Each row is a Father Code (artwork + Son Codes) with the
+ * one list of labels. Each row is a Parent Code (artwork + Component Codes) with the
  * finished-good part and its Master Card. A row opens the Master Card, or the
- * Father Code while no part owns it yet. Materials live in Master Data.
+ * Parent Code while no part owns it yet. Materials live in Master Data.
  */
 export function MasterCardHomePage() {
   const [params] = useSearchParams();
@@ -77,15 +77,15 @@ function LabelList() {
     { key: "part", header: "Part code", cell: (b) => (b.product ? <span className="font-medium whitespace-nowrap">{b.product.productCode}</span> : <span className="text-muted">None yet</span>) },
     {
       key: "father",
-      header: "Father Code",
+      header: "Parent Code",
       sortKey: "fatherCode",
       cell: (b) => (
-        <Link to={`/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-primary underline-offset-2 hover:underline" title="Open the artwork and Son Codes">
+        <Link to={`/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-primary underline-offset-2 hover:underline" title="Open the artwork and Component Codes">
           {b.fatherCode}
         </Link>
       ),
     },
-    { key: "sons", header: "Son Codes", className: "text-center", cell: (b) => <span className="tabular-nums">{b.sonCount}</span> },
+    { key: "sons", header: "Component Codes", className: "text-center", cell: (b) => <span className="tabular-nums">{b.sonCount}</span> },
     { key: "state", header: "Status", cell: (b) => <LabelStatus b={b} /> },
     { key: "updated", header: "Updated", sortKey: "updatedAt", hideOnMobile: true, cell: (b) => <span className="whitespace-nowrap text-muted">{formatDate(b.updatedAt)}</span> },
   ];
@@ -97,7 +97,7 @@ function LabelList() {
         description="Find a label and open it to see its artwork, materials and how it is made."
         actions={
           <>
-            {can("bom.create") && <Button onClick={() => setCreating(true)}>New Father Code only</Button>}
+            {can("bom.create") && <Button onClick={() => setCreating(true)}>New Parent Code only</Button>}
             {can("bom.product.manage") && (
               <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/bom/new-product")}>
                 New Master Card
@@ -126,7 +126,7 @@ function LabelList() {
             <Select value={product} onChange={(e) => setParam({ product: e.target.value })} className="sm:w-44" aria-label="Product filter">
               <option value="">All labels</option>
               <option value="with">With a Master Card</option>
-              <option value="without">Father Code only</option>
+              <option value="without">Parent Code only</option>
             </Select>
             <Select value={status} onChange={(e) => setParam({ status: e.target.value })} className="sm:w-40" aria-label="Status filter">
               <option value="">All statuses</option>

@@ -33,7 +33,7 @@ const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
 const reasonSchema = z.object({ reason: text(500) });
 
 const pjoSchema = z.object({
-  bomId: z.uuid({ message: "Choose a Father Code" }),
+  bomId: z.uuid({ message: "Choose a Parent Code" }),
   orderQty: qty,
   uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
   requiredDate: date,
@@ -100,6 +100,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
           bom: { select: { id: true, fatherCode: true } },
           artworkRevision: { include: { file: true } },
           componentRevision: { select: { revisionNo: true } },
+          sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
         },
       },
     },
@@ -128,6 +129,8 @@ export async function workOrderView(db: DbOrTx, id: string) {
     pjo: {
       id: wo.pjo.id,
       pjoNo: wo.pjo.pjoNo,
+      kind: wo.pjo.kind,
+      sample: wo.pjo.sampleRound ? { requestId: wo.pjo.sampleRound.request.id, requestNo: wo.pjo.sampleRound.request.requestNo, roundNo: wo.pjo.sampleRound.roundNo } : null,
       status: wo.pjo.status,
       customerRef: wo.pjo.customerRef,
       fatherCode: wo.pjo.bom.fatherCode,
@@ -160,7 +163,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
   };
 }
 
-/** Master Card revision a PJO is frozen on (null for Father Codes without a product). */
+/** Master Card revision a PJO is frozen on (null for Parent Codes without a product). */
 const masterCardView = (p: { product: { productCode: string; currentCardRevNo: number } | null; masterCardRevision: { revisionNo: number } | null }) =>
   p.product && p.masterCardRevision
     ? { productCode: p.product.productCode, revisionNo: p.masterCardRevision.revisionNo, newerAvailable: p.product.currentCardRevNo > p.masterCardRevision.revisionNo }
@@ -194,6 +197,7 @@ export function orderRoutes(deps: Deps) {
           workOrders: { select: { quantity: true, status: true, _count: { select: { sessions: true } } } },
           product: { select: { productCode: true, currentCardRevNo: true } },
           masterCardRevision: { select: { revisionNo: true } },
+          sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
         },
       }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.planned] } }),
@@ -205,6 +209,8 @@ export function orderRoutes(deps: Deps) {
         rows.map((p) => ({
           id: p.id,
           pjoNo: p.pjoNo,
+          kind: p.kind,
+          sample: p.sampleRound ? { requestId: p.sampleRound.request.id, requestNo: p.sampleRound.request.requestNo, roundNo: p.sampleRound.roundNo } : null,
           status: p.status,
           stage: pjoStage(p),
           fatherCode: p.bom.fatherCode,
@@ -238,15 +244,18 @@ export function orderRoutes(deps: Deps) {
         workOrders: { orderBy: { woNo: "asc" } },
         product: { select: { id: true, productCode: true, name: true, currentCardRevNo: true } },
         masterCardRevision: { select: { revisionNo: true } },
+        sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
       },
     });
     if (!p) throw errors.notFound("Production Job Order");
-    // For a product's Father Code, "newer" means a newer released Master Card.
+    // For a product's Parent Code, "newer" means a newer released Master Card.
     const linkedProduct = p.product ?? (await db.product.findUnique({ where: { bomId: p.bom.id }, select: { id: true, productCode: true, name: true, currentCardRevNo: true } }));
     res.json(
       ok({
         id: p.id,
         pjoNo: p.pjoNo,
+        kind: p.kind,
+        sample: p.sampleRound ? { requestId: p.sampleRound.request.id, requestNo: p.sampleRound.request.requestNo, roundNo: p.sampleRound.roundNo } : null,
         status: p.status,
         customerRef: p.customerRef,
         productRef: p.productRef,
@@ -327,7 +336,7 @@ export function orderRoutes(deps: Deps) {
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
         include: {
-          pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, file: true } } } },
+          pjo: { select: { pjoNo: true, kind: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, file: true } } } },
           processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } },
         },
       }),
@@ -342,6 +351,7 @@ export function orderRoutes(deps: Deps) {
             woNo: w.woNo,
             status: w.status,
             pjoNo: w.pjo.pjoNo,
+            sample: w.pjo.kind === "SAMPLE",
             fatherCode: w.pjo.bom.fatherCode,
             labelDescription: w.pjo.artworkRevision.labelDescription,
             artworkFile: fileView(w.pjo.artworkRevision.file),

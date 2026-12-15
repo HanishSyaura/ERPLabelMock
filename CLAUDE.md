@@ -1,8 +1,8 @@
 # CLAUDE.md – Label MES
 
 Label printing Manufacturing ERP. Scope is fixed: **BOM, Planning, Shopfloor,
-QC** (TBS ERP structure) plus minimum supporting functions. Don't add other
-ERP modules. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
+QC** (TBS ERP structure), **Sample** (user request 2026-12-15) plus minimum
+supporting functions. Don't add other ERP modules. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
 Database conventions: `docs/DATABASE_DESIGN.md`.
 
 ## Commands
@@ -34,17 +34,17 @@ Run typecheck, test and build before declaring work done.
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
   Part Master, Part Group Master, Part Category Master, Die Cut Master,
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
-  Master, Inspection Template, Colour Standard Master. Part Master is the `materials` table (Son Codes / MRS use it);
+  Master, Inspection Template, Colour Standard Master. Part Master is the `materials` table (Component Codes / MRS use it);
   a part's category kind decides its spec fields (`PART_KIND_FIELDS`,
   web/src/modules/master-data/api.ts). Die rules (repeat from 1/8" CP gear
   teeth, labels around fit the repeat) live in `die-cuts.routes.ts`. Old paths redirect in the router.
   The routine is set only on the Master Card (no Production Routine Master).
   Orders are completed from the PJO detail page; the four material registers
-  are tabs of one Material Movement register; the BOM page is one Father Code
+  are tabs of one Material Movement register; the BOM page is one Parent Code
   list with its product.
 - **Part Master / Master Card (2026-11-24):** Part Master (`materials`) is the
   only item list – raw materials, packaging and finished goods (`partType`).
-  A finished-good part's Artwork No. = its Father Code (`materials.bom_id`,
+  A finished-good part's Artwork No. = its Parent Code (`materials.bom_id`,
   unique); giving it one creates the hidden `products` row that owns the
   Master Card revisions (code / name / unit / status follow the part via
   `syncProductFromPart`). The Master Card is its own BOM sub-module (BOM › Master Card,
@@ -221,6 +221,17 @@ Run typecheck, test and build before declaring work done.
   quantities), tool life (warn only), maintenance by running hours (`running-hours.ts`),
   OEE report, ink formulas (quantities from `/ink/formulas/:id/quantities`).
   `server/tests/print-production.test.ts`.
+- **Sample management (2026-12-15, user request):** `server/src/modules/sample` (`/samples`),
+  menu Sample › Sample Request. Request (accepted / declined once by `sample.approve`) → rounds,
+  one open at a time. A round freezes a complete draft (`freezeForSample()`, card status
+  SAMPLE: never edited again, may be released as it is; a change = a new draft based on it) or
+  uses a sample / released revision, and makes a released PJO of kind SAMPLE + Job Order
+  (`createSamplePjo()`), which runs through the normal shop floor and QC – never a second
+  production system. Samples made = good output of the last step. Internal pass → send →
+  customer answer; approved = golden sample, closes the request and writes Customer Approval
+  rows for the card's artwork and colours. `products.require_sample` blocks a release without
+  a golden sample of that exact revision (`sampleProblems()`). Stage = `stageOf()`.
+  `server/tests/samples.test.ts`.
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,
@@ -242,14 +253,14 @@ Run typecheck, test and build before declaring work done.
 - **Data:** master data deactivated, never deleted once referenced; transaction
   rows append-only (corrections = reversing rows); quantities `DECIMAL` with a
   unit per row; historical PJOs keep their exact BOM revision.
-- **BOM (Phase 2, `server/src/modules/bom`):** Father Code → Son Codes. All
+- **BOM (Phase 2, `server/src/modules/bom`):** Parent Code → Component Codes. Screens, documents and messages say Parent Code / Component Code (user request 2026-12-15, formerly Father / Son Code); code and columns keep `father*` / `son*` names. All
   writes go through `bom.service.ts` (lock row → expected revision → new
   immutable revision → audit). Artwork and component revisions are
-  independent; never edit an old revision, never reuse a Son Code. Pure
+  independent; never edit an old revision, never reuse a Component Code. Pure
   rules (description normalisation, quantity, diffs) in `bom.rules.ts`.
   Production Job Orders must store the ids from `productionSnapshot()`, or,
-  when the Father Code belongs to a product, from its released Master Card
-  (`cardSnapshot()` in `product.service.ts`; one Father Code per product).
+  when the Parent Code belongs to a product, from its released Master Card
+  (`cardSnapshot()` in `product.service.ts`; one Parent Code per product).
   Master Card writes go through `product.service.ts` (one draft; release
   validates the spec and supersedes the previous; released rows are frozen
   by triggers).

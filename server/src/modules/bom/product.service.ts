@@ -16,12 +16,14 @@ import { allowanceProblems, allowanceSteps, materialNeed, type RequirementLine }
  * Master Card (owner record "product" = the finished-good part's card holder).
  *
  * The finished-good part lives in Part Master; its Artwork No. is exactly one
- * Father Code (confirmed rule). This record is created with that part and
+ * Parent Code (confirmed rule). This record is created with that part and
  * keeps the Master Card revisions; its code / name / unit follow the part. A Master Card revision is the approved bundle that
  * production runs from: one specification + one artwork revision + one BOM
  * (component) revision + routing + tooling references. Drafts are edited;
  * released revisions are frozen (DB triggers) and only ever superseded.
  * Production Job Orders freeze the released revision they were created on.
+ * A draft can be frozen for a sample (status SAMPLE): it can't change any more,
+ * a sample Job Order runs from it, and it may be released as it is.
  */
 
 const num = z.number().positive().max(100_000);
@@ -72,7 +74,7 @@ export const specSchema = z
     sampleCount: z.number().int().min(0).max(100_000),
     feedUps: int,
     actualUps: int,
-    // Material Spec: per Son Code dimensions and Manual QPA (BOM lines come from the Father Code revision).
+    // Material Spec: per Component Code dimensions and Manual QPA (BOM lines come from the Parent Code revision).
     bomDetail: z
       .array(
         z.object({
@@ -164,7 +166,7 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
 const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
 type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; materialDescription: string; quantity: Prisma.Decimal | null; uom: string | null; material: { uom: string; widthMm: Prisma.Decimal | null; category: { kind: string } | null } };
 
-/** Material Spec + Die Cut Spec of a card: QPA per Son Code with the formulas. */
+/** Material Spec + Die Cut Spec of a card: QPA per Component Code with the formulas. */
 export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { across: number; around: number; repeatMm: Prisma.Decimal | null } | null) {
   const d = dieSpec({ feedLengthMm: spec.feedLengthMm ?? null, feedUps: spec.feedUps ?? null, actualUps: spec.actualUps ?? null, die: die ? { across: die.across, around: die.around, repeatMm: die.repeatMm ? Number(die.repeatMm) : null } : null });
   const detail = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b]));
@@ -204,7 +206,7 @@ function requirementLines(spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnTyp
 }
 
 /**
- * What a quantity needs of every Son Code on one Master Card revision: net,
+ * What a quantity needs of every Component Code on one Master Card revision: net,
  * setup and running waste, total. A quantity in another unit is first turned
  * into labels with the card's own data.
  */
@@ -288,7 +290,7 @@ export async function cardConversion(db: DbOrTx, cardId: string, input: { qty: s
 /** Why a card can't be released (empty = releasable). */
 export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">) {
   const problems = REQUIRED.filter((r) => spec[r.key] === undefined).map((r) => `${r.label} is required`);
-  if (!card.componentRevisionId) problems.push("The Father Code has no component list (Son Codes) yet");
+  if (!card.componentRevisionId) problems.push("The Parent Code has no component list (Component Codes) yet");
   return problems;
 }
 const qpaProblems = (lines: { sonCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.sonCode} (enter a Manual QPA)`);
@@ -323,6 +325,15 @@ type Approvals = Awaited<ReturnType<typeof approvalStates>>;
 const approvalGaps = (a: Approvals, artwork: { id: string; revisionNo: number }, colours: CardColour[]) =>
   approvalProblems({ revisionNo: artwork.revisionNo, approval: a.artwork(artwork.id) }, colours.map((c) => ({ name: c.name, code: c.standard?.code ?? null, approval: c.standard ? a.colour(c.standard.revisionId) : null })));
 
+/** Card revisions with an approved (golden) sample. */
+const goldenCards = async (db: DbOrTx, productId: string) =>
+  new Set((await db.sampleRound.findMany({ where: { golden: true, cardRevision: { productId } }, select: { cardRevisionId: true } })).map((r) => r.cardRevisionId));
+/** Why a revision can't be released for want of an approved sample (only when the label needs one). */
+export const sampleProblems = (card: Pick<MasterCardRevision, "id" | "revisionNo" | "status">, golden: Set<string>) =>
+  golden.has(card.id) ? [] : [card.status === "DRAFT" ? `Approved sample: Rev ${String(card.revisionNo).padStart(2, "0")} has no sample yet (make one from a Sample Request)` : `Approved sample: no sample of Rev ${String(card.revisionNo).padStart(2, "0")} was approved yet`];
+/** Statuses a card revision can be released from. */
+const RELEASABLE = ["DRAFT", "SAMPLE"] as const;
+
 const audit = (tx: Tx, a: Actor, p: { id: string; productCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "product", entityId: p.id, recordRef: p.productCode, ...extra });
 
@@ -340,7 +351,7 @@ async function draftOf(tx: Tx, product: Product, cardId: string) {
   return card;
 }
 
-/** Current artwork and component revisions of a Father Code. */
+/** Current artwork and component revisions of a Parent Code. */
 async function currentRevisions(tx: DbOrTx, bomId: string) {
   const bom = await tx.bom.findUniqueOrThrow({ where: { id: bomId } });
   const artwork = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } } });
@@ -362,15 +373,15 @@ export interface ProductInput {
   partId: string;
 }
 
-/** Called when a finished-good part gets its Artwork No. (Father Code). */
+/** Called when a finished-good part gets its Artwork No. (Parent Code). */
 export async function createProduct(tx: Tx, a: Actor, input: ProductInput) {
   const productCode = input.productCode.trim().toUpperCase();
   if (await tx.product.findUnique({ where: { productCode } })) throw errors.validation([{ path: "code", message: `${productCode} already has a Master Card record` }]);
   await tx.$queryRaw`SELECT id FROM boms WHERE id = ${input.bomId} FOR UPDATE`;
   const bom = await tx.bom.findUnique({ where: { id: input.bomId }, include: { product: true } });
-  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Father Code" }]);
+  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
-  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Father Code belongs to one finished-good part.` }]);
+  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Parent Code belongs to one finished-good part.` }]);
   const product = await tx.product.create({
     data: {
       productCode,
@@ -397,18 +408,19 @@ export async function syncProductFromPart(tx: Tx, partId: string, part: { descri
 // Master Card revisions
 // ---------------------------------------------------------------------------
 
-/** New draft: spec and routine from the latest released card, current Father Code revisions. */
+/** New draft: spec and routine from the latest released card, current Parent Code revisions. */
 export async function createDraft(tx: Tx, a: Actor, productId: string) {
   const p = await lockProduct(tx, productId);
   if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
   const existing = await tx.masterCardRevision.findFirst({ where: { productId, status: "DRAFT" } });
   if (existing) throw errors.rule("DRAFT_EXISTS", `Master Card Rev ${existing.revisionNo} is already a draft. Edit or discard it first.`);
   const [released, max, revs] = await Promise.all([
-    tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } }),
+    // The latest released or sample revision: a new draft carries on from a sample that wasn't released yet.
+    tx.masterCardRevision.findFirst({ where: { productId, status: { in: ["RELEASED", "SAMPLE"] } }, orderBy: { revisionNo: "desc" } }),
     tx.masterCardRevision.aggregate({ where: { productId }, _max: { revisionNo: true } }),
     currentRevisions(tx, p.bomId),
   ]);
-  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Father Code ${revs.bom.fatherCode} is inactive.`);
+  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${revs.bom.fatherCode} is inactive.`);
   const revisionNo = (max._max.revisionNo ?? 0) + 1;
   const card = await tx.masterCardRevision.create({
     data: {
@@ -463,33 +475,72 @@ export async function updateDraft(tx: Tx, a: Actor, productId: string, cardId: s
   return updated;
 }
 
-/** Whether this label needs the customer's approval before a Master Card is released. */
-export async function setRequireApproval(tx: Tx, a: Actor, productId: string, requireApproval: boolean) {
+/** Whether this label needs the customer's approval, and an approved sample, before a Master Card is released. */
+export async function setReleaseRules(tx: Tx, a: Actor, productId: string, rules: { requireApproval?: boolean; requireSample?: boolean }) {
   const p = await lockProduct(tx, productId);
-  if (p.requireApproval === requireApproval) return;
-  await tx.product.update({ where: { id: productId }, data: { requireApproval, updatedById: a.user.id } });
-  await audit(tx, a, p, "APPROVAL_RULE_CHANGED", { previous: { requireApproval: p.requireApproval }, next: { requireApproval } });
+  const next = { requireApproval: rules.requireApproval ?? p.requireApproval, requireSample: rules.requireSample ?? p.requireSample };
+  if (next.requireApproval === p.requireApproval && next.requireSample === p.requireSample) return;
+  await tx.product.update({ where: { id: productId }, data: { ...next, updatedById: a.user.id } });
+  await audit(tx, a, p, "APPROVAL_RULE_CHANGED", { previous: { requireApproval: p.requireApproval, requireSample: p.requireSample }, next });
 }
 
-export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: string, now: Date) {
-  const p = await lockProduct(tx, productId);
-  const card = await draftOf(tx, p, cardId);
-  if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
+/** The draft's checks (what release would check, without the customer's answers), as a list. */
+async function cardChecks(tx: Tx, card: MasterCardRevision) {
   const spec = (card.spec ?? {}) as CardSpec;
   const steps = card.routineId ? await tx.routineStep.findMany({ where: { routineId: card.routineId }, select: { seq: true } }) : null;
   const comp = card.componentRevisionId ? await tx.bomComponentRevision.findUnique({ where: { id: card.componentRevisionId }, include: { lines: LINE_INCLUDE } }) : null;
   const die = spec.dieCutId ? await tx.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
   const problems = draftProblems(spec, card, comp?.lines ?? [], materialSpec(spec, comp?.lines ?? [], die), steps?.map((s) => s.seq) ?? null);
-  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
-  const colours = (await colourLookup(tx, [spec]))(spec, false);
+  const colours = (await colourLookup(tx, [spec]))(spec, card.status !== "DRAFT");
   problems.push(...retiredColours(colours));
+  return { spec, comp, problems, colours };
+}
+/** The colour standard revisions as they are now, written into the spec (release or sample freeze). */
+const frozenSpec = (spec: CardSpec, colours: CardColour[]) => (spec.colourSpec ? { ...spec, colourSpec: spec.colourSpec.map((c, i) => ({ ...c, standardRevisionId: colours[i]!.standard?.revisionId ?? null })) } : spec);
+
+/**
+ * Freezes a complete draft for a sample: same checks as a release except the
+ * customer's answers, colours fixed to their current standard revision. From
+ * now on the revision can't change; a change = a new draft (based on it).
+ */
+export async function freezeForSample(tx: Tx, a: Actor, productId: string, cardId: string, sampleRef: string) {
+  const p = await lockProduct(tx, productId);
+  const card = await draftOf(tx, p, cardId);
+  if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
+  const { spec, problems, colours } = await cardChecks(tx, card);
+  if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be used for a sample: ${problems.join("; ")}.`, { problems });
+  const frozen = await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "SAMPLE", spec: frozenSpec(spec, colours) as Prisma.InputJsonValue } });
+  await audit(tx, a, p, "MASTER_CARD_FROZEN_FOR_SAMPLE", { next: { revisionNo: card.revisionNo, sample: sampleRef } });
+  return frozen;
+}
+
+/** The card revision a sample Job Order runs from: frozen for a sample, or released. */
+export async function sampleCardSnapshot(db: DbOrTx, cardId: string) {
+  const card = await db.masterCardRevision.findUnique({ where: { id: cardId }, include: { product: true } });
+  if (!card) throw errors.notFound("Master Card revision");
+  if (card.status !== "SAMPLE" && card.status !== "RELEASED") throw errors.rule("CARD_NOT_FROZEN", `Master Card Rev ${card.revisionNo} is ${card.status.toLowerCase()}: a sample runs from a revision frozen for it or released.`);
+  const { product, ...rest } = card;
+  return { product, card: rest };
+}
+
+export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: string, now: Date) {
+  const p = await lockProduct(tx, productId);
+  const card = await tx.masterCardRevision.findUnique({ where: { id: cardId } });
+  if (!card || card.productId !== p.id) throw errors.notFound("Master Card revision");
+  if (!(RELEASABLE as readonly string[]).includes(card.status)) throw errors.rule("CARD_NOT_DRAFT", `Master Card Rev ${card.revisionNo} is ${card.status.toLowerCase()} and can't be released. Start a new draft instead.`);
+  if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
+  const { spec, comp, problems, colours } = await cardChecks(tx, card);
+  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
   const gaps = approvalGaps(await approvalStates(tx, p.id), art, colours);
   if (p.requireApproval) problems.push(...gaps);
+  if (p.requireSample) problems.push(...sampleProblems(card, await goldenCards(tx, p.id)));
   if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be released: ${problems.join("; ")}.`, { problems });
   const previous = await tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } });
-  if (previous) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
-  const released = spec.colourSpec ? { ...spec, colourSpec: spec.colourSpec.map((c, i) => ({ ...c, standardRevisionId: colours[i]!.standard?.revisionId ?? null })) } : spec;
-  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, spec: released as Prisma.InputJsonValue } });
+  // The released revision and older sample revisions are replaced; newer drafts and samples stay.
+  await tx.masterCardRevision.updateMany({ where: { productId, revisionNo: { lt: card.revisionNo }, status: { in: ["RELEASED", "SAMPLE"] } }, data: { status: "SUPERSEDED", supersededAt: now } });
+  if (previous && previous.revisionNo > card.revisionNo) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
+  // A sample revision already holds its colour revisions (frozen when the sample was made).
+  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, ...(card.status === "DRAFT" ? { spec: frozenSpec(spec, colours) as Prisma.InputJsonValue } : {}) } });
   // The released card's header is the customer reference the shop floor and labels use.
   await tx.product.update({
     where: { id: productId },
@@ -520,9 +571,9 @@ export async function discardDraft(tx: Tx, a: Actor, productId: string, cardId: 
 // ---------------------------------------------------------------------------
 
 /**
- * For a Father Code that belongs to a product: the product's released Master
- * Card (refuses when there is none). For a Father Code without a product:
- * null, and the caller uses the Father Code's current revisions.
+ * For a Parent Code that belongs to a product: the product's released Master
+ * Card (refuses when there is none). For a Parent Code without a product:
+ * null, and the caller uses the Parent Code's current revisions.
  */
 export async function cardSnapshot(db: DbOrTx, bomId: string) {
   const product = await db.product.findUnique({ where: { bomId } });
@@ -547,7 +598,7 @@ type CardRow = Prisma.MasterCardRevisionGetPayload<{ include: typeof CARD_INCLUD
 
 type DieRow = { id: string; code: string; description: string; across: number; around: number; repeatMm: Prisma.Decimal | null; labelWidthMm: Prisma.Decimal; labelHeightMm: Prisma.Decimal };
 
-function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, requireApproval: boolean) {
+function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, rules: { requireApproval: boolean; requireSample: boolean }, golden: Set<string>) {
   const spec = (c.spec ?? {}) as CardSpec;
   const die = spec.dieCutId ? (dies.get(spec.dieCutId) ?? null) : null;
   const material = materialSpec(spec, c.componentRevision?.lines ?? [], die);
@@ -576,7 +627,11 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
     die: die ? { id: die.id, code: die.code, description: die.description, across: die.across, around: die.around, repeatMm: die.repeatMm ? q(die.repeatMm) : null, labelWidthMm: q(die.labelWidthMm), labelHeightMm: q(die.labelHeightMm) } : null,
     dieSpec: material.die,
     qpa: material.lines,
-    releaseProblems: c.status === "DRAFT" ? [...draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null), ...retiredColours(colours), ...(requireApproval ? gaps : [])] : [],
+    releaseProblems: (RELEASABLE as readonly string[]).includes(c.status)
+      ? [...draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null), ...retiredColours(colours), ...(rules.requireApproval ? gaps : []), ...(rules.requireSample ? sampleProblems(c, golden) : [])]
+      : [],
+    /** A sample of this revision was approved (golden sample). */
+    goldenSample: golden.has(c.id),
     createdBy: names.get(c.createdById) ?? null,
     createdAt: c.createdAt,
     releasedBy: c.releasedById ? (names.get(c.releasedById) ?? null) : null,
@@ -592,7 +647,7 @@ export async function productDetail(db: DbOrTx, id: string) {
       part: { select: { id: true, code: true, nmiNo: true, description: true } },
       bom: { select: { id: true, fatherCode: true, status: true, labelDescription: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
       cards: { orderBy: { revisionNo: "desc" }, include: CARD_INCLUDE },
-      productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },
+      productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, kind: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },
     },
   });
   if (!p) throw errors.notFound("Product");
@@ -603,9 +658,12 @@ export async function productDetail(db: DbOrTx, id: string) {
   const dies = new Map((dieIds.length ? await db.dieCut.findMany({ where: { id: { in: dieIds } } }) : []).map((d) => [d.id, d]));
   const look = await colourLookup(db, p.cards.map((c) => (c.spec ?? {}) as CardSpec));
   const approvals = await approvalStates(db, p.id);
-  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p.requireApproval));
+  const golden = await goldenCards(db, p.id);
+  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p, golden));
   const released = cards.find((c) => c.status === "RELEASED") ?? null;
   const draft = cards.find((c) => c.status === "DRAFT") ?? null;
+  /** Revisions frozen for a sample and not released (newest first). */
+  const samples = cards.filter((c) => c.status === "SAMPLE");
   const thumb = released?.artwork.file ?? draft?.artwork.file ?? cards[0]?.artwork.file ?? null;
   return {
     id: p.id,
@@ -618,13 +676,15 @@ export async function productDetail(db: DbOrTx, id: string) {
     status: p.status,
     remarks: p.remarks,
     requireApproval: p.requireApproval,
+    requireSample: p.requireSample,
     currentCardRevNo: p.currentCardRevNo,
     createdAt: p.createdAt,
     fatherCode: { ...p.bom, newerThanReleased: !!released && (!released.artwork.current || (released.component ? !released.component.current : p.bom.currentComponentRevNo > 0)) },
     artworkFile: thumb,
     released,
     draft,
-    cards: cards.map((c) => ({ id: c.id, revisionNo: c.revisionNo, status: c.status, artworkRevision: c.artwork.revisionNo, componentRevision: c.component?.revisionNo ?? null, changeNote: c.changeNote, releasedAt: c.releasedAt, releasedBy: c.releasedBy, supersededAt: c.supersededAt, createdAt: c.createdAt })),
-    orders: p.productionJobOrders.map((o) => ({ id: o.id, pjoNo: o.pjoNo, status: o.status, orderQty: q(o.orderQty), uom: o.uom, requiredDate: o.requiredDate, cardRevisionNo: o.masterCardRevision?.revisionNo ?? null })),
+    samples,
+    cards: cards.map((c) => ({ id: c.id, revisionNo: c.revisionNo, status: c.status, goldenSample: c.goldenSample, artworkRevision: c.artwork.revisionNo, componentRevision: c.component?.revisionNo ?? null, changeNote: c.changeNote, releasedAt: c.releasedAt, releasedBy: c.releasedBy, supersededAt: c.supersededAt, createdAt: c.createdAt })),
+    orders: p.productionJobOrders.map((o) => ({ id: o.id, pjoNo: o.pjoNo, kind: o.kind, status: o.status, orderQty: q(o.orderQty), uom: o.uom, requiredDate: o.requiredDate, cardRevisionNo: o.masterCardRevision?.revisionNo ?? null })),
   };
 }

@@ -17,7 +17,7 @@ import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCateg
  *   3 Technical the fields of the category kind (width, thickness, adhesive…)
  *   4 Shipping  reorder, lead time, over-receive tolerance, Require IQC
  *   5 Review    create
- *   Done        next: Location Qty, use it in Son Codes, receive it at IQC
+ *   Done        next: Location Qty, use it in Component Codes, receive it at IQC
  * Finished goods go through product onboarding (artwork → Master Card) instead.
  */
 type StepId = "type" | "general" | "technical" | "shipping" | "review" | "done";
@@ -285,7 +285,7 @@ export function NewPartJourney() {
             items={[
               { label: "UOM conversion and Location Qty", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=location`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
-              { label: "Use it in a BOM", detail: "Pick it as a Son Code on a Father Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
+              { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Parent Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
           />
         </div>

@@ -117,7 +117,7 @@ export function FinishFlow({ flow }: { flow: SystemFlow }) {
     <FlowShell flow={flow} current={step} onSelect={(s) => s === "order" && p.set({ pjo: null })} locked={(s) => s === "finish" && !pjoId}>
       {step === "order" && (
         <Card title="Orders in production">
-          <SearchInput value={q} onChange={setQ} placeholder="Order, customer PO, Father Code" />
+          <SearchInput value={q} onChange={setQ} placeholder="Order, customer PO, Parent Code" />
           <div className="mt-3">
             {list.isPending ? (
               <LoadingState />

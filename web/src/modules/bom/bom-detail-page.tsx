@@ -64,7 +64,7 @@ function Detail({ bom }: { bom: BomDetail }) {
 
       {!active && (
         <div className="mb-4 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
-          This Father Code is inactive: it can't be used for new Production Job Orders. History is kept.
+          This Parent Code is inactive: it can't be used for new Production Job Orders. History is kept.
         </div>
       )}
 
@@ -73,7 +73,7 @@ function Detail({ bom }: { bom: BomDetail }) {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <ArtworkPreview file={bom.artwork.file} />
           <dl className="grid content-start gap-x-4 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]">
-            <Info label="Father Code">
+            <Info label="Parent Code">
               <span className="font-semibold">{bom.fatherCode}</span>
             </Info>
             <Info label="Label Description">{bom.labelDescription}</Info>
@@ -102,21 +102,21 @@ function Detail({ bom }: { bom: BomDetail }) {
         className="mb-6"
         title={
           <span>
-            BOM Component List <span className="font-normal text-muted">· {bom.components.length} Son Code{bom.components.length === 1 ? "" : "s"}</span>
+            BOM Component List <span className="font-normal text-muted">· {bom.components.length} Component Code{bom.components.length === 1 ? "" : "s"}</span>
           </span>
         }
         actions={
           can("bom.son.add") && (
             <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ kind: "add" })}>
-              Add Son Code
+              Add Component Code
             </Button>
           )
         }
       >
         {bom.components.length === 0 ? (
           <EmptyState
-            title="No Son Codes yet"
-            description={can("bom.son.add") ? "Add the components used for this artwork. Description and unit come from the material list." : "No components have been added to this Father Code."}
+            title="No Component Codes yet"
+            description={can("bom.son.add") ? "Add the components used for this artwork. Description and unit come from the material list." : "No components have been added to this Parent Code."}
           />
         ) : (
           <ComponentTable
@@ -133,7 +133,7 @@ function Detail({ bom }: { bom: BomDetail }) {
         )}
         {bom.removedSonCount > 0 && (
           <p className="mt-3 text-xs text-muted">
-            {bom.removedSonCount} removed Son Code{bom.removedSonCount === 1 ? " is" : "s are"} kept in the BOM revision history.
+            {bom.removedSonCount} removed Component Code{bom.removedSonCount === 1 ? " is" : "s are"} kept in the BOM revision history.
           </p>
         )}
       </Card>
@@ -165,7 +165,7 @@ function Detail({ bom }: { bom: BomDetail }) {
         ) : (
           <Card>
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-muted">No finished-good part uses this Father Code yet. Create the part in Part Master with this Father Code as its Artwork No.; its Master Card then appears here.</p>
+              <p className="text-sm text-muted">No finished-good part uses this Parent Code yet. Create the part in Part Master with this Parent Code as its Artwork No.; its Master Card then appears here.</p>
               {can("bom.material.manage") && (
                 <LinkButton variant="primary" to="/master-data/part-master?new=fg">
                   New finished-good part
@@ -185,8 +185,8 @@ function Detail({ bom }: { bom: BomDetail }) {
       {dialog?.kind === "remove" && (
         <NoteConfirmDialog
           title={`Remove ${dialog.line.sonCode}?`}
-          message={`${dialog.line.materialCode} – ${dialog.line.materialDescription} is removed from the active BOM as a new component revision. Earlier revisions (and any production that used them) keep it. The Son Code is never reused.`}
-          confirmLabel="Remove Son Code"
+          message={`${dialog.line.materialCode} – ${dialog.line.materialDescription} is removed from the active BOM as a new component revision. Earlier revisions (and any production that used them) keep it. The Component Code is never reused.`}
+          confirmLabel="Remove Component Code"
           tone="danger"
           run={(note) => api.post(`/boms/${bom.id}/son-codes/${dialog.line.sonCodeId}/remove`, { changeNote: note, expectedComponentRevNo: compRev })}
           success={`${dialog.line.sonCode} removed.`}
@@ -207,7 +207,7 @@ function Detail({ bom }: { bom: BomDetail }) {
       {dialog?.kind === "restoreArtwork" && (
         <NoteConfirmDialog
           title={`Restore artwork ${rev(dialog.revisionNo)}?`}
-          message={`The artwork and label description of ${rev(dialog.revisionNo)} become current again, saved as artwork ${rev(bom.artwork.revisionNo + 1)}. Nothing is deleted. The Son Code list is not changed.`}
+          message={`The artwork and label description of ${rev(dialog.revisionNo)} become current again, saved as artwork ${rev(bom.artwork.revisionNo + 1)}. Nothing is deleted. The Component Code list is not changed.`}
           confirmLabel="Restore"
           noteLabel="Change note"
           run={(note) => api.post(`/boms/${bom.id}/artwork-revisions/restore`, { revisionNo: dialog.revisionNo, changeNote: note, expectedRevNo: bom.artwork.revisionNo })}
@@ -245,7 +245,7 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
       <table className="w-full text-left text-sm">
         <thead className="bg-surface-2 text-xs font-medium text-muted">
           <tr>
-            <th className="px-4 py-2">Son Code</th>
+            <th className="px-4 py-2">Component Code</th>
             <th className="px-3 py-2">Component / Material Code</th>
             <th className="px-3 py-2">Component / Material Description</th>
             <th className="px-3 py-2 text-right">Required Qty</th>
@@ -293,9 +293,9 @@ const CHANGE_LABEL: Record<string, string> = {
   DESCRIPTION_CHANGED: "Description changed",
   ARTWORK_AND_DESCRIPTION: "Artwork and description changed",
   RESTORED: "Restored",
-  ADDED: "Son Codes added",
-  MODIFIED: "Son Code modified",
-  REMOVED: "Son Code removed",
+  ADDED: "Component Codes added",
+  MODIFIED: "Component Code modified",
+  REMOVED: "Component Code removed",
 };
 
 function ArtworkRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n: number) => void }) {
@@ -361,7 +361,7 @@ function ComponentRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n:
   const [open, setOpen] = useState<number | null>(null);
   if (revs.isPending) return <LoadingState />;
   if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />;
-  if (!revs.data.length) return <EmptyState title="No BOM revisions yet" description="The first revision is created when Son Codes are added." />;
+  if (!revs.data.length) return <EmptyState title="No BOM revisions yet" description="The first revision is created when Component Codes are added." />;
   const current = bom.componentRevision?.revisionNo;
   return (
     <div className="space-y-2">
@@ -436,12 +436,12 @@ function RevisionLines({ bomId, revisionNo }: { bomId: string; revisionNo: numbe
   );
 }
 
-/** Orders belong to the Master Card of the part that owns this Father Code. */
+/** Orders belong to the Master Card of the part that owns this Parent Code. */
 function ProductionUsage({ bom }: { bom: BomDetail }) {
   return (
     <Card>
       <EmptyState
-        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Father Code yet"}
+        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Parent Code yet"}
         description={bom.finishedPart ? "Each order keeps the exact artwork and BOM revisions it was created with." : "It needs a finished-good part with a released Master Card first."}
         action={bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}?mc=orders`}>See orders</LinkButton>}
       />

@@ -96,6 +96,7 @@ const MAPS = {
   },
   card: {
     DRAFT: ["Draft", "primary"],
+    SAMPLE: ["Frozen for a sample", "warning"],
     RELEASED: ["Released", "success"],
     SUPERSEDED: ["Superseded", "neutral"],
   },

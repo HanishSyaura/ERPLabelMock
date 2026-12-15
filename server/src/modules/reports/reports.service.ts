@@ -73,7 +73,7 @@ async function jobOrders(db: Db, f: Range, now: Date): Promise<Report> {
     include: { processes: { orderBy: { seq: "asc" } }, pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, product: { select: { customerName: true } }, bom: { select: { fatherCode: true } } } } },
   });
   return {
-    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Father Code"), col("customer", "Customer"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
+    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Parent Code"), col("customer", "Customer"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
     rows: rows.map((w) => {
       const finished = D(w.processes.at(-1)?.goodQty);
       const required = w.pjo.requiredDate ? dateColumnKey(w.pjo.requiredDate) : null;

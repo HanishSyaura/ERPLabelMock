@@ -438,7 +438,7 @@ export function dashboardRoutes(deps: Deps) {
     res.json(ok(await notifications(deps, user, (await build(user, { period: "today" })).alerts)));
   });
 
-  /** Quick find across the records the user may see: PJO, Job Order, Father Code, product, part, MRS, inspection. */
+  /** Quick find across the records the user may see: PJO, Job Order, Parent Code, product, part, MRS, inspection. */
   r.get("/find", requireAuth, async (req, res) => {
     const user = requireUser(req);
     const can = (k: string) => hasPermission(user, k);
@@ -462,7 +462,7 @@ export function dashboardRoutes(deps: Deps) {
       jobs.push(
         db.bom
           .findMany({ where: { OR: [{ fatherCode: { contains: term } }, { labelDescription: { contains: term } }] }, take, orderBy: { fatherCode: "asc" } })
-          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Father Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
+          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Parent Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
         db.product
           .findMany({ where: { OR: [{ productCode: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { productCode: "asc" } })
           .then((rows) => void hits.push(...rows.map((p) => ({ type: "Master Card", label: p.productCode, detail: p.name, path: `/bom/master-card/${p.id}` })))),

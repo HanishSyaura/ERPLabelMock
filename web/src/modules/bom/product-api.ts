@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "./api";
 
-export type CardStatus = "DRAFT" | "RELEASED" | "SUPERSEDED";
+export type CardStatus = "DRAFT" | "SAMPLE" | "RELEASED" | "SUPERSEDED";
 
 export interface CardSpec {
   labelWidthMm?: number;
@@ -156,6 +156,8 @@ export interface CardView {
   colours: CardColour[];
   /** What the customer has not approved yet (blocks a release only when the label requires it). */
   approvalGaps: string[];
+  /** A sample of this revision was approved (golden sample). */
+  goldenSample: boolean;
   createdBy: string | null;
   createdAt: string;
   releasedBy: string | null;
@@ -173,6 +175,7 @@ export interface ProductDetail {
   uom: string;
   status: "ACTIVE" | "INACTIVE";
   requireApproval: boolean;
+  requireSample: boolean;
   remarks: string | null;
   currentCardRevNo: number;
   createdAt: string;
@@ -188,10 +191,13 @@ export interface ProductDetail {
   artworkFile: FileInfo | null;
   released: CardView | null;
   draft: CardView | null;
+  /** Revisions frozen for a sample and not released yet (newest first). */
+  samples: CardView[];
   cards: {
     id: string;
     revisionNo: number;
     status: CardStatus;
+    goldenSample: boolean;
     artworkRevision: number;
     componentRevision: number | null;
     changeNote: string | null;

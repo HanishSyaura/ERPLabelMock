@@ -159,7 +159,7 @@ export function bomRoutes(deps: Deps) {
   r.get("/:id", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, bomParam);
     const bom = await db.bom.findUnique({ where: { id }, include: { product: { select: { id: true, productCode: true, partId: true, currentCardRevNo: true } } } });
-    if (!bom) throw errors.notFound("Father Code");
+    if (!bom) throw errors.notFound("Parent Code");
     const [artwork, lines, sonCodes, componentRev] = await Promise.all([
       db.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId: id, revisionNo: bom.currentArtworkRevNo } }, include: { file: true } }),
       svc.currentLines(db, bom),
@@ -195,7 +195,7 @@ export function bomRoutes(deps: Deps) {
           return { ...l, status: son?.status ?? "ACTIVE", materialActive: son?.material.status === "ACTIVE" };
         }),
         removedSonCount: sonCodes.filter((s) => s.status === "REMOVED").length,
-        /** The finished-good part whose Master Card this Father Code carries. */
+        /** The finished-good part whose Master Card this Parent Code carries. */
         finishedPart: bom.product ? { productId: bom.product.id, partId: bom.product.partId, code: bom.product.productCode, currentCardRevNo: bom.product.currentCardRevNo } : null,
       }),
     );
@@ -269,7 +269,7 @@ export function bomRoutes(deps: Deps) {
     );
   });
 
-  /** BOM audit history (artwork, Son Codes, status). */
+  /** BOM audit history (artwork, Component Codes, status). */
   r.get("/:id/history", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, bomParam);
     const rows = await db.auditLog.findMany({ where: { entityType: "bom", entityId: id }, orderBy: { id: "desc" }, take: 200 });

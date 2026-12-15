@@ -48,7 +48,7 @@ import { buildColours, ColourEditor, colourRows, ColoursCard, colourText } from 
 
 type Tab = "card" | "bom" | "process" | "orders" | "history";
 
-/** Old product URL: the Master Card now lives on its Father Code page. */
+/** Old product URL: the Master Card now lives on its Parent Code page. */
 export function ProductDetailPage() {
   const { id = "" } = useParams();
   const product = useProduct(id);
@@ -73,7 +73,8 @@ export function MasterCardPanel({ productId }: { productId: string }) {
   if (product.error) return <ErrorState error={product.error} onRetry={() => void product.refetch()} />;
   const p = product.data;
   const manage = can("bom.product.manage");
-  const shown = p.released ?? p.draft;
+  // What production uses, else the newest sample revision, else the draft.
+  const shown = p.released ?? p.samples[0] ?? p.draft;
   const go = (mc: Tab | "edit", step?: SectionId) =>
     setParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -94,7 +95,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
           crumbs={[{ label: "Master Card", to: "/bom" }, { label: p.productCode, to: `/bom/master-card/${p.id}` }, { label: "Edit draft" }]}
           actions={<Button onClick={() => go("card")}>Close</Button>}
         />
-        {/* New key when the draft takes another BOM revision: its Son Code rows change. */}
+        {/* New key when the draft takes another BOM revision: its Component Code rows change. */}
         <DraftEditor
           key={`${p.draft.id}-${p.draft.component?.revisionNo ?? 0}`}
           p={p}
@@ -115,8 +116,8 @@ export function MasterCardPanel({ productId }: { productId: string }) {
         actions={
           <>
             {shown && <PrintDocumentButton type="MASTER_CARD" id={p.id} />}
-            <LinkButton to={`/bom/${p.fatherCode.id}`}>Artwork and Son Codes</LinkButton>
-            {manage && p.status === "ACTIVE" && p.released && !p.draft && (
+            <LinkButton to={`/bom/${p.fatherCode.id}`}>Artwork and Component Codes</LinkButton>
+            {manage && p.status === "ACTIVE" && (p.released || p.samples.length > 0) && !p.draft && (
               <Button variant="primary" icon={<FilePlus2 className="size-4" />} loading={start.isPending} onClick={startDraft}>
                 New revision
               </Button>
@@ -179,6 +180,17 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
     title = n ? `${rev(p.draft.revisionNo)} is a draft with ${n} ${n === 1 ? "thing" : "things"} to complete` : `${rev(p.draft.revisionNo)} is ready to release`;
     detail = `${n ? "Complete it, then release it." : "Check it, then release it."} ${keeps}`;
     action = <Button onClick={() => onEdit(n ? undefined : "release")}>{!manage ? "View draft" : n ? "Continue editing" : "Review and release"}</Button>;
+  } else if (p.samples[0]) {
+    const s = p.samples[0];
+    const n = s.releaseProblems.length;
+    title = `${rev(s.revisionNo)} is frozen for a sample`;
+    detail = n ? `Before it can be released: ${s.releaseProblems.join("; ")}.` : `It can be released as it is, or changed in a new revision. ${keeps}`;
+    action = (
+      <span className="flex flex-wrap gap-2">
+        {!n && <SampleReleaseButton p={p} card={s} />}
+        {startButton}
+      </span>
+    );
   } else if (!p.released) {
     title = "No Master Card yet";
     detail = "Start one, fill it in and release it. Orders can be created after that.";
@@ -219,7 +231,8 @@ function Hero({ p, card }: { p: ProductDetail; card: CardView | null }) {
           {card && (
             <span className="text-sm text-muted">
               Master Card {rev(card.revisionNo)}
-              {card.releasedAt ? `, released ${formatDate(card.releasedAt)}${card.releasedBy ? ` by ${card.releasedBy}` : ""}` : ", draft"}
+              {card.releasedAt ? `, released ${formatDate(card.releasedAt)}${card.releasedBy ? ` by ${card.releasedBy}` : ""}` : card.status === "SAMPLE" ? ", frozen for a sample" : ", draft"}
+              {card.goldenSample && <Badge tone="success" className="ml-2">Approved sample</Badge>}
             </span>
           )}
         </div>
@@ -307,6 +320,7 @@ function Revisions({ p }: { p: ProductDetail }) {
             <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
               <span className="font-semibold">{rev(c.revisionNo)}</span>
               <StatusBadge kind="card" value={c.status} />
+              {c.goldenSample && <Badge tone="success">Approved sample</Badge>}
               <span className="min-w-0 flex-1 basis-48">{c.changeNote ?? <span className="text-muted">No note</span>}</span>
               <span className="text-muted">
                 Artwork {rev(c.artworkRevision)}, BOM {c.componentRevision ? rev(c.componentRevision) : "none"}
@@ -321,7 +335,7 @@ function Revisions({ p }: { p: ProductDetail }) {
           ))}
         </ul>
       )}
-      <p className="mt-2 text-xs text-muted">A released revision never changes. Orders keep the revision they were created on.</p>
+      <p className="mt-2 text-xs text-muted">A released revision never changes, nor does one frozen for a sample. Orders keep the revision they were created on.</p>
     </Card>
   );
 }
@@ -355,7 +369,7 @@ function sectionOfPath(path: string): SectionId | null {
   return group ? (SECTIONS.find((x) => x.groups.includes(group))?.id ?? null) : null;
 }
 
-/** The step that fixes a release problem; null = the Father Code's Son Codes. */
+/** The step that fixes a release problem; null = the Parent Code's Component Codes. */
 function sectionOfProblem(text: string): SectionId | null {
   if (text.startsWith("QPA")) return "material";
   if (text.startsWith("Colour ")) return "spec";
@@ -539,9 +553,9 @@ function DraftEditor({
     <Card>
       {(!draft.artwork.current || (draft.component && !draft.component.current)) && (
         <div className="edge mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-warning-soft p-3 text-sm text-warning">
-          <span>The Father Code has newer artwork or Son Codes than this draft.</span>
+          <span>The Parent Code has newer artwork or Component Codes than this draft.</span>
           {manage && (
-            <Button size="sm" icon={<RefreshCw className="size-4" />} loading={save.isPending} onClick={() => void saveDraft("Draft now uses the latest artwork and Son Codes.", { refreshRevisions: true })}>
+            <Button size="sm" icon={<RefreshCw className="size-4" />} loading={save.isPending} onClick={() => void saveDraft("Draft now uses the latest artwork and Component Codes.", { refreshRevisions: true })}>
               Use the latest
             </Button>
           )}
@@ -625,7 +639,7 @@ function DraftEditor({
                             </button>
                           ) : (
                             <Link to={`/bom/${p.fatherCode.id}`} className="font-semibold underline underline-offset-2">
-                              Open the Father Code
+                              Open the Parent Code
                             </Link>
                           )}
                         </li>
@@ -898,7 +912,7 @@ function QpaRules() {
 }
 
 function QpaTable({ lines }: { lines: QpaLine[] }) {
-  if (!lines.length) return <p className="py-4 text-center text-sm text-muted">The Father Code has no Son Codes yet.</p>;
+  if (!lines.length) return <p className="py-4 text-center text-sm text-muted">The Parent Code has no Component Codes yet.</p>;
   return (
     <ul className="divide-y divide-line">
       {lines.map((l) => (
@@ -907,7 +921,7 @@ function QpaTable({ lines }: { lines: QpaLine[] }) {
             <span className="min-w-0 flex-1 basis-56">
               <span className="block font-semibold">{l.materialDescription}</span>
               <span className="text-xs text-muted">
-                {l.materialCode}, Son Code {l.sonCode}
+                {l.materialCode}, Component Code {l.sonCode}
               </span>
             </span>
             <span className="font-medium tabular-nums">
@@ -1059,7 +1073,7 @@ function MaterialSpecEditor({ draft, steps, s, field, disabled }: { draft: CardV
       </Field>
       <DieSpecBlock card={draft} />
       <p className="text-sm font-semibold">BOM Detail</p>
-      {!s.bom.length && <p className="text-sm text-muted">The Father Code has no Son Codes yet.</p>}
+      {!s.bom.length && <p className="text-sm text-muted">The Parent Code has no Component Codes yet.</p>}
       <ul className="space-y-3">
         {s.bom.map((r, i) => {
           const l = qpaOf.get(r.sonCode)!;
@@ -1236,3 +1250,28 @@ function HistoryView({ id }: { id: string }) {
   );
 }
 
+
+/** Releases a revision that was frozen for a sample, as it is. */
+function SampleReleaseButton({ p, card }: { p: ProductDetail; card: CardView }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const release = useProductMutation(() => api.post(`/products/${p.id}/cards/${card.id}/release`));
+  if (!can("bom.mastercard.release")) return null;
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)}>
+        Release {rev(card.revisionNo)}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        title={`Release Master Card ${rev(card.revisionNo)}?`}
+        message={`New Production Job Orders for ${p.productCode} will use it${p.released ? ` instead of ${rev(p.released.revisionNo)}` : ""}, exactly as it was frozen for the sample${card.goldenSample ? " that was approved" : ""}. Orders already created keep their revision.`}
+        confirmLabel="Release"
+        busy={release.isPending}
+        onConfirm={() => release.mutate(undefined, { onSuccess: () => (toast.success(`Master Card ${rev(card.revisionNo)} released.`), setOpen(false)), onError: toast.error })}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}

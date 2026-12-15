@@ -1,6 +1,6 @@
 /**
- * Units of measure available for materials and Son Codes. No single unit is
- * imposed: each material / Son Code line carries its own. Extend this list
+ * Units of measure available for materials and Component Codes. No single unit is
+ * imposed: each material / Component Code line carries its own. Extend this list
  * when the factory confirms more units (open question D in the plan).
  */
 export const UOMS = [

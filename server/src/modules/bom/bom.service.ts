@@ -7,8 +7,8 @@ import { recordAudit } from "../audit/audit.service";
 import { cleanDescription, descriptionKey, diffLines, hasChanges, normQty, type ComponentChanges, type LineState } from "./bom.rules";
 
 /**
- * Father Code / Son Code rules. Every write:
- *   lock the Father Code row -> check the caller's expected revision ->
+ * Parent Code / Component Code rules. Every write:
+ *   lock the Parent Code row -> check the caller's expected revision ->
  *   validate -> write a NEW immutable revision (never edit an old one) ->
  *   audit in the same transaction.
  * Artwork revisions and component revisions are independent: one never
@@ -23,11 +23,11 @@ export interface Actor {
 const audit = (tx: Tx, a: Actor, bom: { id: string; fatherCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "bom", entityId: bom.id, recordRef: bom.fatherCode, ...extra });
 
-/** Lock the Father Code row for the rest of the transaction. */
+/** Lock the Parent Code row for the rest of the transaction. */
 async function lockBom(tx: Tx, bomId: string): Promise<Bom> {
   await tx.$queryRaw`SELECT id FROM boms WHERE id = ${bomId} FOR UPDATE`;
   const bom = await tx.bom.findUnique({ where: { id: bomId } });
-  if (!bom) throw errors.notFound("Father Code");
+  if (!bom) throw errors.notFound("Parent Code");
   return bom;
 }
 
@@ -51,7 +51,7 @@ async function claimUpload(tx: Tx, a: Actor, fileId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Father Code + artwork revisions
+// Parent Code + artwork revisions
 // ---------------------------------------------------------------------------
 
 export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string; labelDescription: string; changeNote?: string | null }, now: Date) {
@@ -181,7 +181,7 @@ export async function setStatus(tx: Tx, a: Actor, bomId: string, status: "ACTIVE
 }
 
 // ---------------------------------------------------------------------------
-// Son Codes + component revisions
+// Component Codes + component revisions
 // ---------------------------------------------------------------------------
 
 /** Lines of the current component revision (empty before the first one). */
@@ -338,7 +338,7 @@ export async function editSonCode(
   checkExpected(bom.currentComponentRevNo, input.expectedComponentRevNo, "component list");
   const current = await currentLines(tx, bom);
   const before = current.find((l) => l.sonCodeId === sonCodeId);
-  if (!before) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Son Code is not in the current component list.");
+  if (!before) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Component Code is not in the current component list.");
 
   const after: LineState = { ...before };
   if (input.materialId && input.materialId !== before.materialId) {
@@ -376,7 +376,7 @@ export async function removeSonCode(
   checkExpected(bom.currentComponentRevNo, input.expectedComponentRevNo, "component list");
   const current = await currentLines(tx, bom);
   const target = current.find((l) => l.sonCodeId === sonCodeId);
-  if (!target) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Son Code is not in the current component list.");
+  if (!target) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Component Code is not in the current component list.");
   const lines = current.filter((l) => l.sonCodeId !== sonCodeId);
   const changes = diffLines(current, lines);
   await tx.bomSonCode.update({ where: { id: sonCodeId }, data: { status: "REMOVED", removedAt: now, removedById: a.user.id } });
@@ -435,8 +435,8 @@ export async function restoreComponentRevision(
  */
 export async function productionSnapshot(db: DbOrTx, bomId: string) {
   const bom = await db.bom.findUnique({ where: { id: bomId } });
-  if (!bom) throw errors.notFound("Father Code");
-  if (bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Father Code ${bom.fatherCode} is inactive and can't be used for new production.`);
+  if (!bom) throw errors.notFound("Parent Code");
+  if (bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${bom.fatherCode} is inactive and can't be used for new production.`);
   const artwork = await db.bomArtworkRevision.findUniqueOrThrow({
     where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } },
     include: { file: { select: { id: true, originalName: true, previewKind: true, thumbnailKey: true } } },

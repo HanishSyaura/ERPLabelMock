@@ -923,6 +923,11 @@ enum Priority {
   URGENT
 }
 
+enum PjoKind {
+  PRODUCTION
+  SAMPLE
+}
+
 enum PjoStatus {
   DRAFT
   RELEASED
@@ -964,6 +969,8 @@ model ProductionJobOrder {
   requiredDate         DateTime?             @map("required_date") @db.Date
   priority             Priority              @default(NORMAL)
   status               PjoStatus             @default(DRAFT)
+  /// SAMPLE = made for a sample round (Sample Request), from the card revision frozen for it.
+  kind                 PjoKind               @default(PRODUCTION)
   remarks              String?               @db.VarChar(500)
   releasedAt           DateTime?             @map("released_at") @db.DateTime(3)
   releasedById         String?               @map("released_by") @db.Char(36)
@@ -983,7 +990,8 @@ model ProductionJobOrder {
   product              Product?              @relation(fields: [productId], references: [id], onDelete: Restrict)
   masterCardRevision   MasterCardRevision?   @relation(fields: [masterCardRevisionId], references: [id], onDelete: Restrict)
 
-  workOrders WorkOrder[]
+  workOrders  WorkOrder[]
+  sampleRound SampleRound?
 
   @@index([status, requiredDate])
   @@index([bomId])
@@ -1026,6 +1034,7 @@ model WorkOrder {
   setupRecords       SetupRecord[]
   rolls              ProductionRoll[]
   toolUsages         PrintToolUsage[]
+  sampleRound        SampleRound?
 
   @@index([status, plannedDate])
   @@index([pjoId])
@@ -1611,6 +1620,8 @@ model MaterialTransaction {
 
 enum CardStatus {
   DRAFT
+  /// Frozen for a sample: can't change any more, may still be released.
+  SAMPLE
   RELEASED
   SUPERSEDED
 }
@@ -1643,6 +1654,9 @@ model Product {
   /// A Master Card may only be released once the customer approved its artwork and colours.
   requireApproval     Boolean              @default(false) @map("require_approval")
   approvals           CustomerApproval[]
+  /// A Master Card revision may only be released once a sample of it was approved (golden sample).
+  requireSample       Boolean              @default(false) @map("require_sample")
+  sampleRequests      SampleRequest[]
 
   @@index([status])
   @@map("products")
@@ -1672,6 +1686,7 @@ model MasterCardRevision {
   routine             Routine?              @relation(fields: [routineId], references: [id], onDelete: Restrict)
 
   productionJobOrders ProductionJobOrder[]
+  sampleRounds        SampleRound[]
 
   @@unique([productId, revisionNo])
   @@index([productId, status])
@@ -2543,4 +2558,143 @@ model InkFormulaLine {
 
   @@id([formulaId, lineNo])
   @@map("ink_formula_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Sample management (2026-12-15): request -> rounds (one frozen card revision,
+// one sample Job Order each) -> internal approval -> customer -> golden sample
+// ---------------------------------------------------------------------------
+
+enum SampleSource {
+  CUSTOMER
+  INTERNAL
+}
+
+enum SampleReason {
+  NEW_PRODUCT
+  ARTWORK_REVISION
+  COLOUR_MATCHING
+  MATERIAL_CHANGE
+  RFID
+  OTHER
+}
+
+enum SampleType {
+  ARTWORK
+  COLOUR_PROOF
+  MATERIAL
+  PRINTING
+  FINISHING
+  DIE_CUT
+  ADHESIVE
+  PRE_PRODUCTION
+  RFID_FUNCTION
+  RFID_ENCODING
+}
+
+enum SampleRequestStatus {
+  REQUESTED
+  ACCEPTED
+  DECLINED
+  APPROVED
+  CANCELLED
+}
+
+enum SampleRoundStatus {
+  IN_PRODUCTION
+  INTERNAL_PASSED
+  INTERNAL_FAILED
+  SENT
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// What somebody asked a sample for. Accepted or declined once; closed by an approved round or cancelled.
+model SampleRequest {
+  id           String              @id @default(uuid()) @db.Char(36)
+  requestNo    String              @unique @map("request_no") @db.VarChar(30)
+  source       SampleSource
+  reason       SampleReason
+  sampleType   SampleType          @map("sample_type")
+  /// The label (finished-good part with a Master Card); may be set later for a new product.
+  productId    String?             @map("product_id") @db.Char(36)
+  description  String              @db.VarChar(300)
+  customerName String?             @map("customer_name") @db.VarChar(200)
+  customerRef  String?             @map("customer_ref") @db.VarChar(120)
+  quantity     Decimal             @db.Decimal(18, 4)
+  uom          String              @db.VarChar(10)
+  requiredDate DateTime?           @map("required_date") @db.Date
+  priority     Priority            @default(NORMAL)
+  requirements String?             @db.VarChar(2000)
+  status       SampleRequestStatus @default(REQUESTED)
+  decidedAt    DateTime?           @map("decided_at") @db.DateTime(3)
+  decidedById  String?             @map("decided_by") @db.Char(36)
+  decisionNote String?             @map("decision_note") @db.VarChar(1000)
+  closedAt     DateTime?           @map("closed_at") @db.DateTime(3)
+  closedById   String?             @map("closed_by") @db.Char(36)
+  closeReason  String?             @map("close_reason") @db.VarChar(1000)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String              @map("created_by") @db.Char(36)
+  updatedById  String              @map("updated_by") @db.Char(36)
+  product      Product?            @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  rounds SampleRound[]
+
+  @@index([status, requiredDate])
+  @@index([productId])
+  @@map("sample_requests")
+}
+
+/// One attempt: a frozen Master Card revision made into a sample Job Order, judged
+/// inside, sent to the customer and answered. Each step is recorded once.
+model SampleRound {
+  id             String             @id @default(uuid()) @db.Char(36)
+  requestId      String             @map("request_id") @db.Char(36)
+  roundNo        Int                @map("round_no")
+  cardRevisionId String             @map("card_revision_id") @db.Char(36)
+  pjoId          String             @unique @map("pjo_id") @db.Char(36)
+  workOrderId    String             @unique @map("work_order_id") @db.Char(36)
+  quantity       Decimal            @db.Decimal(18, 4)
+  uom            String             @db.VarChar(10)
+  status         SampleRoundStatus  @default(IN_PRODUCTION)
+  note           String?            @db.VarChar(1000)
+  startedAt      DateTime           @map("started_at") @db.DateTime(3)
+  startedById    String             @map("started_by") @db.Char(36)
+  /// Internal approval (quality of the sample before it leaves).
+  internalAt     DateTime?          @map("internal_at") @db.DateTime(3)
+  internalById   String?            @map("internal_by") @db.Char(36)
+  internalNote   String?            @map("internal_note") @db.VarChar(1000)
+  /// Dispatch to the customer and their receipt.
+  sentAt         DateTime?          @map("sent_at") @db.DateTime(3)
+  sentById       String?            @map("sent_by") @db.Char(36)
+  sentQty        Decimal?           @map("sent_qty") @db.Decimal(18, 4)
+  sentVia        String?            @map("sent_via") @db.VarChar(120)
+  trackingNo     String?            @map("tracking_no") @db.VarChar(120)
+  sentNote       String?            @map("sent_note") @db.VarChar(500)
+  receivedOn     DateTime?          @map("received_on") @db.Date
+  receivedBy     String?            @map("received_by") @db.VarChar(120)
+  /// The customer's answer, typed in by us.
+  decidedBy      String?            @map("decided_by") @db.VarChar(120)
+  decidedOn      DateTime?          @map("decided_on") @db.Date
+  reference      String?            @db.VarChar(120)
+  feedback       String?            @db.VarChar(2000)
+  /// [{ aspect, ok, comment }]: artwork, colour, material, printing, die cut, finishing, adhesive, RFID.
+  evaluation     Json?
+  recordedAt     DateTime?          @map("recorded_at") @db.DateTime(3)
+  recordedById   String?            @map("recorded_by") @db.Char(36)
+  /// Approved sample = the reference for production of this card revision.
+  golden         Boolean            @default(false)
+  cancelledAt    DateTime?          @map("cancelled_at") @db.DateTime(3)
+  cancelReason   String?            @map("cancel_reason") @db.VarChar(500)
+  request        SampleRequest      @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  cardRevision   MasterCardRevision @relation(fields: [cardRevisionId], references: [id], onDelete: Restrict)
+  pjo            ProductionJobOrder @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+  workOrder      WorkOrder          @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, roundNo])
+  @@index([cardRevisionId, status])
+  @@index([status])
+  @@map("sample_rounds")
 }

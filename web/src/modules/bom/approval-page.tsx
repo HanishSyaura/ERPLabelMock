@@ -160,7 +160,7 @@ export function SendDialog({ product, start, onClose }: { product?: Picked; star
           <LookupField
             label="Label"
             required
-            placeholder="Part code, name or Father Code"
+            placeholder="Part code, name or Parent Code"
             className="sm:col-span-2"
             value={label}
             onChange={(v) => {
@@ -325,8 +325,17 @@ export function CardApproval({ p, card }: { p: ProductDetail; card: CardView }) 
         )
       }
     >
-      <p className="mb-2 text-sm text-muted">{p.requireApproval ? "A draft can only be released when all of these are approved." : "For information: a draft can be released without it."}</p>
+      <p className="mb-2 text-sm text-muted">
+        {p.requireApproval ? "A revision can only be released when all of these are approved." : "For information: a revision can be released without it."}
+        {p.requireSample ? " It also needs an approved sample of exactly this revision." : ""}
+      </p>
       <ul className="divide-y divide-line text-sm">
+        {(p.requireSample || card.goldenSample) && (
+          <li className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>Sample of {rev(card.revisionNo)}</span>
+            <Badge tone={card.goldenSample ? "success" : "neutral"}>{card.goldenSample ? "Approved sample" : card.status === "SAMPLE" ? "Sample not approved yet" : "No sample yet"}</Badge>
+          </li>
+        )}
         {items.map((x) => (
           <li key={x.key} className="flex flex-wrap items-center justify-between gap-2 py-2 last:pb-0">
             <span>
@@ -358,11 +367,13 @@ export function CardApproval({ p, card }: { p: ProductDetail; card: CardView }) 
 
 function RuleDialog({ p, onClose }: { p: ProductDetail; onClose: () => void }) {
   const [on, setOn] = useState(p.requireApproval);
+  const [sample, setSample] = useState(p.requireSample);
   return (
-    <FormDialog title={`Approval rule of ${p.productCode}`} done="Rule saved." refresh={REFRESH} onClose={onClose} onSave={() => api.put(`/products/${p.id}/require-approval`, { requireApproval: on })}>
+    <FormDialog title={`Approval rule of ${p.productCode}`} done="Rule saved." refresh={REFRESH} onClose={onClose} onSave={() => api.put(`/products/${p.id}/require-approval`, { requireApproval: on, requireSample: sample })}>
       {() => (
-        <div className="sm:col-span-2">
+        <div className="space-y-3 sm:col-span-2">
           <Checkbox label="Customer must approve before release" description="The artwork revision and every colour with a standard need an approved answer. Released Master Cards are not affected." checked={on} onChange={(e) => setOn(e.target.checked)} />
+          <Checkbox label="Approved sample needed before release" description="A sample of exactly the revision to release must be approved (Sample Request). Make the sample from the draft: it is frozen, then released as it is." checked={sample} onChange={(e) => setSample(e.target.checked)} />
         </div>
       )}
     </FormDialog>

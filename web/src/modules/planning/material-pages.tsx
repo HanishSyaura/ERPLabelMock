@@ -329,7 +329,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
       <form id="mrs-form" onSubmit={submit} className="space-y-4" noValidate>
         {!wo ? (
           <div className="space-y-2">
-            <Input placeholder="Search Job Order, PJO, Father Code" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
+            <Input placeholder="Search Job Order, PJO, Parent Code" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
             <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-1">
               {jobs.data?.data.map((j) => (
                 <button key={j.id} type="button" disabled={!pickable(j.status)} onClick={() => setWo(j)} className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-surface-2 disabled:opacity-50">
@@ -362,7 +362,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
             ) : template.data.pjo.status !== "RELEASED" ? (
               <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">Release {template.data.pjo.pjoNo} first: the MRS uses the BOM revision frozen at release.</p>
             ) : !template.data.lines.length ? (
-              <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">{template.data.pjo.pjoNo} has no component list (Son Codes).</p>
+              <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">{template.data.pjo.pjoNo} has no component list (Component Codes).</p>
             ) : (
               <div className="relative overflow-x-auto rounded-md border border-line">
                 <p className="border-b border-line px-2 py-1.5 text-xs text-muted">BOM Rev {String(template.data.pjo.componentRevision).padStart(2, "0")} · leave a quantity empty to skip that material</p>
@@ -388,7 +388,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                 <table className="hidden w-full text-left text-sm sm:table">
                   <thead className="bg-surface-2 text-xs text-muted">
                     <tr>
-                      <th className="px-2 py-1.5">Son Code / material</th>
+                      <th className="px-2 py-1.5">Component Code / material</th>
                       <th className="px-2 py-1.5 text-right">{need ? "Needed" : "BOM qty"}</th>
                       <th className="px-2 py-1.5 text-right">Already requested</th>
                       <th className="px-2 py-1.5">Request</th>
@@ -431,7 +431,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** What a Son Code needs, or why it can't be calculated. */
+/** What a Component Code needs, or why it can't be calculated. */
 function NeedText({ need, uom }: { need: MaterialNeed | null; uom: string }) {
   if (!need) return <>—</>;
   if (need.total === null) return <p className="text-xs text-warning">{need.formula}. Enter the request by hand.</p>;

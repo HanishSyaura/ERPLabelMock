@@ -17,8 +17,8 @@ import { WindingPicker } from "./winding";
 
 /**
  * Product onboarding, start to end – every record gets what it needs:
- *   1 Artwork        new Father Code (artwork + label description) or one without a part
- *   2 Son Codes      component materials and quantities (the BOM)
+ *   1 Artwork        new Parent Code (artwork + label description) or one without a part
+ *   2 Component Codes      component materials and quantities (the BOM)
  *   3 Part           finished-good part: code, description, UOM, NMI No., source,
  *                    category / group, specification, cartons per pallet
  *   4 Customer       Master Card header + AFRF-CS (incl. printing direction)
@@ -105,7 +105,7 @@ export function ProductOnboardingPage() {
       if (artMode === "new") {
         if (!upload) e.upload = "Upload the artwork";
         if (!labelDescription.trim()) e.labelDescription = "Enter the label description";
-      } else if (!existing) e.existing = "Choose the Father Code";
+      } else if (!existing) e.existing = "Choose the Parent Code";
     }
     if (s === "sons" && !existingSons.length && !newSons.length) e.sons = "Add at least one component material";
     if (s === "part") {
@@ -134,8 +134,8 @@ export function ProductOnboardingPage() {
   };
   const steps: JourneyStep<StepId>[] = (
     [
-      { id: "artwork", label: "Artwork", hint: "Father Code" },
-      { id: "sons", label: "Son Codes", hint: "Materials (BOM)" },
+      { id: "artwork", label: "Artwork", hint: "Parent Code" },
+      { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
       { id: "part", label: "Part", hint: "Part Master" },
       { id: "customer", label: "Customer", hint: "Header & AFRF-CS" },
       { id: "label", label: "Label", hint: "Size, print, roll" },
@@ -156,14 +156,14 @@ export function ProductOnboardingPage() {
     try {
       let bomId = existing?.id ?? "";
       if (artMode === "new") {
-        setRunning("Creating the Father Code…");
+        setRunning("Creating the Parent Code…");
         const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription });
         bomId = b.id;
-        push({ label: "Father Code", ref: b.fatherCode, to: `/bom/${b.id}` });
+        push({ label: "Parent Code", ref: b.fatherCode, to: `/bom/${b.id}` });
       }
       let newCodes: string[] = [];
       if (newSons.length) {
-        setRunning("Adding the Son Codes…");
+        setRunning("Adding the Component Codes…");
         const added = await api.post<{ sonCodes: string[] }>(`/boms/${bomId}/son-codes`, { lines: newSons.map((l) => ({ materialId: l.material!.id, ...(l.quantity ? { quantity: Number(l.quantity) } : {}) })), changeNote: "Product onboarding" });
         newCodes = added.sonCodes;
       }
@@ -267,12 +267,12 @@ export function ProductOnboardingPage() {
       </Card>
 
       {step === "artwork" && (
-        <Card title="1. Artwork (Father Code)">
+        <Card title="1. Artwork (Parent Code)">
           <div className="mb-4 grid gap-2 sm:grid-cols-2">
             {(
               [
-                ["new", "New artwork", "Upload the artwork; a new Father Code is created"],
-                ["existing", "Existing Father Code", "A Father Code that no finished-good part uses yet"],
+                ["new", "New artwork", "Upload the artwork; a new Parent Code is created"],
+                ["existing", "Existing Parent Code", "A Parent Code that no finished-good part uses yet"],
               ] as const
             ).map(([id, label, hint]) => (
               <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-edge bg-primary-soft" : "border-line"}`}>
@@ -298,8 +298,8 @@ export function ProductOnboardingPage() {
       )}
 
       {step === "sons" && (
-        <Card title="2. Son Codes (component materials)">
-          <p className="mb-3 text-sm text-muted">Each material becomes a Son Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the roll data; enter a Manual QPA only to override.</p>
+        <Card title="2. Component Codes (component materials)">
+          <p className="mb-3 text-sm text-muted">Each material becomes a Component Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the roll data; enter a Manual QPA only to override.</p>
           {existingSons.length > 0 && (
             <ul className="mb-4 divide-y divide-line rounded-md border border-line text-sm">
               {existingSons.map((s) => (
@@ -492,8 +492,8 @@ export function ProductOnboardingPage() {
         <Card title="7. Review and create">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
             <dt className="text-muted">Artwork</dt>
-            <dd>{artMode === "new" ? `New Father Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
-            <dt className="text-muted">Son Codes</dt>
+            <dd>{artMode === "new" ? `New Parent Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
+            <dt className="text-muted">Component Codes</dt>
             <dd>{[...existingSons.map((s) => s.materialCode), ...newSons.map((s) => `${s.material!.code}${s.quantity ? ` × ${s.quantity}` : ""}${s.manualQpa ? ` (QPA ${s.manualQpa})` : ""}`)].join(", ")}</dd>
             <dt className="text-muted">Part</dt>
             <dd>
@@ -518,7 +518,7 @@ export function ProductOnboardingPage() {
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
           </div>
-          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Father Code, Son Codes, part and Master Card).</p>}
+          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Parent Code, Component Codes, part and Master Card).</p>}
           {running && (
             <p className="mt-4 flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> {running}
@@ -569,7 +569,7 @@ export function ProductOnboardingPage() {
           </Card>
           <NextJourney
             items={[
-              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Son Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
+              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Component Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
               { label: "Part data", detail: "Shipping, UOM conversion and Location Qty in Part Master." },
               { label: "Create a Production Job Order", detail: "Order quantity, Job Orders and MRS in one journey.", action: <Link to="/planning/production-job-order/new" className="text-xs text-primary hover:underline">New PJO</Link> },
             ]}
@@ -601,13 +601,13 @@ export function ProductOnboardingPage() {
   );
 }
 
-/** Active Father Codes that no finished-good part uses yet. */
+/** Active Parent Codes that no finished-good part uses yet. */
 function FatherCodeChooser({ value, onChange, error }: { value: BomRow | null; onChange: (b: BomRow) => void; error?: string }) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["boms", "no-part", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", product: "without", pageSize: 20 })}`) });
   return (
     <div>
-      <SearchInput value={q} onChange={setQ} placeholder="Father Code or label description" />
+      <SearchInput value={q} onChange={setQ} placeholder="Parent Code or label description" />
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {list.data?.data.map((b) => (
@@ -616,12 +616,12 @@ function FatherCodeChooser({ value, onChange, error }: { value: BomRow | null; o
             <span className="min-w-0">
               <span className="block font-medium">{b.fatherCode}</span>
               <span className="line-clamp-2 text-xs text-muted">{b.labelDescription}</span>
-              <span className="text-xs text-muted">{b.sonCount} Son Codes</span>
+              <span className="text-xs text-muted">{b.sonCount} Component Codes</span>
             </span>
           </button>
         ))}
       </div>
-      {list.data && !list.data.data.length && <p className="mt-3 text-sm text-muted">No free Father Code{q ? " matches" : ""}. Choose “New artwork”.</p>}
+      {list.data && !list.data.data.length && <p className="mt-3 text-sm text-muted">No free Parent Code{q ? " matches" : ""}. Choose “New artwork”.</p>}
     </div>
   );
 }

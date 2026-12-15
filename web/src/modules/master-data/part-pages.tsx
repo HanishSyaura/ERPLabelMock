@@ -392,7 +392,7 @@ export function PartMasterPage() {
         onRowClick={(m) => navigate(`/master-data/part-master/${m.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, NMI, Father Code, supplier" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, NMI, Parent Code, supplier" />
             <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Part type">
               <option value="">All types</option>
               {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
@@ -449,7 +449,7 @@ export function PartMasterPage() {
           code={toggling.code}
           status={toggling.status}
           path={`/materials/${toggling.id}/status`}
-          effect="It can no longer be added to Son Codes. BOMs that already use it keep it."
+          effect="It can no longer be added to Component Codes. BOMs that already use it keep it."
           onClose={() => setToggling(null)}
         />
       )}
@@ -542,7 +542,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
       onClose={onClose}
       size="lg"
       title={part ? `Edit ${part.code}` : fg ? "New finished-good part" : "New part"}
-      description={part ? "Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with." : fg ? "A finished label. Its Artwork No. (Father Code) gets the Master Card." : "Choose the category first: it decides which specification fields apply."}
+      description={part ? "Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with." : fg ? "A finished label. Its Artwork No. (Parent Code) gets the Master Card." : "Choose the category first: it decides which specification fields apply."}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -570,13 +570,13 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
           </Field>
           <Field label="Part description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
           {fg && (
-            <Field label="Artwork No. (Father Code)" error={field("bomId")} className="sm:col-span-2" hint={part?.product ? "Fixed once the Master Card exists." : "Father Codes not yet used by another finished-good part. You can add it later."}>
+            <Field label="Artwork No. (Parent Code)" error={field("bomId")} className="sm:col-span-2" hint={part?.product ? "Fixed once the Master Card exists." : "Parent Codes not yet used by another finished-good part. You can add it later."}>
               {(p) =>
                 part?.product ? (
                   <Input {...p} value={part.bom ? `${part.bom.fatherCode} – ${part.bom.labelDescription}` : "—"} disabled />
                 ) : (
                   <div className="space-y-2">
-                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Father Code or label description" aria-label="Search Father Code" />
+                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
                     <Select {...p} value={form.bomId} onChange={set("bomId")}>
                       <option value="">Not linked yet</option>
                       {part?.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
@@ -802,7 +802,7 @@ export function PartDetailPage() {
             <Row label="Part UOM">{p.uom}</Row>
             <Row label="Source">{p.source}</Row>
             <Row label="Supplier">{[p.supplierName, p.supplierPartNo].filter(Boolean).join(" · ") || null}</Row>
-            <Row label="Used in">{`${p.activeSonCodes} Son Code${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
+            <Row label="Used in">{`${p.activeSonCodes} Component Code${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
           </dl>
           <div className="mt-4 border-t border-line pt-3 text-sm">
             <p className="mb-1 text-muted">Specification</p>

@@ -6,7 +6,7 @@ import { setupDb } from "./db-helpers";
 const t = setupDb();
 
 describe("guided journeys", () => {
-  it("onboards a product (artwork → Son Codes → part → Master Card → release) and creates an order with Job Orders and MRS", async () => {
+  it("onboards a product (artwork → Component Codes → part → Master Card → release) and creates an order with Job Orders and MRS", async () => {
     await t.createAdmin();
     const a = await t.login("admin");
     const ls = (await a.post("/parts/categories", { code: "LS", name: "Label stock", kind: "LABEL_STOCK" }).expect(201)).body.data.id;
