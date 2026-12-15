@@ -40,10 +40,10 @@ MySQL 8.4, utf8mb4, InnoDB, all timestamps `DATETIME(3)` in UTC. Prisma schema:
 | Table | Purpose |
 | --- | --- |
 | `stored_files` | File metadata (name, type, size, SHA-256, storage key, thumbnail key, preview kind, attached_at) |
-| `materials` | Material reference list for Son Codes (code immutable) |
-| `boms` | Father Code: code, status, current label description (+ normalised key for duplicates), current artwork / component revision numbers, next Son Code sequence |
+| `materials` | Material reference list for Component Codes (code immutable) |
+| `boms` | Parent Code: code, status, current label description (+ normalised key for duplicates), current artwork / component revision numbers, next Component Code sequence |
 | `bom_artwork_revisions` | Immutable: revision no., label description, file, change type, note, restored-from |
-| `bom_son_codes` | Son Code identity per Father Code (`<father>-NN`, never reused), status ACTIVE / REMOVED |
+| `bom_son_codes` | Component Code identity per Parent Code (`<father>-NN`, never reused), status ACTIVE / REMOVED |
 | `bom_component_revisions` | Immutable: revision no., change type, added / modified / removed diff (JSON), note |
 | `bom_component_lines` | Immutable snapshot of every line in a component revision (material code / description copied, quantity DECIMAL(18,4), unit, remarks) |
 
@@ -60,19 +60,21 @@ BOM reference", and the immutability triggers guarantee it can't drift.
 
 | Table | Purpose |
 | --- | --- |
-| `processes` | Process master (code immutable) |
+| `processes` | Process master (code immutable); `uses_die` = needs the Master Card's die, so auto schedule never runs one die on two Job Orders at once |
 | `machine_categories`, `machine_category_processes` | Category + processes it can perform |
 | `operator_qualifications` | Users authorised to operate machines of a category |
 | `machines` | Machine master: code (= barcode, immutable), category, `is_active`, operational `status` (+ `status_changed_at`) |
 | `handheld_devices` | Device id from the handheld, optional pinned machine, last user / seen |
 | `routines`, `routine_steps` | Routine Master (ordered processes) |
-| `production_routines` | Production Routine Master: Father Code (unique) → routine |
-| `production_job_orders` | PJO: Father Code + **frozen** `artwork_revision_id` / `component_revision_id`, order qty + unit, status |
+| `production_routines` | Production Routine Master: Parent Code (unique) → routine |
+| `production_job_orders` | PJO: Parent Code + **frozen** `artwork_revision_id` / `component_revision_id`, order qty + unit, status |
 | `work_orders` | Job Order (= Work Order): number (= barcode), PJO, quantity, status, hold reason, completion |
 | `work_order_processes` | Route step: process, status, assigned machine, supervisor authorisations (partial transfer, split, extra qty), running good / reject totals |
 | `production_sessions` | One Check In → Check Out cycle: Job Order step, machine, operator, times, status, Check Out type, session totals, devices |
 | `production_outputs` | Append-only output entries (interim / at Check Out / at breakdown), per machine and operator |
-| `machine_breakdowns` | Breakdown record, maintenance, release with safety confirmation |
+| `production_corrections` | Append-only supervisor corrections: the entry corrected (once), reason, who, when; its REVERSAL / CORRECTION rows in `production_outputs` point back with `correction_id` |
+| `reject_approvals` | Append-only supervisor approvals above a process's reject limit (`processes.reject_approval_pct`): figures at that moment, limit, approved up to %, reason, who, when; the latest % is kept on `work_order_processes.approved_reject_pct` |
+| `machine_breakdowns` | Breakdown record, maintenance, `expected_ready_at` (repair time, used by auto schedule), release with safety confirmation |
 | `machine_changes` | Machine change requests / approvals with previous machine output and outstanding quantity |
 | `shopfloor_transactions` | Idempotency keys with the stored response |
 
@@ -85,9 +87,9 @@ in the same transaction as the output rows; tests assert they equal the sums of
 
 | Table | Purpose |
 | --- | --- |
-| `products` | Label item the customer orders: product code (immutable), name, customer, part no., unit, Father Code (unique: one per product), status, current released card revision |
+| `products` | Label item the customer orders: product code (immutable), name, customer, part no., unit, Parent Code (unique: one per product), status, current released card revision |
 | `master_card_revisions` | Approved bundle per revision: status Draft / Released / Superseded, artwork revision, component revision, routine, `spec` JSON (size, across, gaps, core, labels per roll, winding 1–8, print, finishing, die / plate refs, customer requirements), change note, released by / at |
-| `production_job_orders` + | `product_id`, `master_card_revision_id` (the card a PJO froze; null for Father Codes without a product) |
+| `production_job_orders` + | `product_id`, `master_card_revision_id` (the card a PJO froze; null for Parent Codes without a product) |
 
 Triggers: `master_card_revisions` reject content changes and deletes once not
 Draft (a Released row may only become Superseded); `products` reject DELETE.
@@ -101,7 +103,19 @@ Draft (a Released row may only become Superseded); `products` reject DELETE.
 | `part_locations` | Location Qty, manual: warehouse, location, shelf, lot, DO hold qty, qty |
 | `products.part_id` (unique, required) | The finished-good part that owns the Master Card revisions; existing products were migrated to finished-good parts with the same code |
 
-Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail, printing machines) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
+Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
+
+## Supporting references (2026-12-15)
+
+| Table | Purpose |
+| --- | --- |
+| `units_of_measure` | Unit of Measure master (code, name, kind, decimals). Replaces the hard-coded unit list; the 12 former units are inserted by `db:seed` when missing. Parts, Son Codes, UOM conversions and PJOs must use a known unit; new records an active one. |
+| `customers` | Customer Master (code, name, short name, address, contact, payment terms, packing note). The Master Card customer code suggests from it; on release a matching code puts the customer's name on `products.customer_name`. |
+| `end_users` | End User Master (code, name, optional customer, industry, requirements). The Master Card "End user" field suggests from it (text kept on the card). New links need an active customer. |
+| `suppliers` | Supplier Master (code, name, supplies, contact, lead time). Part / die / IQC supplier fields keep their text (`supplier_name`) and suggest from it. |
+| `warehouses`, `storage_locations` (unique warehouse + code) | Warehouse Master. `part_locations` rows must name an active warehouse and location when added or moved; existing Location Qty values were backfilled into these tables by the migration. |
+
+Codes are immutable; rows are deactivated, never deleted. Text already stored on records (customer, supplier, warehouse codes) is copied, not linked, so history never changes.
 
 ## Part and die masters (2026-11-23)
 
@@ -111,6 +125,8 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail,
 | `part_groups` | Part Group Master: code (immutable), name unique within its category |
 | `materials` | Part Master: + category_id, group_id (group must belong to the category, checked in the API) and optional spec columns (stock_form, width_mm, length_m, thickness_micron, gsm, face_finish, adhesive, liner, core_id_mm, colour, system, supplier_name, supplier_part_no, shelf_life_days, certifications). The old free-text category column was migrated to part_categories and dropped. |
 | `die_cuts` | Die Cut Master: die no. (immutable), type, cut, shape, label width/height, corner radius, across/around, gaps (3 decimals), gear teeth, repeat, condition, location, supplier, status |
+| `colour_standards` | Colour Standard Master: code (immutable), name, reference, customer (text), remarks, status, `current_rev_no` |
+| `colour_standard_revisions` | Target per revision (unique standard + revision): L*, a*, b* (2 decimals), ΔE2000 tolerance (null = not agreed), illuminant, observer, geometry, measurement mode, backing, instrument, target source, substrate (part id with code and description at that time), change note. Append-only: triggers reject UPDATE / DELETE |
 
 ## Pre-Plan, material and order completion
 
@@ -119,11 +135,50 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail,
 | `schedule_entries` | Retired with Pre-Plan (2026-11-23), kept for history; no code reads or writes it. Was: Job Order step on a machine for a day, with sequence and planned quantity (unique step / machine / day) |
 | `reason_codes` | Reasons per movement type (additional issue, reject, scrap); code immutable |
 | `material_requisitions` | MRS per Job Order: number, status, closed when the PJO is completed |
-| `mrs_lines` | MRS line from the frozen BOM revision: material snapshot, requested quantity and running totals (issued, additional, returned, rejected, scrapped) |
+| `mrs_lines` | MRS line from the frozen BOM revision: material snapshot, requested quantity and running totals (issued, additional, returned, rejected, scrapped). `calc_net_qty` / `calc_setup_qty` / `calc_running_qty` = need of the whole Job Order from the frozen Master Card when the MRS was raised (null = not calculated) |
 | `material_transactions` | Append-only movements: issue, additional issue, return, reject, scrap (lot ref, reason, machine / process for scrap) |
 | `production_job_orders` + | `closed_at`, `closed_by`, `closure_note`, `closure_override` (Production Order Complete Utility) |
 
 Triggers: `material_transactions` reject UPDATE / DELETE; `material_requisitions` and `mrs_lines` reject DELETE. Tests assert the line totals and the transaction rows agree.
+
+## Printing floor control (2026-12-14)
+
+| Table | Holds |
+|---|---|
+| `machine_downtimes` | Stop of a running session with its reason code; `ended_at` null = standing still now (one per machine) |
+| `process_inspections` | First article / in-process inspection with its checks (JSON) and result; append-only |
+| `colour_readings` | L*a*b* reading, ΔE and tolerance against one colour standard **revision**; belongs to an inspection or an ink batch; append-only |
+| `ncrs`, `ncr_actions` | Non-conformance with root cause; corrective / preventive actions with owner and due date |
+| `print_tools` | Plate, cylinder, screen or anilox; artwork and colour revision it was made from; pre-press check |
+| `ink_batches`, `ink_batch_components`, `ink_batch_transactions` | Batch with balance; parts and lots; issue / return / scrap. Components and transactions append-only |
+| `maintenance_plans`, `maintenance_orders` | Repeated service per machine; work order with a copy of the checklist |
+
+`processes.require_first_article` switches the first article rule on.
+`inspection_templates.type` has its own enum (IQC, OQC, IPQC, SETUP); lots stay IQC / OQC.
+
+## Print production follow-up (2026-12-14)
+
+| Table | Holds |
+|---|---|
+| `customer_approvals` | Proof of an artwork revision or a colour standard revision sent to the customer, and the answer (once) |
+| `setup_records` | Set-up sheet filled in on a running session, checks as JSON; append-only |
+| `shift_handovers` | Notes per shift day with a JSON snapshot of the floor; receipt by another user |
+| `production_rolls`, `roll_links`, `roll_events` | Rolls of a route step with location and status; parent / child links of splits and joins; history. Links and events append-only |
+| `print_tool_usages` | Impressions recorded on a tool (negative = correction); append-only |
+| `ink_formulas`, `ink_formula_lines` | Ink recipe with shares in % |
+
+New columns: `products.require_approval`, `processes.setup_template_id`, `print_tools.max_impressions` / `used_impressions`, `maintenance_plans.interval_hours` / `hours_from`, `ink_batches.formula_id`. Label template type `ROLL`. The Master Card colours live in the card's `spec` JSON (`colourSpec`), with `standardRevisionId` frozen at release.
+
+## Sample management (2026-12-15)
+
+| Table | Holds |
+|---|---|
+| `sample_requests` | Who asked for which sample, why, how many, by when; accepted / declined once; closed by an approved round or cancelled. Never deleted |
+| `sample_rounds` | One attempt: the card revision, its sample PJO and Job Order, internal decision, dispatch and receipt, the customer's answer and evaluation (JSON), golden flag. Each step written once. Never deleted |
+
+New: `master_card_revisions.status` SAMPLE (frozen for a sample; the trigger keeps it
+unchanged and never back to DRAFT), `production_job_orders.kind` (PRODUCTION / SAMPLE),
+`products.require_sample`. Number sequence SMP.
 
 ## Planned tables by phase
 

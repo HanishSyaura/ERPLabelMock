@@ -1,17 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardList, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Navigate, Outlet, useNavigate, useParams } from "react-router";
-import { checkoutLabel, CHECKOUT_TYPES, StatusBadge } from "@/components/status";
-import { Button, Spinner } from "@/components/ui";
+import { Navigate, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
+import { checkoutLabel, CHECKOUT_TYPES, StatusBadge, statusLabel } from "@/components/status";
+import { Badge, Button, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { ArtworkThumb } from "@/modules/bom/artwork";
 import type { MachineStatus, Quantities, WoView } from "@/modules/planning/api";
+import type { Interruption } from "@/modules/planning/schedule-api";
 import { ModuleBand } from "./handheld-home";
 import { ScanBox } from "./scan-box";
+import { useShopfloorReference, useWasteReady, wastePayload, type WasteDraft } from "@/modules/shopfloor/waste";
+import { useDowntimeReasons, type OpenStop } from "@/modules/shopfloor/downtime";
+import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
+import { SetupForm } from "./setup-form";
+import { WasteEditor } from "./waste-editor";
 
 /**
  * Handheld app (/hh). Mobile-first, scanner-first. Same API and server rules
@@ -38,7 +44,7 @@ interface Blocker {
   code: string;
   message: string;
 }
-interface Dashboard {
+export interface Dashboard {
   machine: { id: string; code: string; name: string; status: MachineStatus; statusChangedAt: string; isActive: boolean; category: { code: string; name: string } };
   blockers: Blocker[];
   current: {
@@ -49,21 +55,28 @@ interface Dashboard {
     checkInAt: string;
     machineGood: string;
     machineReject: string;
+    /** Standing still with a reason; null = running. */
+    stop: OpenStop | null;
+    firstArticle: { required: boolean; passed: boolean; inspNo: string | null };
+    /** Set-up sheet of the process; null = none. */
+    setup: { template: string; recorded: boolean } | null;
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
-    process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; allowSplit: boolean };
+    process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; rejectLimit: RejectLimit; allowSplit: boolean };
   } | null;
+  /** Cut queue instructions for this machine. */
+  cutQueue: { stop: Interruption | null; next: Interruption | null; resume: (Interruption & { approvalPending: boolean })[] };
   today: { good: string; reject: string };
-  pausedWork: { woProcessId: string; workOrderId: string; woNo: string; woStatus: string; process: string; good: string }[];
+  pausedWork: { woProcessId: string; workOrderId: string; woNo: string; woStatus: string; process: string; good: string; cutQueueBy: string | null }[];
   openBreakdown: { id: string; breakdownNo: string; reason: string; status: string; reportedAt: string } | null;
 }
 
 const STATUS_BANNER: Record<MachineStatus, string> = {
-  AVAILABLE: "bg-success text-on-primary",
-  RUNNING: "bg-primary text-on-primary",
-  IDLE: "bg-info text-on-primary",
-  BREAKDOWN: "bg-danger text-on-primary",
-  MAINTENANCE: "bg-warning text-on-primary",
-  OFFLINE: "bg-muted text-on-primary",
+  AVAILABLE: "bg-success-fill text-on-fill",
+  RUNNING: "bg-action text-on-fill",
+  IDLE: "bg-info-fill text-on-fill",
+  BREAKDOWN: "bg-danger-fill text-on-fill",
+  MAINTENANCE: "bg-warning-fill text-on-fill",
+  OFFLINE: "bg-neutral-soft text-text",
 };
 
 // ---------------------------------------------------------------------------
@@ -90,13 +103,13 @@ export function HandheldShell() {
   }
   return (
     <div className="mx-auto flex min-h-full max-w-xl flex-col bg-bg">
-      <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-nav px-4 py-3 text-on-primary">
-        <a href="/hh?home=1" className="grid size-10 place-items-center rounded-lg bg-nav-active text-lg font-bold" aria-label="Modules">L</a>
+      <header className="sticky top-0 z-20 flex items-center gap-3 edge-b bg-surface px-4 py-3">
+        <a href="/hh?home=1" className="grid size-10 place-items-center rounded-md edge bg-action text-lg font-bold text-on-fill" aria-label="Modules">L</a>
         <div className="min-w-0 flex-1 leading-tight">
           <p className="truncate font-semibold">{session.user.fullName}</p>
-          <p className="text-xs text-nav-text">{session.user.employeeNo ?? session.user.username}</p>
+          <p className="text-xs text-muted">{session.user.employeeNo ?? session.user.username}</p>
         </div>
-        <button onClick={() => void signOut()} className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm hover:bg-nav-hover" aria-label="Sign out">
+        <button onClick={() => void signOut()} className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm hover:bg-neutral-soft" aria-label="Sign out">
           <LogOut className="size-5" /> Sign out
         </button>
       </header>
@@ -130,9 +143,9 @@ function HandheldLogin() {
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 p-6">
       <div className="flex items-center gap-3">
-        <span className="grid size-12 place-items-center rounded-xl bg-primary text-xl font-bold text-on-primary">L</span>
+        <span className="grid size-12 place-items-center rounded-md edge bg-action text-xl font-bold text-on-fill">L</span>
         <div>
-          <h1 className="text-xl font-semibold">Label MES Handheld</h1>
+          <h1 className="text-2xl font-bold">Label MES Handheld</h1>
           <p className="text-sm text-muted">Machine work and material moves</p>
         </div>
       </div>
@@ -140,11 +153,11 @@ function HandheldLogin() {
         {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-base text-danger">{error}</p>}
         <label className="block">
           <span className="mb-1 block text-base font-medium">Employee no. / username</span>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg" placeholder="Scan badge or type" />
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" placeholder="Scan badge or type" />
         </label>
         <label className="block">
           <span className="mb-1 block text-base font-medium">Password</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg" />
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
         </label>
         <Button type="submit" variant="primary" size="xl" className="w-full" loading={busy}>
           Sign in
@@ -162,7 +175,59 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[] } | null;
+type Panel = { kind: "output" } | { kind: "setup" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+export type Notice = ReturnType<typeof rejectNotice>;
+
+/** Cut queue: stop this job, start the urgent one, continue the stopped one. */
+export function CutQueueNotice({ d, onStop, onStart }: { d: Dashboard; onStop?: () => void; onStart?: (woNo: string, workOrderId: string) => void }) {
+  const { stop, next, resume } = d.cutQueue;
+  const ready = !d.current && d.machine.isActive && !["BREAKDOWN", "MAINTENANCE", "OFFLINE"].includes(d.machine.status) && d.blockers.length === 0;
+  return (
+    <>
+      {stop && (
+        <Alert tone="danger">
+          <p className="text-lg font-bold">
+            Stop {stop.woNo}, make way for {stop.urgentWoNo}
+          </p>
+          <p>
+            {stop.reason ? `${stop.reason}. ` : ""}Count the real output and check out. {stop.woNo} continues {stop.action === "MOVE" ? `on ${stop.resumeMachine.code}` : `here after ${stop.urgentWoNo}`}.
+          </p>
+          {onStop && (
+            <Button size="xl" variant="danger" className="mt-2 w-full" icon={<Square className="size-6" />} onClick={onStop}>
+              Stop and check out
+            </Button>
+          )}
+        </Alert>
+      )}
+      {next && !d.current && (
+        <Alert tone="danger">
+          <p className="text-lg font-bold">Next: {next.urgentWoNo} (cut queue)</p>
+          <p>{next.held ? `${next.woNo} continues here when it is done.` : `${next.woNo} continues on ${next.resumeMachine.code}.`}</p>
+          {ready && onStart && (
+            <Button size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={() => onStart(next.urgentWoNo, next.urgentWorkOrderId)}>
+              Start {next.urgentWoNo}
+            </Button>
+          )}
+        </Alert>
+      )}
+      {resume.map((r) => (
+        <Alert key={r.id} tone="info">
+          <p className="text-lg font-bold">
+            Continue {r.woNo}: {formatQty(r.remaining)} {r.uom} left
+          </p>
+          <p>
+            Stopped on {r.machine.code} for {r.urgentWoNo}.{r.approvalPending ? " The move to this machine waits for a supervisor." : d.current ? " Start it after the job running now." : ""}
+          </p>
+          {ready && !r.approvalPending && onStart && (
+            <Button size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={() => onStart(r.woNo, r.workOrderId)}>
+              Continue {r.woNo}
+            </Button>
+          )}
+        </Alert>
+      ))}
+    </>
+  );
+}
 
 export function HandheldMachine() {
   const { machineId = "" } = useParams();
@@ -180,13 +245,24 @@ export function HandheldMachine() {
   const d = dash.data;
   const m = d.machine;
   const cur = d.current;
+  const reject = cur ? rejectNotice(cur.process.name, cur.process.rejectLimit) : null;
   const canWork = cur ? cur.isMine || can("shopfloor.session.supervise") : false;
 
   if (panel?.kind === "result") {
-    return <ResultPanel ok={panel.ok} title={panel.title} lines={panel.lines} onDone={() => (setPanel(null), void refresh())} />;
+    return <ResultPanel ok={panel.ok} title={panel.title} lines={panel.lines} notice={panel.notice} onDone={() => (setPanel(null), void refresh())} />;
   }
-  if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Output saved", lines })} />;
-  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
+  if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines, notice) => setPanel({ kind: "result", ok: true, title: "Output saved", lines, notice })} />;
+  if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} cut={d.cutQueue.stop} onCancel={() => setPanel(null)} onDone={(title, lines, _type, notice) => setPanel({ kind: "result", ok: true, title, lines, notice })} />;
+  if (panel?.kind === "stop" && cur) return <StopForm session={cur} onCancel={() => setPanel(null)} onDone={() => (setPanel(null), void refresh())} />;
+  if (panel?.kind === "setup" && cur)
+    return (
+      <SetupForm
+        sessionId={cur.sessionId}
+        subtitle={`${cur.workOrder.woNo}, ${cur.process.name}`}
+        onCancel={() => setPanel(null)}
+        onDone={(ok) => setPanel({ kind: "result", ok: true, title: "Set-up saved", lines: ok ? [] : ["Something is outside its limits. Tell your supervisor."] })}
+      />
+    );
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -197,18 +273,16 @@ export function HandheldMachine() {
   return (
     <div className="space-y-4">
       <ModuleBand module="production" title={`Machine ${m.code}`} onBack={() => navigate("/hh/module/production")} />
-      <div className={cn("rounded-2xl p-4", STATUS_BANNER[m.status])}>
+      <div className={cn("rounded-md edge lift p-4", STATUS_BANNER[m.status])}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-2xl font-bold">{m.code}</p>
-            <p className="text-sm opacity-90">
-              {m.name} · {m.category.name}
-            </p>
+            <p className="text-base">{m.name}</p>
           </div>
-          <span className="rounded-full bg-white/20 px-3 py-1 text-sm font-semibold uppercase">{m.status}</span>
+          <span className="text-xl font-bold">{statusLabel("machine", m.status)}</span>
         </div>
-        <p className="mt-2 text-sm opacity-90">
-          Today on this machine: {d.today.good} good · {d.today.reject} reject
+        <p className="mt-2 text-base">
+          Today: {formatQty(d.today.good)} good, {formatQty(d.today.reject)} reject
         </p>
       </div>
 
@@ -217,28 +291,51 @@ export function HandheldMachine() {
           {d.openBreakdown.breakdownNo}: {d.openBreakdown.reason.replace(/_/g, " ").toLowerCase()} – {d.openBreakdown.status === "UNDER_MAINTENANCE" ? "under maintenance" : "waiting for maintenance"}. No production until a supervisor releases the machine.
         </Alert>
       )}
+      <CutQueueNotice d={d} onStop={canWork ? () => setPanel({ kind: "checkout" }) : undefined} onStart={scanWo} />
       {!cur && d.blockers.filter((b) => b.code !== "MACHINE_BLOCKED").map((b) => <Alert key={b.code} tone="danger">{b.message}</Alert>)}
 
       {cur ? (
-        <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+        <section className="space-y-3 rounded-md edge lift bg-surface p-4">
           <WoHeader pjo={cur.workOrder.pjo} woNo={cur.workOrder.woNo} process={`${cur.process.seq}/${cur.process.routeLength} ${cur.process.name}`} />
           <div className="grid grid-cols-2 gap-2">
-            <Big label="This machine – good" value={cur.machineGood} unit={cur.workOrder.uom} strong />
-            <Big label="This machine – reject" value={cur.machineReject} unit={cur.workOrder.uom} />
-            <Big label="Process total good" value={cur.process.quantities.good} unit={`of ${cur.process.quantities.target}`} />
-            <Big label="Outstanding" value={cur.process.quantities.outstanding} unit={cur.workOrder.uom} />
+            <Big label="Good on this machine" value={cur.machineGood} unit={cur.workOrder.uom} strong />
+            <Big label="Reject on this machine" value={cur.machineReject} unit={cur.workOrder.uom} />
+            <Big label="Good, all machines" value={cur.process.quantities.good} unit={`of ${formatQty(cur.process.quantities.target)}`} />
+            <Big label="Still to make" value={cur.process.quantities.outstanding} unit={cur.workOrder.uom} />
           </div>
           <Progress good={cur.process.quantities.good} target={cur.process.quantities.target} />
+          {reject && <Alert tone={reject.tone}>{reject.text}</Alert>}
           <p className="text-sm text-muted">
-            Started {formatDateTime(cur.checkInAt)} by {cur.operator} · {cur.sessionNo}
+            Started {formatDateTime(cur.checkInAt)} by {cur.operator}
           </p>
+          {cur.firstArticle.required && !cur.firstArticle.passed && (
+            <Alert tone="warning">
+              <p>{cur.firstArticle.inspNo ? `First article ${cur.firstArticle.inspNo} failed.` : "Waiting for the first article."} Good output counts after QC passed it; waste can be recorded now.</p>
+              {can("qc.ipqc.inspect") && (
+                <Button size="lg" className="mt-2 w-full" onClick={() => navigate(`/qc/in-process-inspection?session=${cur.sessionId}`)}>
+                  Inspect now
+                </Button>
+              )}
+            </Alert>
+          )}
+          {cur.stop && <StopNotice session={cur} canWork={canWork} onDone={() => void refresh()} />}
           {canWork ? (
             <div className="grid gap-2">
+              {cur.setup && can("shopfloor.output.record") && (
+                <Button size="xl" icon={<Wrench className="size-6" />} onClick={() => setPanel({ kind: "setup" })}>
+                  {cur.setup.recorded ? "Set-up sheet (recorded)" : "Set-up sheet"}
+                </Button>
+              )}
+              {!cur.stop && can("shopfloor.output.record") && (
+                <Button size="xl" icon={<Pause className="size-6" />} onClick={() => setPanel({ kind: "stop" })}>
+                  Machine stopped
+                </Button>
+              )}
               <Button size="xl" icon={<ClipboardList className="size-6" />} onClick={() => setPanel({ kind: "output" })}>
                 Record output
               </Button>
               <Button size="xl" variant="primary" icon={<Square className="size-6" />} onClick={() => setPanel({ kind: "checkout" })}>
-                CHECK OUT – END WORK
+                Check Out (end work)
               </Button>
             </div>
           ) : (
@@ -254,7 +351,7 @@ export function HandheldMachine() {
             <ScanBox label="Scan the Job Order barcode" placeholder="e.g. JO-2026-00001" onScan={scanWo} />
             {scanError && <Alert tone="danger">{scanError}</Alert>}
             <Button size="lg" className="w-full" onClick={() => setListOpen((o) => !o)}>
-              {listOpen ? "Hide list" : "Choose from eligible Job Orders"}
+              {listOpen ? "Hide list" : "Choose from a list"}
             </Button>
             {listOpen && <EligibleList machineId={m.id} onPick={scanWo} />}
           </section>
@@ -265,19 +362,20 @@ export function HandheldMachine() {
         <section className="space-y-2">
           <h3 className="text-base font-semibold">Paused work on this machine</h3>
           {d.pausedWork.map((p) => (
-            <div key={p.woProcessId} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
+            <div key={p.woProcessId} className="flex items-center gap-3 rounded-md edge bg-surface p-3">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{p.woNo}</p>
                 <p className="text-sm text-muted">
-                  {p.process} · {p.good} good so far {p.woStatus === "ON_HOLD" ? "· ON HOLD" : ""}
+                  {p.process}, {formatQty(p.good)} good so far{p.woStatus === "ON_HOLD" ? ", on hold" : ""}
                 </p>
+                {p.cutQueueBy && <p className="text-sm text-danger">Paused – cut queue by {p.cutQueueBy}</p>}
               </div>
-              {!cur && m.status !== "BREAKDOWN" && m.status !== "MAINTENANCE" && p.woStatus !== "ON_HOLD" && (
+              {!cur && !p.cutQueueBy && m.status !== "BREAKDOWN" && m.status !== "MAINTENANCE" && p.woStatus !== "ON_HOLD" && (
                 <Button size="lg" variant="primary" icon={<Play className="size-5" />} onClick={() => scanWo(p.woNo)}>
                   Resume
                 </Button>
               )}
-              {(m.status === "BREAKDOWN" || m.status === "MAINTENANCE") && can("shopfloor.machine.change") && (
+              {can("shopfloor.machine.change") && (
                 <Button size="lg" onClick={() => navigate(`/hh/m/${m.id}/change/${p.woProcessId}?wo=${encodeURIComponent(p.woNo)}`)}>
                   Change machine
                 </Button>
@@ -305,28 +403,36 @@ export function HandheldMachine() {
   );
 }
 
-function EligibleList({ machineId, onPick }: { machineId: string; onPick: (woNo: string) => void }) {
+export function EligibleList({ machineId, onPick }: { machineId: string; onPick: (woNo: string, workOrderId: string) => void }) {
   const list = useQuery({
     queryKey: ["hh", "eligible", machineId],
-    queryFn: () => api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string }[]>(`/shopfloor/machines/${machineId}/eligible-work-orders`),
+    queryFn: () =>
+      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null; moved: boolean }[]>(
+        `/shopfloor/machines/${machineId}/eligible-work-orders`,
+      ),
   });
   if (list.isPending) return <Spinner />;
   if (list.error) return <Alert tone="danger">{(list.error as Error).message}</Alert>;
   if (!list.data.length) return <Alert tone="info">No released Job Order can start on this machine now.</Alert>;
+  const firstPlanned = list.data.find((w) => w.plan);
   return (
     <div className="space-y-2">
+      {firstPlanned && <p className="text-sm text-muted">In the order of the production schedule for this machine. Planned jobs come first.</p>}
       {list.data.map((w) => (
-        <button key={w.id} onClick={() => onPick(w.woNo)} className="block w-full rounded-xl border border-line bg-surface p-3 text-left active:bg-primary-soft">
+        <button key={w.id} onClick={() => onPick(w.woNo, w.id)} className={`block w-full rounded-md edge p-3 text-left active:bg-primary-soft ${w === firstPlanned ? "lift bg-primary-soft" : "bg-surface"}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-lg font-semibold">{w.woNo}</span>
-            <StatusBadge kind="priority" value={w.priority} />
+            <span className="flex items-center gap-1">
+              {w.plan ? <Badge tone={w === firstPlanned ? "primary" : "neutral"}>{w === firstPlanned ? "Do this next" : `Plan ${w.plan.seq}`}</Badge> : w.moved ? <Badge tone="info">Moved here</Badge> : firstPlanned && <Badge tone="warning">Not planned here</Badge>}
+              <StatusBadge kind="priority" value={w.priority} />
+            </span>
           </div>
           <p className="text-sm">
-            {w.fatherCode} · {w.process}
+            {w.process}, {w.fatherCode}
           </p>
           <p className="truncate text-sm text-muted">{w.labelDescription}</p>
           <p className="text-sm">
-            Available {w.available} {w.uom} · outstanding {w.outstanding}
+            {formatQty(w.available)} {w.uom} ready to run, {formatQty(w.outstanding)} still to make
           </p>
         </button>
       ))}
@@ -339,12 +445,13 @@ function EligibleList({ machineId, onPick }: { machineId: string; onPick: (woNo:
 // ---------------------------------------------------------------------------
 
 export function HandheldWorkOrder() {
+  const { can } = useAuth();
   const { machineId = "", woNo = "" } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const scan = useQuery({
     queryKey: ["hh", "wo", woNo, machineId],
-    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[] } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
+    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
     retry: false,
   });
   const tx = useTransaction();
@@ -365,7 +472,7 @@ export function HandheldWorkOrder() {
   return (
     <div className="space-y-4">
       <BackLink onClick={() => navigate(`/hh/m/${machineId}`)} />
-      <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+      <section className="space-y-3 rounded-md edge lift bg-surface p-4">
         <WoHeader pjo={wo.pjo} woNo={wo.woNo} process={step ? `${step.seq}/${wo.processes.length} ${step.process.name}` : "—"} />
         <div className="flex flex-wrap gap-2">
           <StatusBadge kind="wo" value={wo.status} />
@@ -374,9 +481,9 @@ export function HandheldWorkOrder() {
         {step && (
           <div className="grid grid-cols-2 gap-2">
             <Big label="Target" value={step.quantities.target} unit={wo.uom} />
-            <Big label="Available now" value={step.quantities.available} unit={wo.uom} strong />
+            <Big label="Ready to run now" value={step.quantities.available} unit={wo.uom} strong />
             <Big label="Good so far" value={step.quantities.good} unit={wo.uom} />
-            <Big label="Outstanding" value={step.quantities.outstanding} unit={wo.uom} />
+            <Big label="Still to make" value={step.quantities.outstanding} unit={wo.uom} />
           </div>
         )}
         <ol className="space-y-1 text-sm">
@@ -384,6 +491,7 @@ export function HandheldWorkOrder() {
             <li key={p.id} className={cn("flex items-center justify-between rounded-lg px-2 py-1", p.id === step?.id && "bg-primary-soft")}>
               <span>
                 {p.seq}. {p.process.name}
+                {(p.assignedMachine ?? p.plannedMachine) && <span className="text-muted"> on {(p.assignedMachine ?? p.plannedMachine)!.code}</span>}
               </span>
               <StatusBadge kind="process" value={p.status} />
             </li>
@@ -392,7 +500,7 @@ export function HandheldWorkOrder() {
       </section>
       {e.canStart ? (
         <TxButton tx={tx} size="xl" variant="primary" className="w-full" icon={<Play className="size-6" />} onClick={checkIn}>
-          CHECK IN – START WORK
+          Check In (start work)
         </TxButton>
       ) : (
         <div className="space-y-2">
@@ -401,6 +509,17 @@ export function HandheldWorkOrder() {
               {b.message}
             </Alert>
           ))}
+          {e.change && can("shopfloor.machine.change") && <RunHere key={e.change.woProcessId} woNo={wo.woNo} woProcessId={e.change.woProcessId} machineId={machineId} onDone={() => void scan.refetch()} />}
+          {can("shopfloor.machine.change") && e.blockers.some((b) => b.code === "CHANGE_PENDING") && (
+            <Button size="lg" className="w-full" onClick={() => navigate("/hh/changes")}>
+              {can("shopfloor.machine.change.approve") ? "Approve or reject it" : "See the request"}
+            </Button>
+          )}
+          {can("shopfloor.process.authorize") && e.blockers.some((b) => b.code === "PREVIOUS_NOT_DONE" || b.code === "ALREADY_RUNNING") && (
+            <Button size="lg" className="w-full" onClick={() => navigate(`/flows/authorise?wo=${wo.id}`)}>
+              Authorise (supervisor)
+            </Button>
+          )}
         </div>
       )}
       <TxError tx={tx} onRetry={checkIn} />
@@ -412,26 +531,75 @@ export function HandheldWorkOrder() {
 // Step 5 – output, Step 6 – CHECK OUT, breakdown
 // ---------------------------------------------------------------------------
 
-type Session = NonNullable<Dashboard["current"]>;
+export type Session = NonNullable<Dashboard["current"]>;
 
-function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[]) => void }) {
+/** The machine stands still but the job stays checked in. A broken machine is a breakdown instead. */
+function StopForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: () => void }) {
+  const reasons = useDowntimeReasons();
+  const [remarks, setRemarks] = useState("");
+  const [reasonCodeId, setReason] = useState("");
+  const tx = useTransaction();
+  const save = () => tx.run(`/shopfloor/sessions/${session.sessionId}/downtime`, { reasonCodeId, remarks }, onDone);
+  return (
+    <FormScreen title="Why did the machine stop?" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
+      {reasons.isPending ? <Spinner /> : reasons.error ? <Alert tone="danger">{(reasons.error as Error).message}</Alert> : null}
+      {reasons.data && !reasons.data.length && <Alert tone="info">No stop reasons are set up yet. A supervisor adds them under Master Data › Reason Code.</Alert>}
+      <div className="grid gap-2">
+        {reasons.data?.map((r) => (
+          <button key={r.id} type="button" aria-pressed={reasonCodeId === r.id} onClick={() => setReason(r.id)} className={cn("block w-full rounded-xl border-2 border-edge p-4 text-left text-lg font-semibold", reasonCodeId === r.id ? "bg-primary-soft ring-4 ring-action" : "bg-surface")}>
+            {r.description}
+          </button>
+        ))}
+      </div>
+      <label className="block">
+        <span className="mb-1 block text-base font-semibold">Note</span>
+        <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
+      </label>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!reasonCodeId} onClick={save}>
+        Save stop
+      </TxButton>
+      <TxError tx={tx} onRetry={save} />
+    </FormScreen>
+  );
+}
+
+function StopNotice({ session, canWork, onDone }: { session: Session; canWork: boolean; onDone: () => void }) {
+  const tx = useTransaction();
+  const resume = () => tx.run(`/shopfloor/sessions/${session.sessionId}/resume`, {}, onDone);
+  return (
+    <Alert tone="warning">
+      <p className="text-lg font-bold">Stopped: {session.stop!.reason}</p>
+      <p>
+        Since {formatDateTime(session.stop!.startedAt)}
+        {session.stop!.remarks && `. ${session.stop!.remarks}`}
+      </p>
+      {canWork && (
+        <TxButton tx={tx} size="xl" variant="primary" className="mt-2 w-full" icon={<Play className="size-6" />} onClick={resume}>
+          Running again
+        </TxButton>
+      )}
+      <TxError tx={tx} onRetry={resume} />
+    </Alert>
+  );
+}
+
+export function OutputForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (lines: string[], notice: Notice) => void }) {
   const [good, setGood] = useState("");
-  const [reject, setReject] = useState("");
-  const [reason, setReason] = useState("");
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
   const tx = useTransaction();
   const save = () =>
-    tx.run(`/shopfloor/sessions/${session.sessionId}/outputs`, { goodQty: good || 0, rejectQty: reject || 0, rejectReason: reason || null }, (r: { sessionGood: string; sessionReject: string }) =>
-      onDone([`+${good || 0} good, +${reject || 0} reject`, `This session now: ${r.sessionGood} good / ${r.sessionReject} reject`]),
+    tx.run(`/shopfloor/sessions/${session.sessionId}/outputs`, { goodQty: good || 0, waste: wastePayload(waste) }, (r: { addedReject: string; sessionGood: string; sessionReject: string; rejectLimit: RejectLimit }) =>
+      onDone([`+${good || 0} good, +${r.addedReject} reject`, `This session now: ${r.sessionGood} good / ${r.sessionReject} reject`], rejectNotice(session.process.name, r.rejectLimit)),
     );
   return (
     <FormScreen title="Record output" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
       <QtyInput label="Good quantity (add)" value={good} onChange={setGood} unit={session.workOrder.uom} autoFocus />
-      <QtyInput label="Reject quantity (add)" value={reject} onChange={setReject} unit={session.workOrder.uom} />
-      {Number(reject) > 0 && <TextInput label="Reject reason" value={reason} onChange={setReason} />}
+      <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
       <p className="text-sm text-muted">
-        Session so far: {session.machineGood} good / {session.machineReject} reject. Can still add {session.process.quantities.available} {session.workOrder.uom}.
+        Session so far: {formatQty(session.machineGood)} good / {formatQty(session.machineReject)} reject. Can still add {formatQty(session.process.quantities.available)} {session.workOrder.uom}.
       </p>
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!Number(good) && !Number(reject)} onClick={save}>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={(!Number(good) && !waste.length) || !wasteReady} onClick={save}>
         Save output
       </TxButton>
       <TxError tx={tx} onRetry={save} />
@@ -447,12 +615,15 @@ interface AltMachine {
   note: string | null;
 }
 
-function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[]) => void }) {
+export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Session; cut?: Interruption | null; onCancel: () => void; onDone: (title: string, lines: string[], type: string | null, notice: Notice) => void }) {
   const { can } = useAuth();
-  const [type, setType] = useState<(typeof CHECKOUT_TYPES)[number]["value"] | null>(null);
+  const [type, setType] = useState<(typeof CHECKOUT_TYPES)[number]["value"] | null>(cut ? "PARTIAL" : null);
   const [good, setGood] = useState(session.machineGood);
-  const [reject, setReject] = useState(session.machineReject);
-  const [remarks, setRemarks] = useState("");
+  // What this form was opened with: the server refuses it if a supervisor corrected the output since.
+  const [recordedGood] = useState(session.machineGood);
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
+  const [remarks, setRemarks] = useState(cut ? `Cut queue by ${cut.urgentWoNo}` : "");
   const [toMachineId, setTo] = useState("");
   const [changeReason, setChangeReason] = useState("");
   const [breakdownReason, setBreakdownReason] = useState("");
@@ -470,30 +641,36 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
   const submit = () =>
     tx.run(
       `/shopfloor/sessions/${session.sessionId}/check-out`,
-      { type, totalGood: good || 0, totalReject: reject || 0, remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, breakdownReason: breakdownReason || null },
-      (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null }) =>
+      { type, totalGood: good || 0, recordedGood, waste: wastePayload(waste), remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, breakdownReason: breakdownReason || null },
+      (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null; rejectLimit: RejectLimit }) =>
         onDone("Production ended", [
           `${session.workOrder.woNo} – ${checkoutLabel(type)}`,
           `This session: ${r.sessionGood} good / ${r.sessionReject} reject`,
           `Process total: ${r.processGood} · outstanding ${r.outstanding}`,
           ...(r.breakdownNo ? [`Breakdown ${r.breakdownNo} recorded. Machine blocked until released.`] : []),
           ...(r.machineChange ? [r.machineChange.status === "APPROVED" ? "Machine change applied. Check In on the new machine." : "Machine change waiting for supervisor approval."] : []),
-        ]),
+          ...(cut ? [`Next on this machine: ${cut.urgentWoNo} (cut queue)`] : []),
+        ], type, rejectNotice(session.process.name, r.rejectLimit)),
     );
 
   return (
-    <FormScreen title="Check Out – end work" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
+    <FormScreen title="Check Out (end work)" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
+      {cut && (
+        <Alert tone="danger">
+          Stopping for {cut.urgentWoNo}. Key in the real count; the rest continues {cut.action === "MOVE" ? `on ${cut.resumeMachine.code}` : "here afterwards"}.
+        </Alert>
+      )}
       <QtyInput label="Total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
-      <QtyInput label="Total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
-      <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject (totals can't be lower).</p>
+      <p className="text-sm text-muted">Already recorded: {formatQty(session.machineGood)} good / {formatQty(session.machineReject)} reject. The good total can't be lower; add only waste that isn't recorded yet.</p>
+      <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
       <fieldset className="space-y-2">
-        <legend className="mb-1 text-base font-semibold">Check Out type</legend>
+        <legend className="mb-1 text-base font-semibold">Why are you stopping?</legend>
         {types.map((t) => (
           <button
             key={t.value}
             type="button"
             onClick={() => setType(t.value)}
-            className={cn("block w-full rounded-xl border-2 p-3 text-left", type === t.value ? "border-primary bg-primary-soft" : "border-line bg-surface")}
+            className={cn("block w-full rounded-xl border-2 p-3 text-left", type === t.value ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}
             aria-pressed={type === t.value}
           >
             <span className="flex items-center gap-2 text-lg font-semibold">
@@ -509,7 +686,7 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
         <div className="space-y-2">
           <p className="text-base font-semibold">Continue on</p>
           {alts.data?.map((m) => (
-            <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", toMachineId === m.id ? "border-primary bg-primary-soft" : "border-line bg-surface")}>
+            <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", toMachineId === m.id ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}>
               <span className="text-lg font-semibold">{m.code}</span> <span className="text-muted">{m.name}</span>
               {m.note && <span className="block text-sm text-muted">{m.note}</span>}
             </button>
@@ -520,7 +697,7 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
       )}
       {type === "MACHINE_BREAKDOWN" && <ReasonTiles reasons={reasons} value={breakdownReason} onChange={setBreakdownReason} />}
       <TextInput label={type === "COMPLETED" && processGoodAfter < target ? "Reason (required)" : "Remarks"} value={remarks} onChange={setRemarks} />
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!type} onClick={submit}>
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!type || !wasteReady} onClick={submit}>
         Confirm Check Out
       </TxButton>
       <TxError tx={tx} onRetry={submit} />
@@ -528,15 +705,17 @@ function CheckOutForm({ session, onCancel, onDone }: { session: Session; onCance
   );
 }
 
-function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashboard["machine"]; session: Session | null; onCancel: () => void; onDone: (lines: string[]) => void }) {
+export function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashboard["machine"]; session: Session | null; onCancel: () => void; onDone: (lines: string[]) => void }) {
   const reasons = useReference();
   const [reason, setReason] = useState("");
   const [remarks, setRemarks] = useState("");
   const [good, setGood] = useState(session?.machineGood ?? "");
-  const [reject, setReject] = useState(session?.machineReject ?? "");
+  const [recordedGood] = useState(session?.machineGood);
+  const [waste, setWaste] = useState<WasteDraft[]>([]);
+  const wasteReady = useWasteReady(waste);
   const tx = useTransaction();
   const submit = () =>
-    tx.run(`/shopfloor/machines/${machine.id}/breakdowns`, { reason, remarks: remarks || null, ...(session ? { totalGood: good || 0, totalReject: reject || 0 } : {}) }, (r: { breakdownNo: string; sessionNo: string | null; outstanding: string | null }) =>
+    tx.run(`/shopfloor/machines/${machine.id}/breakdowns`, { reason, remarks: remarks || null, ...(session ? { totalGood: good || 0, recordedGood, waste: wastePayload(waste) } : {}) }, (r: { breakdownNo: string; sessionNo: string | null; outstanding: string | null }) =>
       onDone([`${r.breakdownNo} on ${machine.code}`, ...(r.sessionNo ? [`Session ${r.sessionNo} ended with your latest output. Outstanding ${r.outstanding}.`] : []), "The machine is blocked until maintenance releases it."]),
     );
   return (
@@ -544,13 +723,14 @@ function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashbo
       {session && (
         <>
           <QtyInput label="Latest total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
-          <QtyInput label="Latest total reject this session" value={reject} onChange={setReject} unit={session.workOrder.uom} />
+          <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject.</p>
+          <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
         </>
       )}
       <ReasonTiles reasons={reasons} value={reason} onChange={setReason} />
       <TextInput label="What happened" value={remarks} onChange={setRemarks} />
       <Alert tone="warning">Stop the machine and follow the factory's safety procedure. This report records the breakdown; it doesn't replace physical safety steps.</Alert>
-      <TxButton tx={tx} size="xl" variant="danger" className="w-full" disabled={!reason} onClick={submit}>
+      <TxButton tx={tx} size="xl" variant="danger" className="w-full" disabled={!reason || !wasteReady} onClick={submit}>
         Report breakdown
       </TxButton>
       <TxError tx={tx} onRetry={submit} />
@@ -558,12 +738,34 @@ function BreakdownForm({ machine, session, onCancel, onDone }: { machine: Dashbo
   );
 }
 
-/** Change Machine for paused work on a broken-down machine. */
+/** The scanned job belongs to another machine: ask to run it on this one. */
+function RunHere({ woNo, woProcessId, machineId, onDone }: { woNo: string; woProcessId: string; machineId: string; onDone: () => void }) {
+  const { can } = useAuth();
+  const [reason, setReason] = useState("");
+  const tx = useTransaction();
+  const approver = can("shopfloor.machine.change.approve");
+  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: machineId, reason }, onDone);
+  return (
+    <section className="space-y-3 rounded-md edge lift bg-surface p-4">
+      <p className="text-lg font-bold">Run {woNo} here instead?</p>
+      <TextInput label="Reason" value={reason} onChange={setReason} />
+      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!reason.trim()} onClick={submit}>
+        {approver ? "Move it to this machine" : "Request machine change"}
+      </TxButton>
+      {!approver && <p className="text-sm text-muted">A supervisor must approve before you can Check In.</p>}
+      <TxError tx={tx} onRetry={submit} />
+    </section>
+  );
+}
+
+/** Change Machine for work that is stopped or not started. */
 export function HandheldChangeMachine() {
   const { machineId = "", woProcessId = "" } = useParams();
   const navigate = useNavigate();
   const { can } = useAuth();
-  const woNo = new URLSearchParams(window.location.search).get("wo") ?? "";
+  const [query] = useSearchParams();
+  const woNo = query.get("wo") ?? "";
+  const back = query.get("back") === "changes" ? "/hh/changes" : `/hh/m/${machineId}`;
   const alts = useQuery({ queryKey: ["hh", "alts", woProcessId], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${woProcessId}/alternative-machines`) });
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
@@ -576,14 +778,14 @@ export function HandheldChangeMachine() {
         ok
         title={done === "APPROVED" ? "Machine changed" : "Change requested"}
         lines={[woNo, done === "APPROVED" ? "Go to the new machine, scan it and the Job Order, then Check In." : "A supervisor must approve the change before work can start on the new machine."]}
-        onDone={() => navigate(`/hh/m/${machineId}`, { replace: true })}
+        onDone={() => navigate(back, { replace: true })}
       />
     );
   }
   return (
-    <FormScreen title={`Change machine – ${woNo}`} subtitle={can("shopfloor.machine.change.approve") ? "Applies immediately" : "Needs supervisor approval"} onCancel={() => navigate(`/hh/m/${machineId}`)}>
+    <FormScreen title={`Change machine – ${woNo}`} subtitle={can("shopfloor.machine.change.approve") ? "Applies immediately" : "Needs supervisor approval"} onCancel={() => navigate(back)}>
       {alts.data?.map((m) => (
-        <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", to === m.id ? "border-primary bg-primary-soft" : "border-line bg-surface")}>
+        <button key={m.id} type="button" disabled={!m.available} onClick={() => setTo(m.id)} className={cn("block w-full rounded-xl border-2 p-3 text-left disabled:opacity-50", to === m.id ? "border-edge bg-primary-soft ring-4 ring-action" : "border-edge bg-surface")}>
           <span className="text-lg font-semibold">{m.code}</span> <span className="text-muted">{m.name}</span>
           {m.note && <span className="block text-sm text-muted">{m.note}</span>}
         </button>
@@ -663,10 +865,7 @@ export function TxError({ tx, onRetry }: { tx: Tx; onRetry: () => void }) {
 // Small UI pieces
 // ---------------------------------------------------------------------------
 
-function useReference() {
-  const ref = useQuery({ queryKey: ["hh", "reference"], queryFn: () => api.get<{ breakdownReasons: { code: string; label: string }[] }>("/shopfloor/reference"), staleTime: Infinity });
-  return ref.data?.breakdownReasons ?? [];
-}
+const useReference = () => useShopfloorReference().data?.breakdownReasons ?? [];
 
 function ReasonTiles({ reasons, value, onChange }: { reasons: { code: string; label: string }[]; value: string; onChange: (v: string) => void }) {
   return (
@@ -674,7 +873,7 @@ function ReasonTiles({ reasons, value, onChange }: { reasons: { code: string; la
       <legend className="mb-2 text-base font-semibold">Breakdown reason</legend>
       <div className="grid grid-cols-2 gap-2">
         {reasons.map((r) => (
-          <button key={r.code} type="button" onClick={() => onChange(r.code)} aria-pressed={value === r.code} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", value === r.code ? "border-danger bg-danger-soft text-danger" : "border-line bg-surface")}>
+          <button key={r.code} type="button" onClick={() => onChange(r.code)} aria-pressed={value === r.code} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", value === r.code ? "border-edge bg-danger-fill text-on-fill" : "border-edge bg-surface")}>
             {r.label}
           </button>
         ))}
@@ -691,7 +890,7 @@ function WoHeader({ pjo, woNo, process }: { pjo: WoView["pjo"]; woNo: string; pr
         <p className="text-2xl font-bold">{woNo}</p>
         <p className="text-base font-medium">{process}</p>
         <p className="text-sm text-muted">
-          {pjo.pjoNo} · {pjo.fatherCode} · Art Rev {String(pjo.artworkRevision).padStart(2, "0")}
+          {pjo.fatherCode}, Artwork Rev {String(pjo.artworkRevision).padStart(2, "0")}
         </p>
         <p className="line-clamp-2 text-sm">{pjo.labelDescription}</p>
       </div>
@@ -701,9 +900,9 @@ function WoHeader({ pjo, woNo, process }: { pjo: WoView["pjo"]; woNo: string; pr
 
 const Big = ({ label, value, unit, strong }: { label: string; value: string; unit?: string; strong?: boolean }) => (
   <div className={cn("rounded-xl px-3 py-2", strong ? "bg-primary-soft" : "bg-surface-2")}>
-    <p className="text-xs text-muted uppercase">{label}</p>
+    <p className="text-xs text-muted">{label}</p>
     <p className="text-2xl font-bold tabular-nums">
-      {value} <span className="text-sm font-normal text-muted">{unit}</span>
+      {formatQty(value)} <span className="text-sm font-normal text-muted">{unit}</span>
     </p>
   </div>
 );
@@ -712,8 +911,8 @@ function Progress({ good, target }: { good: string; target: string }) {
   const pct = Number(target) ? Math.min(100, Math.round((Number(good) / Number(target)) * 100)) : 0;
   return (
     <div>
-      <div className="h-3 overflow-hidden rounded-full bg-neutral-soft" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Process progress">
-        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+      <div className="h-5 overflow-hidden rounded-md edge bg-surface" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Process progress">
+        <div className="h-full bg-action" style={{ width: `${pct}%` }} />
       </div>
       <p className="mt-1 text-right text-sm text-muted">{pct}% of target</p>
     </div>
@@ -730,7 +929,7 @@ export function QtyInput({ label, value, onChange, unit, autoFocus }: { label: s
           onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
           inputMode="decimal"
           autoFocus={autoFocus}
-          className="h-14 min-w-0 flex-1 rounded-xl border border-line bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
+          className="h-14 min-w-0 flex-1 rounded-md edge bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
         />
         <span className="w-14 text-base text-muted">{unit}</span>
       </div>
@@ -742,7 +941,7 @@ export function TextInput({ label, value, onChange }: { label: string; value: st
   return (
     <label className="block">
       <span className="mb-1 block text-base font-medium">{label}</span>
-      <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
     </label>
   );
 }
@@ -761,23 +960,23 @@ export function FormScreen({ title, subtitle, onCancel, children }: { title: str
 }
 
 export const BackLink = ({ onClick, label = "Back" }: { onClick: () => void; label?: string }) => (
-  <button onClick={onClick} className="flex items-center gap-1 py-1 text-base font-medium text-primary">
+  <button onClick={onClick} className="flex min-h-11 items-center gap-1 text-base font-medium text-primary">
     <ArrowLeft className="size-5" /> {label}
   </button>
 );
 
 export function Alert({ tone, children }: { tone: "danger" | "warning" | "info"; children: ReactNode }) {
-  const cls = { danger: "border-danger/50 bg-danger-soft text-danger", warning: "border-warning/50 bg-warning-soft text-warning", info: "border-info/50 bg-info-soft text-info" }[tone];
+  const cls = { danger: "bg-danger-soft text-danger", warning: "bg-warning-soft text-warning", info: "bg-info-soft text-info" }[tone];
   return (
-    <div role={tone === "danger" ? "alert" : "status"} className={cn("rounded-xl border-2 p-3 text-base", cls)}>
+    <div role={tone === "danger" ? "alert" : "status"} className={cn("rounded-md edge p-3 text-base", cls)}>
       {children}
     </div>
   );
 }
 
-export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: string; lines: string[]; onDone: () => void }) {
+export function ResultPanel({ ok, title, lines, notice, onDone }: { ok: boolean; title: string; lines: string[]; notice?: Notice; onDone: () => void }) {
   return (
-    <div className={cn("flex flex-col items-center gap-4 rounded-2xl p-6 text-center", ok ? "bg-success-soft" : "bg-danger-soft")} role="status">
+    <div className={cn("flex flex-col items-center gap-4 rounded-md edge lift p-6 text-center", ok ? "bg-success-soft" : "bg-danger-soft")} role="status">
       {ok ? <CheckCircle2 className="size-16 text-success" /> : <XCircle className="size-16 text-danger" />}
       <p className="text-2xl font-bold">{title}</p>
       <div className="space-y-1 text-lg">
@@ -785,6 +984,7 @@ export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: 
           <p key={i}>{l}</p>
         ))}
       </div>
+      {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
       <Button size="xl" variant="primary" className="w-full" onClick={onDone} autoFocus>
         OK
       </Button>
@@ -794,7 +994,7 @@ export function ResultPanel({ ok, title, lines, onDone }: { ok: boolean; title: 
 
 export function ErrorPanel({ message, onRetry, retryLabel = "Try again" }: { message: string; onRetry: () => void; retryLabel?: string }) {
   return (
-    <div className="space-y-4 rounded-2xl bg-danger-soft p-6 text-center">
+    <div className="space-y-4 rounded-md edge lift bg-danger-soft p-6 text-center">
       <XCircle className="mx-auto size-14 text-danger" />
       <p className="text-lg">{message}</p>
       <Button size="xl" className="w-full" onClick={onRetry}>

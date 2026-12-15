@@ -9,9 +9,15 @@ import { addDays, DAY_KEY, dateColumn, dayKey, dayRange } from "../../lib/day";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
+import { conversionQuery } from "../bom/conversion";
 import { fileView } from "../bom/files.routes";
-import { UOM_CODES } from "../bom/uom";
-import { processQuantities, qtyView } from "../shopfloor/state";
+import { cardConversion } from "../bom/product.service";
+import { openInterruptions } from "../shopfloor/cut-queue.service";
+import { plannedMachines } from "../shopfloor/machine-lock";
+import { rejectView } from "../shopfloor/reject-limit";
+import { isStanding, processQuantities, qtyView } from "../shopfloor/state";
+import { uomCode } from "../bom/uom";
+import { checkUoms } from "../masterdata/references.routes";
 import * as svc from "./orders.service";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
@@ -28,9 +34,9 @@ const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
 const reasonSchema = z.object({ reason: text(500) });
 
 const pjoSchema = z.object({
-  bomId: z.uuid({ message: "Choose a Father Code" }),
+  bomId: z.uuid({ message: "Choose a Parent Code" }),
   orderQty: qty,
-  uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
+  uom: uomCode,
   requiredDate: date,
   priority: priority.optional(),
   customerRef: text(120),
@@ -89,12 +95,13 @@ export async function workOrderView(db: DbOrTx, id: string) {
   const wo = await db.workOrder.findUnique({
     where: { id },
     include: {
-      processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, code: true, name: true } } } },
+      processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, code: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
       pjo: {
         include: {
           bom: { select: { id: true, fatherCode: true } },
           artworkRevision: { include: { file: true } },
           componentRevision: { select: { revisionNo: true } },
+          sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
         },
       },
     },
@@ -103,7 +110,9 @@ export async function workOrderView(db: DbOrTx, id: string) {
   const machineIds = wo.processes.map((p) => p.assignedMachineId).filter((x): x is string => !!x);
   const machines = await db.machine.findMany({ where: { id: { in: machineIds } }, select: { id: true, code: true, name: true, status: true } });
   const machineOf = new Map(machines.map((m) => [m.id, m]));
+  const planned = await plannedMachines(db, wo.processes.map((p) => p.id));
   const pending = await db.machineChange.findMany({ where: { workOrderId: id, status: "PENDING" }, select: { woProcessId: true, toMachineId: true, id: true } });
+  const cuts = new Map((await openInterruptions(db, { woProcess: { workOrderId: id } })).map((i) => [i.woProcessId, { urgentWoNo: i.urgentWoProcess.workOrder.woNo, status: i.status }]));
   const currentSeq = wo.processes.find((p) => p.status !== "COMPLETED")?.seq ?? null;
   return {
     id: wo.id,
@@ -121,6 +130,8 @@ export async function workOrderView(db: DbOrTx, id: string) {
     pjo: {
       id: wo.pjo.id,
       pjoNo: wo.pjo.pjoNo,
+      kind: wo.pjo.kind,
+      sample: wo.pjo.sampleRound ? { requestId: wo.pjo.sampleRound.request.id, requestNo: wo.pjo.sampleRound.request.requestNo, roundNo: wo.pjo.sampleRound.roundNo } : null,
       status: wo.pjo.status,
       customerRef: wo.pjo.customerRef,
       fatherCode: wo.pjo.bom.fatherCode,
@@ -134,9 +145,11 @@ export async function workOrderView(db: DbOrTx, id: string) {
     processes: wo.processes.map((p) => ({
       id: p.id,
       seq: p.seq,
-      process: p.process,
+      process: { id: p.process.id, code: p.process.code, name: p.process.name },
       status: p.status,
       assignedMachine: p.assignedMachineId ? (machineOf.get(p.assignedMachineId) ?? null) : null,
+      /** Machine in the applied plan; the step belongs to it until it starts or is moved. */
+      plannedMachine: p.assignedMachineId ? null : (planned.get(p.id)?.[0] ?? null),
       allowPartialTransfer: p.allowPartialTransfer,
       allowSplit: p.allowSplit,
       extraAllowedQty: q(p.extraAllowedQty),
@@ -144,12 +157,14 @@ export async function workOrderView(db: DbOrTx, id: string) {
       completedAt: p.completedAt,
       completionNote: p.completionNote,
       pendingMachineChange: pending.find((c) => c.woProcessId === p.id) ?? null,
+      cutQueue: cuts.get(p.id) ?? null,
       quantities: qtyView(processQuantities(wo, wo.processes, p)),
+      rejectLimit: rejectView(p.process, p, wo.quantity),
     })),
   };
 }
 
-/** Master Card revision a PJO is frozen on (null for Father Codes without a product). */
+/** Master Card revision a PJO is frozen on (null for Parent Codes without a product). */
 const masterCardView = (p: { product: { productCode: string; currentCardRevNo: number } | null; masterCardRevision: { revisionNo: number } | null }) =>
   p.product && p.masterCardRevision
     ? { productCode: p.product.productCode, revisionNo: p.masterCardRevision.revisionNo, newerAvailable: p.product.currentCardRevNo > p.masterCardRevision.revisionNo }
@@ -183,6 +198,7 @@ export function orderRoutes(deps: Deps) {
           workOrders: { select: { quantity: true, status: true, _count: { select: { sessions: true } } } },
           product: { select: { productCode: true, currentCardRevNo: true } },
           masterCardRevision: { select: { revisionNo: true } },
+          sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
         },
       }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.planned] } }),
@@ -194,6 +210,8 @@ export function orderRoutes(deps: Deps) {
         rows.map((p) => ({
           id: p.id,
           pjoNo: p.pjoNo,
+          kind: p.kind,
+          sample: p.sampleRound ? { requestId: p.sampleRound.request.id, requestNo: p.sampleRound.request.requestNo, roundNo: p.sampleRound.roundNo } : null,
           status: p.status,
           stage: pjoStage(p),
           fatherCode: p.bom.fatherCode,
@@ -227,15 +245,18 @@ export function orderRoutes(deps: Deps) {
         workOrders: { orderBy: { woNo: "asc" } },
         product: { select: { id: true, productCode: true, name: true, currentCardRevNo: true } },
         masterCardRevision: { select: { revisionNo: true } },
+        sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
       },
     });
     if (!p) throw errors.notFound("Production Job Order");
-    // For a product's Father Code, "newer" means a newer released Master Card.
+    // For a product's Parent Code, "newer" means a newer released Master Card.
     const linkedProduct = p.product ?? (await db.product.findUnique({ where: { bomId: p.bom.id }, select: { id: true, productCode: true, name: true, currentCardRevNo: true } }));
     res.json(
       ok({
         id: p.id,
         pjoNo: p.pjoNo,
+        kind: p.kind,
+        sample: p.sampleRound ? { requestId: p.sampleRound.request.id, requestNo: p.sampleRound.request.requestNo, roundNo: p.sampleRound.roundNo } : null,
         status: p.status,
         customerRef: p.customerRef,
         productRef: p.productRef,
@@ -270,12 +291,14 @@ export function orderRoutes(deps: Deps) {
 
   r.post("/production-job-orders", requirePermission("planning.pjo.create"), async (req, res) => {
     const input = body(req, pjoSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const pjo = await db.$transaction((tx) => svc.createPjo(tx, actor(req), input, deps.now()));
     res.status(201).json(ok({ id: pjo.id, pjoNo: pjo.pjoNo }));
   });
   r.patch("/production-job-orders/:id", requirePermission("planning.pjo.create"), async (req, res) => {
     const { id } = params(req, idParam);
     const input = body(req, pjoSchema.partial());
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction((tx) => svc.updatePjo(tx, actor(req), id, input));
     res.json(ok({ saved: true }));
   });
@@ -316,7 +339,7 @@ export function orderRoutes(deps: Deps) {
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
         include: {
-          pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, file: true } } } },
+          pjo: { select: { pjoNo: true, kind: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, file: true } } } },
           processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } },
         },
       }),
@@ -331,6 +354,7 @@ export function orderRoutes(deps: Deps) {
             woNo: w.woNo,
             status: w.status,
             pjoNo: w.pjo.pjoNo,
+            sample: w.pjo.kind === "SAMPLE",
             fatherCode: w.pjo.bom.fatherCode,
             labelDescription: w.pjo.artworkRevision.labelDescription,
             artworkFile: fileView(w.pjo.artworkRevision.file),
@@ -356,15 +380,26 @@ export function orderRoutes(deps: Deps) {
     res.json(ok(await workOrderView(db, id)));
   });
 
+  /** A quantity in labels, metres, m², rolls and kg, from the Master Card revision frozen on the order. */
+  r.get("/work-orders/:id/conversion", requireAnyPermission("planning.jo.view", "shopfloor.wip.view", "shopfloor.handheld"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const f = query(req, conversionQuery);
+    const wo = await db.workOrder.findUnique({ where: { id }, select: { pjo: { select: { pjoNo: true, masterCardRevisionId: true } } } });
+    if (!wo) throw errors.notFound("Job Order");
+    if (!wo.pjo.masterCardRevisionId) throw errors.rule("NO_MASTER_CARD", `${wo.pjo.pjoNo} has no Master Card, so there is no feed length, UPS or labels per roll to convert with.`);
+    res.json(ok(await cardConversion(db, wo.pjo.masterCardRevisionId, f)));
+  });
+
   /** Complete production journey across machines: sessions, machine changes, breakdowns. */
   r.get("/work-orders/:id/journey", requireAnyPermission("planning.jo.view", "shopfloor.wip.view"), async (req, res) => {
     const { id } = params(req, idParam);
-    const [sessions, changes, breakdowns] = await Promise.all([
+    const [sessions, changes, breakdowns, rejectApprovals] = await Promise.all([
       db.productionSession.findMany({ where: { workOrderId: id }, orderBy: [{ checkInAt: "asc" }, { sessionNo: "asc" }], include: { machine: { select: { code: true, name: true } } } }),
       db.machineChange.findMany({ where: { workOrderId: id }, orderBy: { requestedAt: "asc" } }),
       db.machineBreakdown.findMany({ where: { workOrderId: id }, orderBy: { reportedAt: "asc" }, include: { machine: { select: { code: true, name: true } } } }),
+      db.rejectApproval.findMany({ where: { workOrderId: id }, orderBy: { id: "asc" } }),
     ]);
-    const userIds = [...sessions.map((s) => s.operatorId), ...changes.flatMap((c) => [c.requestedById, c.decidedById]), ...breakdowns.map((b) => b.reportedById)].filter((x): x is string => !!x);
+    const userIds = [...sessions.map((s) => s.operatorId), ...changes.flatMap((c) => [c.requestedById, c.decidedById]), ...breakdowns.map((b) => b.reportedById), ...rejectApprovals.map((x) => x.approvedById)].filter((x): x is string => !!x);
     const machineIds = changes.flatMap((c) => [c.fromMachineId, c.toMachineId]).filter((x): x is string => !!x);
     const [users, machines] = await Promise.all([
       db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fullName: true } }),
@@ -372,6 +407,34 @@ export function orderRoutes(deps: Deps) {
     ]);
     const nameOf = new Map(users.map((u) => [u.id, u.fullName]));
     const machineOf = new Map(machines.map((m) => [m.id, m]));
+    const outputs = await db.productionOutput.findMany({
+      where: { sessionId: { in: sessions.map((s) => s.id) } },
+      orderBy: { id: "asc" },
+      include: { correctedBy: true, waste: { orderBy: { id: "asc" }, include: { defectCode: { select: { id: true, code: true, name: true } } } } },
+    });
+    const correctors = await db.user.findMany({ where: { id: { in: outputs.flatMap((o) => (o.correctedBy ? [o.correctedBy.correctedById] : [])) } }, select: { id: true, fullName: true } });
+    const wasteView = (x: (typeof outputs)[number]["waste"][number]) => ({ id: x.id.toString(), type: x.wasteType, qty: q(x.qty), unit: x.unit, rejectQty: q(x.rejectQty), formula: x.formula, defect: x.defectCode, remark: x.remark });
+    /** Entries as they were recorded; reversing rows only show as the correction of the entry they cancel. */
+    const entriesOf = (sessionId: string) =>
+      outputs
+        .filter((o) => o.sessionId === sessionId && o.kind !== "REVERSAL")
+        .map((o) => {
+          const c = o.correctedBy;
+          const replacement = c ? outputs.find((x) => x.correctionId === c.id && x.kind === "CORRECTION") : null;
+          return {
+            id: o.id.toString(),
+            kind: o.kind,
+            recordedAt: o.recordedAt,
+            goodQty: q(o.goodQty),
+            rejectQty: q(o.rejectQty),
+            waste: o.waste.map(wasteView),
+            unexplainedReject: q(o.waste.reduce((left, x) => left.minus(D(x.rejectQty)), D(o.rejectQty))),
+            correction: c
+              ? { reason: c.reason, by: correctors.find((u) => u.id === c.correctedById)?.fullName ?? null, at: c.correctedAt, goodQty: q(replacement?.goodQty), rejectQty: q(replacement?.rejectQty) }
+              : null,
+          };
+        });
+    const wasteOf = (sessionId: string) => outputs.filter((o) => o.sessionId === sessionId && isStanding(o)).flatMap((o) => o.waste);
     res.json(
       ok({
         sessions: sessions.map((s) => ({
@@ -386,6 +449,10 @@ export function orderRoutes(deps: Deps) {
           checkOutType: s.checkOutType,
           goodQty: q(s.goodQty),
           rejectQty: q(s.rejectQty),
+          entries: entriesOf(s.id),
+          waste: wasteOf(s.id).map(wasteView),
+          /** Reject recorded before causes were required. */
+          unexplainedReject: q(wasteOf(s.id).reduce((left, x) => left.minus(D(x.rejectQty)), D(s.rejectQty))),
           remarks: s.remarks,
         })),
         machineChanges: changes.map((c) => ({
@@ -415,6 +482,18 @@ export function orderRoutes(deps: Deps) {
           reportedBy: nameOf.get(b.reportedById) ?? null,
           resolvedAt: b.resolvedAt,
         })),
+        rejectApprovals: rejectApprovals.map((x) => ({
+          id: x.id.toString(),
+          woProcessId: x.woProcessId,
+          goodQty: q(x.goodQty),
+          rejectQty: q(x.rejectQty),
+          pct: q(x.ratePct),
+          limitPct: q(x.limitPct),
+          maxPct: q(x.maxPct),
+          reason: x.reason,
+          by: nameOf.get(x.approvedById) ?? null,
+          at: x.approvedAt,
+        })),
       }),
     );
   });
@@ -434,6 +513,12 @@ export function orderRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     await db.$transaction((tx) => svc.releaseWorkOrder(tx, actor(req), id, deps.now()));
     res.json(ok({ status: "RELEASED" }));
+  });
+  r.put("/work-orders/:id/priority", requirePermission("planning.jo.release"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = body(req, z.object({ priority, reason: z.string().trim().min(3, "Enter the reason").max(500) }));
+    const wo = await db.$transaction((tx) => svc.setWorkOrderPriority(tx, actor(req), id, input.priority, input.reason));
+    res.json(ok({ priority: wo.priority }));
   });
   r.post("/work-orders/:id/hold", requirePermission("planning.jo.release"), async (req, res) => {
     const { id } = params(req, idParam);

@@ -18,7 +18,7 @@ export interface DuplicateWarning {
 /**
  * Possible duplicates - warnings only, never a block (legitimate repeats
  * exist). Checks the artwork file's checksum and name against every artwork
- * revision, and the label description against current Father Codes.
+ * revision, and the label description against current Parent Codes.
  */
 export async function duplicateWarnings(
   db: DbOrTx,
@@ -72,7 +72,7 @@ export async function duplicateWarnings(
     if (same.length) {
       warnings.push({
         type: "DESCRIPTION",
-        message: "A Father Code with the same label description already exists.",
+        message: "A Parent Code with the same label description already exists.",
         matches: same.map((b) => ({ bomId: b.id, fatherCode: b.fatherCode, labelDescription: b.labelDescription, artworkRevision: b.currentArtworkRevNo, current: true })),
       });
     }

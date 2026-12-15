@@ -37,7 +37,7 @@ describe("dashboard", () => {
     const op = await t.login("op1");
     // Print a part-run of 300 good, 10 reject, then end the session (paused, not completed).
     const s1 = (await op.post("/shopfloor/check-in", { machineId: fx1, workOrderId: wo.id, clientTxnId: txn() }).expect(201)).body.data.sessionId;
-    await op.post(`/shopfloor/sessions/${s1}/check-out`, { type: "PARTIAL", totalGood: 300, totalReject: 10, clientTxnId: txn() }).expect(200);
+    await op.post(`/shopfloor/sessions/${s1}/check-out`, { type: "PARTIAL", totalGood: 300, waste: [{ type: "SETUP", qty: 10, unit: "PCS" }], clientTxnId: txn() }).expect(200);
 
     let d = (await admin.get("/dashboard").expect(200)).body.data;
     expect(d.kpis).toMatchObject({ activeOrders: 1, releasedWorkOrders: 0, inProgress: 1, completed: 0, overdue: 1 });

@@ -6,11 +6,12 @@ import { D, q } from "../../lib/qty";
 import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { productionSnapshot } from "../bom/bom.service";
-import { cardSnapshot } from "../bom/product.service";
+import { cardSnapshot, sampleCardSnapshot } from "../bom/product.service";
+import { rejectHold } from "../shopfloor/reject-limit";
 import { recomputeMachine, resumedStatus } from "../shopfloor/state";
 
 /**
- * Production Job Order (customer order for one Father Code) -> Job Orders
+ * Production Job Order (customer order for one Parent Code) -> Job Orders
  * (Work Orders) with their own quantity and process route.
  */
 export interface Actor {
@@ -35,13 +36,13 @@ async function lockWo(tx: Tx, id: string) {
 }
 
 /**
- * What a Production Job Order freezes. A Father Code that belongs to a product
+ * What a Production Job Order freezes. A Parent Code that belongs to a product
  * runs from the product's released Master Card (refused without one); a
- * Father Code without a product uses its current revisions (earlier rule).
+ * Parent Code without a product uses its current revisions (earlier rule).
  */
-async function freezeFor(tx: Tx, bomId: string) {
+async function freezeFor(tx: Tx, bomId: string, sampleCardId?: string | null) {
   const snap = await productionSnapshot(tx, bomId);
-  const card = await cardSnapshot(tx, bomId);
+  const card = sampleCardId ? await sampleCardSnapshot(tx, sampleCardId) : await cardSnapshot(tx, bomId);
   if (!card) {
     return {
       fatherCode: snap.fatherCode,
@@ -71,13 +72,27 @@ export interface PjoInput {
   remarks?: string | null;
 }
 
-export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date) {
-  const frozen = await freezeFor(tx, input.bomId);
+/**
+ * A sample's order: runs from the given card revision (frozen for the sample or
+ * released) and is released at once. Only sample rounds make these.
+ */
+export async function createSamplePjo(tx: Tx, a: Actor, cardId: string, input: Omit<PjoInput, "bomId">, now: Date) {
+  const { product } = await sampleCardSnapshot(tx, cardId);
+  const pjo = await createPjo(tx, a, { ...input, bomId: product.bomId }, now, cardId);
+  const frozen = await freezeFor(tx, pjo.bomId, cardId);
+  const released = await tx.productionJobOrder.update({ where: { id: pjo.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, updatedById: a.user.id } });
+  await audit(tx, a, "production_job_order", pjo.id, pjo.pjoNo, "PJO_RELEASED", { previous: { status: "DRAFT" }, next: { status: "RELEASED", kind: "SAMPLE", fatherCode: frozen.fatherCode, ...frozen.summary } });
+  return released;
+}
+
+export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date, sampleCardId?: string) {
+  const frozen = await freezeFor(tx, input.bomId, sampleCardId);
   const pjoNo = await nextNumber(tx, "PJO", now);
   const pjo = await tx.productionJobOrder.create({
     data: {
       pjoNo,
       bomId: input.bomId,
+      kind: sampleCardId ? "SAMPLE" : "PRODUCTION",
       ...frozen.data,
       orderQty: D(input.orderQty),
       uom: input.uom,
@@ -101,8 +116,9 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   if (pjo.status !== "DRAFT") throw errors.rule("PJO_NOT_DRAFT", "Only draft Production Job Orders can be edited.");
   const data: Record<string, unknown> = {};
   if (input.bomId && input.bomId !== pjo.bomId) {
+    if (pjo.kind === "SAMPLE") throw errors.rule("SAMPLE_PJO", "A sample's order keeps the Master Card revision of its sample round.");
     if (await tx.workOrder.count({ where: { pjoId: id, status: { not: "CANCELLED" } } })) {
-      throw errors.rule("PJO_HAS_JOB_ORDERS", "Cancel its Job Orders before changing the Father Code.");
+      throw errors.rule("PJO_HAS_JOB_ORDERS", "Cancel its Job Orders before changing the Parent Code.");
     }
     const frozen = await freezeFor(tx, input.bomId);
     Object.assign(data, { bomId: input.bomId, ...frozen.data });
@@ -114,15 +130,19 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   }
   for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
   const updated = await tx.productionJobOrder.update({ where: { id }, data: { ...data, updatedById: a.user.id } });
+  // Job Orders that still carry the order's old priority follow the change.
+  if (input.priority && input.priority !== pjo.priority) {
+    await tx.workOrder.updateMany({ where: { pjoId: id, status: "PLANNED", priority: pjo.priority }, data: { priority: input.priority, updatedById: a.user.id } });
+  }
   await audit(tx, a, "production_job_order", id, pjo.pjoNo, "PJO_UPDATED", { next: { ...data, orderQty: data.orderQty ? q(data.orderQty as never) : undefined } });
   return updated;
 }
 
-/** Release freezes the exact Father Code revisions current at this moment. */
+/** Release freezes the exact Parent Code revisions current at this moment. */
 export async function releasePjo(tx: Tx, a: Actor, id: string, now: Date) {
   const pjo = await lockPjo(tx, id);
   if (pjo.status !== "DRAFT") throw errors.rule("PJO_NOT_DRAFT", "Only draft Production Job Orders can be released.");
-  const frozen = await freezeFor(tx, pjo.bomId);
+  const frozen = await freezeFor(tx, pjo.bomId, pjo.kind === "SAMPLE" ? pjo.masterCardRevisionId : null);
   const updated = await tx.productionJobOrder.update({
     where: { id },
     data: { status: "RELEASED", ...frozen.data, releasedAt: now, releasedById: a.user.id, updatedById: a.user.id },
@@ -244,6 +264,16 @@ export async function createWorkOrder(tx: Tx, a: Actor, input: WoInput, now: Dat
   return wo;
 }
 
+/** Priority of an open Job Order (scheduling order), audited with the reason. */
+export async function setWorkOrderPriority(tx: Tx, a: Actor, id: string, priority: Priority, reason: string) {
+  const wo = await lockWo(tx, id);
+  if (wo.status === "COMPLETED" || wo.status === "CANCELLED") throw errors.rule("WO_CLOSED", "The Job Order is completed or cancelled.");
+  if (wo.priority === priority) return wo;
+  const updated = await tx.workOrder.update({ where: { id }, data: { priority, updatedById: a.user.id } });
+  await audit(tx, a, "work_order", id, wo.woNo, "JO_PRIORITY_CHANGED", { previous: { priority: wo.priority }, next: { priority, reason } });
+  return updated;
+}
+
 export async function updateWorkOrder(tx: Tx, a: Actor, id: string, input: Partial<Omit<WoInput, "pjoId">>) {
   const wo = await lockWo(tx, id);
   if (wo.status !== "PLANNED") throw errors.rule("WO_NOT_PLANNED", "Only planned (not yet released) Job Orders can be edited.");
@@ -319,6 +349,11 @@ export async function completeWorkOrder(tx: Tx, a: Actor, id: string, note: stri
   if (open.length) {
     const names = await tx.process.findMany({ where: { id: { in: open.map((p) => p.processId) } }, select: { name: true } });
     throw errors.rule("PROCESSES_OPEN", `Not every process is completed yet: ${names.map((n) => n.name).join(", ")}.`);
+  }
+  const limits = new Map((await tx.process.findMany({ where: { id: { in: wo.processes.map((p) => p.processId) } } })).map((p) => [p.id, p]));
+  for (const p of wo.processes) {
+    const held = rejectHold(limits.get(p.processId)!.name, limits.get(p.processId)!, p, wo.quantity);
+    if (held) throw errors.rule(held.code, held.message);
   }
   const last = wo.processes[wo.processes.length - 1]!;
   const short = D(last.goodQty).lessThan(D(wo.quantity));

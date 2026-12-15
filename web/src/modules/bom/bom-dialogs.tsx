@@ -64,7 +64,7 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     create.mutate(undefined, {
       onSuccess: (bom) => {
-        toast.success(`Father Code ${bom.fatherCode} created. Add its Son Codes next.`);
+        toast.success(`Parent Code ${bom.fatherCode} created. Add its Component Codes next.`);
         navigate(`/bom/${bom.id}`);
       },
       onError: handle,
@@ -76,13 +76,13 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       size="lg"
-      title="New Father Code"
-      description="Upload the artwork and enter the label description. The Father Code and revision are generated automatically."
+      title="New Parent Code"
+      description="Upload the artwork and enter the label description. The Parent Code and revision are generated automatically."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="new-father" loading={create.isPending} disabled={!upload}>
-            Create Father Code
+            Create Parent Code
           </Button>
         </>
       }
@@ -125,7 +125,7 @@ export function EditArtworkDialog({ bom, onClose }: { bom: BomDetail; onClose: (
     e.preventDefault();
     save.mutate(undefined, {
       onSuccess: (r) => {
-        toast.success(r.changed ? `Saved as artwork revision ${r.artworkRevision}. The Son Code list is unchanged.` : "No changes to save – no new revision created.");
+        toast.success(r.changed ? `Saved as artwork revision ${r.artworkRevision}. The Component Code list is unchanged.` : "No changes to save – no new revision created.");
         onClose();
       },
       onError: handle,
@@ -233,13 +233,13 @@ export function AddSonCodesDialog({ bom, onClose }: { bom: BomDetail; onClose: (
       open
       onClose={onClose}
       size="lg"
-      title={`Add Son Codes – ${bom.fatherCode}`}
+      title={`Add Component Codes – ${bom.fatherCode}`}
       description="Pick materials from the material list; description and unit fill in automatically. All lines are saved as one BOM component revision."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="add-sons" loading={add.isPending}>
-            Add {lines.length} Son Code{lines.length === 1 ? "" : "s"}
+            Add {lines.length} Component Code{lines.length === 1 ? "" : "s"}
           </Button>
         </>
       }
@@ -248,7 +248,7 @@ export function AddSonCodesDialog({ bom, onClose }: { bom: BomDetail; onClose: (
         {lines.map((l, i) => (
           <div key={l.key} className="rounded-lg border border-line p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted uppercase">Line {i + 1}</span>
+              <span className="text-xs font-semibold text-muted">Line {i + 1}</span>
               {lines.length > 1 && (
                 <Button size="sm" variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label={`Remove line ${i + 1}`} />
               )}
@@ -393,7 +393,7 @@ export function EditSonCodeDialog({ bom, line, onClose }: { bom: BomDetail; line
   );
 }
 
-/** Confirm + note dialog shared by Remove Son Code, Restore revision and Activate / Deactivate. */
+/** Confirm + note dialog shared by Remove Component Code, Restore revision and Activate / Deactivate. */
 export function NoteConfirmDialog({
   title,
   message,

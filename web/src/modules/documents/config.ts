@@ -35,7 +35,7 @@ export interface SectionDef {
   label: string;
   kind: "fields" | "table" | "text" | "image";
   /** Table columns, in the default order. */
-  columns?: { key: string; label: string; align?: "right" | "center"; blank?: boolean }[];
+  columns?: { key: string; label: string; align?: "right" | "center"; blank?: boolean; off?: boolean }[];
   /** Off by default (the user can turn it on). */
   off?: boolean;
 }
@@ -53,18 +53,20 @@ export interface DocTypeDef {
 }
 
 const col = (key: string, label: string, align?: "right" | "center", blank?: boolean) => ({ key, label, align, blank });
+/** A column the user can add; not in the built-in layout. */
+const optional = (key: string, label: string, align?: "right" | "center") => ({ key, label, align, off: true });
 
 export const DOC_TYPES: DocTypeDef[] = [
   {
     type: "PJO",
     label: "Production Job Order",
     title: "Production Job Order",
-    hint: "Order sheet: order details, product, artwork, Son Codes and its Job Orders.",
+    hint: "Order sheet: order details, product, artwork, Component Codes and its Job Orders.",
     sections: [
       { key: "order", label: "Order details", kind: "fields" },
       { key: "product", label: "Product", kind: "fields" },
       { key: "artwork", label: "Artwork", kind: "image" },
-      { key: "components", label: "Son Codes (BOM)", kind: "table", columns: [col("sonCode", "Son Code"), col("materialCode", "Material"), col("description", "Description"), col("quantity", "Qty", "right"), col("uom", "UOM")] },
+      { key: "components", label: "Component Codes (BOM)", kind: "table", columns: [col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("quantity", "Qty", "right"), col("uom", "UOM")] },
       { key: "jobOrders", label: "Job Orders", kind: "table", columns: [col("woNo", "Job Order"), col("status", "Status"), col("quantity", "Qty", "right"), col("plannedDate", "Planned"), col("priority", "Priority")] },
       { key: "remarks", label: "Remarks", kind: "text" },
     ],
@@ -103,7 +105,7 @@ export const DOC_TYPES: DocTypeDef[] = [
         key: "lines",
         label: "Material lines",
         kind: "table",
-        columns: [col("lineNo", "#", "center"), col("sonCode", "Son Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("requested", "Requested", "right"), col("issued", "Issued", "right"), col("additional", "Additional", "right"), col("returned", "Returned", "right"), col("rejected", "Rejected", "right"), col("remaining", "To issue", "right"), col("lot", "Lot / roll", undefined, true)],
+        columns: [col("lineNo", "#", "center"), col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("requested", "Requested", "right"), col("issued", "Issued", "right"), col("additional", "Additional", "right"), col("returned", "Returned", "right"), col("rejected", "Rejected", "right"), col("remaining", "To issue", "right"), col("lot", "Lot / roll", undefined, true), optional("calculated", "Calculated need")],
       },
       { key: "movements", label: "Movements", kind: "table", off: true, columns: [col("txnNo", "Txn"), col("type", "Type"), col("material", "Material"), col("qty", "Qty", "right"), col("lot", "Lot"), col("by", "By"), col("at", "At")] },
       { key: "remarks", label: "Remarks", kind: "text" },
@@ -123,8 +125,8 @@ export const DOC_TYPES: DocTypeDef[] = [
       { key: "afrf", label: "AFRF-CS", kind: "fields" },
       { key: "spec", label: "Specification", kind: "fields" },
       { key: "die", label: "Die Cut Spec", kind: "fields" },
-      { key: "materials", label: "Material Spec (QPA)", kind: "table", columns: [col("sonCode", "Son Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("qpa", "QPA", "right"), col("source", "Source"), col("formula", "Formula")] },
-      { key: "process", label: "Process Detail", kind: "table", columns: [col("seq", "#", "center"), col("process", "Process"), col("setup", "Setup (min)", "right"), col("output", "Output / press", "right"), col("prints", "No. of print", "right"), col("speed", "Speed", "right")] },
+      { key: "materials", label: "Material Spec (QPA)", kind: "table", columns: [col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("qpa", "QPA", "right"), col("source", "Source"), col("formula", "Formula")] },
+      { key: "process", label: "Process Detail", kind: "table", columns: [col("seq", "#", "center"), col("process", "Process"), col("output", "Output / press", "right"), col("prints", "No. of print", "right"), col("setupWaste", "Setup waste (m)", "right"), col("runningWaste", "Running waste", "right")] },
       { key: "requirements", label: "Customer requirements", kind: "text" },
     ],
     signatures: ["Prepared by", "Checked by", "Approved by"],
@@ -186,7 +188,7 @@ export function defaultLayout(t: DocType): DocLayout {
       divider: true,
       extraText: "",
     },
-    sections: d.sections.map((s) => ({ key: s.key, enabled: !s.off, title: s.label, ...(s.columns ? { columns: s.columns.map((c) => c.key) } : {}) })),
+    sections: d.sections.map((s) => ({ key: s.key, enabled: !s.off, title: s.label, ...(s.columns ? { columns: s.columns.filter((c) => !c.off).map((c) => c.key) } : {}) })),
     notes: { title: d.notes ? "Declaration" : "", text: d.notes ?? "" },
     signatures: d.signatures.map((label) => ({ label })),
     footer: { left: "{company}", center: "Printed {printedAt} by {printedBy}", right: "", showPageNumbers: true, divider: true },
@@ -199,7 +201,7 @@ export function normalizeLayout(t: DocType, stored: DocLayout | null | undefined
   if (!stored) return base;
   const known = docTypeDef(t).sections;
   const sections = stored.sections.filter((s) => known.some((k) => k.key === s.key));
-  for (const k of known) if (!sections.some((s) => s.key === k.key)) sections.push({ key: k.key, enabled: false, title: k.label, ...(k.columns ? { columns: k.columns.map((c) => c.key) } : {}) });
+  for (const k of known) if (!sections.some((s) => s.key === k.key)) sections.push({ key: k.key, enabled: false, title: k.label, ...(k.columns ? { columns: k.columns.filter((c) => !c.off).map((c) => c.key) } : {}) });
   return { ...base, ...stored, page: { ...base.page, ...stored.page }, header: { ...base.header, ...stored.header }, footer: { ...base.footer, ...stored.footer }, notes: { ...base.notes, ...stored.notes }, sections };
 }
 

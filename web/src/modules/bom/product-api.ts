@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "./api";
 
-export type CardStatus = "DRAFT" | "RELEASED" | "SUPERSEDED";
+export type CardStatus = "DRAFT" | "SAMPLE" | "RELEASED" | "SUPERSEDED";
 
 export interface CardSpec {
   labelWidthMm?: number;
@@ -47,7 +47,20 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
-  printingMachines?: PrintingMachineRow[];
+  /** Colours in print order; a released card keeps the revision of each standard. */
+  colourSpec?: { name: string; standardId?: string | null; standardRevisionId?: string | null; anilox?: string | null; remark?: string | null }[];
+}
+/** Customer's latest answer to one artwork or colour revision. */
+export interface ApprovalView {
+  state: "APPROVED" | "REJECTED" | "WAITING" | "NONE";
+  approvalNo: string | null;
+}
+export interface CardColour {
+  name: string;
+  anilox: string | null;
+  remark: string | null;
+  standard: { id: string; code: string; name: string; active: boolean; revisionId: string; revisionNo: number; current: boolean; tolerance: string | null; preview: { rgb: string; inGamut: boolean } } | null;
+  approval: ApprovalView | null;
 }
 export interface BomDetailRow {
   sonCode: string;
@@ -55,24 +68,16 @@ export interface BomDetailRow {
   lengthMm?: number | null;
   heightMm?: number | null;
   manualQpa?: number | null;
+  /** Routine step the part is first used in; its waste allowance counts from here. */
+  usedFromSeq?: number | null;
 }
 export interface ProcessDetailRow {
   seq: number;
   machineCategoryId?: string | null;
-  defaultMachineId?: string | null;
-  setupMins?: number | null;
   outputPerPress?: number | null;
   noOfPrint?: number | null;
-  speed?: number | null;
-  speedUom?: string | null;
-}
-export interface PrintingMachineRow {
-  machineCategoryId?: string | null;
-  machineId?: string | null;
-  noOfPrint?: number | null;
-  setupMins?: number | null;
-  outputPerPress?: number | null;
-  speed?: number | null;
+  setupWasteM?: number | null;
+  runningWastePct?: number | null;
 }
 export interface QpaLine {
   sonCode: string;
@@ -125,10 +130,12 @@ export interface CardView {
   spec: CardSpec;
   changeNote: string | null;
   artwork: {
+    id: string;
     revisionNo: number;
     labelDescription: string;
     file: FileInfo;
     current: boolean;
+    approval: ApprovalView;
   };
   component: {
     revisionNo: number;
@@ -146,6 +153,11 @@ export interface CardView {
   dieSpec: DieSpecView;
   qpa: QpaLine[];
   releaseProblems: string[];
+  colours: CardColour[];
+  /** What the customer has not approved yet (blocks a release only when the label requires it). */
+  approvalGaps: string[];
+  /** A sample of this revision was approved (golden sample). */
+  goldenSample: boolean;
   createdBy: string | null;
   createdAt: string;
   releasedBy: string | null;
@@ -162,6 +174,8 @@ export interface ProductDetail {
   customerPartNo: string | null;
   uom: string;
   status: "ACTIVE" | "INACTIVE";
+  requireApproval: boolean;
+  requireSample: boolean;
   remarks: string | null;
   currentCardRevNo: number;
   createdAt: string;
@@ -177,10 +191,13 @@ export interface ProductDetail {
   artworkFile: FileInfo | null;
   released: CardView | null;
   draft: CardView | null;
+  /** Revisions frozen for a sample and not released yet (newest first). */
+  samples: CardView[];
   cards: {
     id: string;
     revisionNo: number;
     status: CardStatus;
+    goldenSample: boolean;
     artworkRevision: number;
     componentRevision: number | null;
     changeNote: string | null;
@@ -209,7 +226,7 @@ export interface AvailableFatherCode {
   artworkFile: FileInfo | null;
 }
 
-export const useProducts = (p: { page: number; q?: string; status?: string; card?: string }) =>
+export const useProducts = (p: { page: number; pageSize?: number; q?: string; status?: string; card?: string }) =>
   useQuery({
     queryKey: ["products", p],
     queryFn: () => api.list<ProductRow>(`/products${qs(p)}`),
@@ -282,6 +299,8 @@ export interface SpecField {
   required?: boolean;
   /** Which record owns the attribute. */
   owner: string;
+  /** Suggestions: id of a <datalist> rendered by the form (e.g. the Customer Master codes). */
+  list?: "customer-codes" | "end-users";
 }
 export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
@@ -410,9 +429,9 @@ SPEC_GROUPS.push(
   {
     title: "Header",
     fields: [
-      { key: "customerCode", label: "Customer code", kind: "text", owner: "Master Card" },
+      { key: "customerCode", label: "Customer code", kind: "text", owner: "Master Card", list: "customer-codes" },
       { key: "customerPartCode", label: "Customer part code", kind: "text", owner: "Master Card" },
-      { key: "endUser", label: "End user", kind: "text", owner: "Master Card" },
+      { key: "endUser", label: "End user", kind: "text", owner: "Master Card", list: "end-users" },
     ],
   },
   {

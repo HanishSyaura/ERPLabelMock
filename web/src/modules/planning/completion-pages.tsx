@@ -1,11 +1,11 @@
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { ErrorState, LoadingState, PageHeader } from "@/components/common";
+import { ErrorState, LoadingState, PageHeader, Paged } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -175,11 +175,11 @@ export function CompletionDetailPage() {
             <dd>{c.pjo.customerRef ?? "—"}</dd>
             <dt className="text-muted">Order qty</dt>
             <dd className="tabular-nums">
-              {c.pjo.orderQty} {c.pjo.uom}
+              {formatQty(c.pjo.orderQty)} {c.pjo.uom}
             </dd>
             <dt className="text-muted">Good output</dt>
             <dd className="tabular-nums">
-              {c.goodOutput} {c.pjo.uom}
+              {formatQty(c.goodOutput)} {c.pjo.uom}
             </dd>
           </dl>
           <Link to={`/planning/production-job-order/${c.pjo.id}`} className="mt-3 inline-block text-xs text-primary hover:underline">
@@ -198,7 +198,7 @@ export function CompletionDetailPage() {
                 {w.woNo}
               </Link>
               <span className="tabular-nums text-muted">
-                target {w.quantity} · final good {w.finalGood} {c.pjo.uom}
+                target {formatQty(w.quantity)} · final good {formatQty(w.finalGood)} {c.pjo.uom}
               </span>
               <span className="flex-1" />
               <StatusBadge kind="wo" value={w.status} />
@@ -210,10 +210,11 @@ export function CompletionDetailPage() {
         {c.materials.length === 0 ? (
           <p className="py-4 text-center text-sm text-muted">No Material Requisition Sheet was raised for this order.</p>
         ) : (
+          <Paged rows={c.materials.flatMap((m) => m.lines.map((l) => ({ m, l })))}>
+          {(shown) => (
           <div className="relative overflow-x-auto">
             <ul className="divide-y divide-line sm:hidden">
-              {c.materials.flatMap((m) =>
-                m.lines.map((l) => (
+              {shown.map(({ m, l }) => (
                   <li key={`${m.mrsId}-${l.materialCode}`} className="py-2.5 text-sm">
                     <div className="flex items-center justify-between gap-2">
                       <Link to={`/planning/material-requisition-sheet/${m.mrsId}`} className="text-primary">
@@ -223,18 +224,17 @@ export function CompletionDetailPage() {
                     </div>
                     <p className="font-medium">{l.materialCode}</p>
                     <p className="text-xs text-muted tabular-nums">
-                      Requested {l.requested} · issued {l.issued} + {l.additional} · returned {l.returned} · rejected {l.rejected} · scrapped {l.scrapped} {l.uom}
+                      Requested {formatQty(l.requested)} · issued {formatQty(l.issued)} + {formatQty(l.additional)} · returned {formatQty(l.returned)} · rejected {formatQty(l.rejected)} · scrapped {formatQty(l.scrapped)} {l.uom}
                     </p>
                     <p className="tabular-nums">
-                      Net to production <b>{l.onHand}</b>
-                      {Number(l.remainingToIssue) > 0 && <span className="text-xs text-warning"> · {l.remainingToIssue} never issued</span>}
+                      Net to production <b>{formatQty(l.onHand)}</b>
+                      {Number(l.remainingToIssue) > 0 && <span className="text-xs text-warning"> · {formatQty(l.remainingToIssue)} never issued</span>}
                     </p>
                   </li>
-                )),
-              )}
+              ))}
             </ul>
             <table className="hidden w-full text-left text-sm sm:table">
-              <thead className="text-xs text-muted uppercase">
+              <thead className="text-xs text-muted">
                 <tr>
                   <th className="px-2 py-2">MRS</th>
                   <th className="px-2 py-2">Material</th>
@@ -247,11 +247,10 @@ export function CompletionDetailPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {c.materials.flatMap((m) =>
-                  m.lines.map((l, i) => (
+                {shown.map(({ m, l }, i) => (
                     <tr key={`${m.mrsId}-${l.materialCode}`}>
                       <td className="px-2 py-2">
-                        {i === 0 && (
+                        {shown[i - 1]?.m.mrsId !== m.mrsId && (
                           <>
                             <Link to={`/planning/material-requisition-sheet/${m.mrsId}`} className="text-primary hover:underline">
                               {m.mrsNo}
@@ -267,23 +266,24 @@ export function CompletionDetailPage() {
                         <p className="text-xs text-muted">{l.materialDescription}</p>
                       </td>
                       <td className="px-2 py-2 text-right tabular-nums">
-                        {l.requested} <span className="text-xs text-muted">{l.uom}</span>
+                        {formatQty(l.requested)} <span className="text-xs text-muted">{l.uom}</span>
                       </td>
                       <td className="px-2 py-2 text-right tabular-nums">
-                        {l.issued} + {l.additional}
-                        {Number(l.remainingToIssue) > 0 && <p className="text-xs text-warning">{l.remainingToIssue} never issued</p>}
+                        {formatQty(l.issued)} + {formatQty(l.additional)}
+                        {Number(l.remainingToIssue) > 0 && <p className="text-xs text-warning">{formatQty(l.remainingToIssue)} never issued</p>}
                       </td>
-                      <td className="px-2 py-2 text-right tabular-nums">{l.returned}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{l.rejected}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{l.scrapped}</td>
-                      <td className="px-2 py-2 text-right font-medium tabular-nums">{l.onHand}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.returned)}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.rejected)}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{formatQty(l.scrapped)}</td>
+                      <td className="px-2 py-2 text-right font-medium tabular-nums">{formatQty(l.onHand)}</td>
                     </tr>
-                  )),
-                )}
+                ))}
               </tbody>
             </table>
             <p className="mt-2 text-xs text-muted">Net to production = issued + additional − returned − rejected − scrapped. Actual consumption per roll is not recorded yet.</p>
           </div>
+          )}
+          </Paged>
         )}
       </Card>
       {completing && <CompleteDialog check={c} onClose={() => setCompleting(false)} />}

@@ -145,11 +145,76 @@ describe("OQC and shipping labels", () => {
   });
 });
 
+describe("Shipping Label page", () => {
+  const good = { results: [{ index: 0, pass: true }, { index: 1, value: 50 }] };
+  const oqc = async (qty: number) => (await w.insp.post("/qc/oqc", { workOrderId: w.woId, qty }).expect(201)).body.data.id as string;
+  const template = async () => (await w.admin.post("/qc/label-templates", { code: "CTN", name: "Carton", widthMm: 100, heightMm: 75, fields: ["woNo", "qty", "cartonNo"], barcode: "CODE128", barcodeField: "labelNo" }).expect(201)).body.data.id as string;
+  const summary = async (api: Api) => (await api.get("/qc/labels/summary").expect(200)).body.data;
+
+  it("counts lots to label, labels to print and held lots, and filters labels by printed", async () => {
+    const tpl = await template();
+    expect(await summary(w.insp)).toEqual({ ready: 0, toPrint: 0, held: 0, heldLots: [] });
+    const a = await oqc(300);
+    const b = await oqc(200);
+    const c = await oqc(100);
+    await w.insp.post(`/qc/inspections/${a}/check-out`, good).expect(200);
+    await w.insp.post(`/qc/inspections/${b}/check-out`, { results: [{ index: 0, pass: false }, { index: 1, value: 50 }] }).expect(200);
+    let s = await summary(w.insp);
+    expect(s).toMatchObject({ ready: 1, toPrint: 0, held: 2 });
+    expect(s.heldLots.map((l: { id: string; status: string }) => [l.id, l.status]).sort()).toEqual([[b, "PENDING_DISPOSITION"], [c, "IN_INSPECTION"]].sort());
+
+    // Rework is held until it is reinspected; then the reinspection is the held lot.
+    await w.sup.post(`/qc/inspections/${b}/disposition`, { disposition: "REWORK", note: "Sort the rolls" }).expect(200);
+    expect((await summary(w.insp)).heldLots.map((l: { id: string }) => l.id)).toContain(b);
+    const b2 = (await w.insp.post(`/qc/inspections/${b}/reinspect`, {}).expect(201)).body.data.id;
+    s = await summary(w.insp);
+    expect(s.held).toBe(2);
+    expect(s.heldLots.map((l: { id: string }) => l.id).sort()).toEqual([b2, c].sort());
+
+    // Partly labelled still counts as ready; print one, void one, leave one.
+    const ids = (await w.insp.post("/qc/labels", { inspectionId: a, templateId: tpl, totalQty: 300, qtyPerCarton: 100 }).expect(201)).body.data.ids;
+    expect(await summary(w.insp)).toMatchObject({ ready: 0, toPrint: 3 });
+    await w.insp.post("/qc/labels/print", { ids: [ids[0]] }).expect(200);
+    await w.insp.post(`/qc/labels/${ids[1]}/void`, { reason: "Wrong carton" }).expect(200);
+    expect(await summary(w.insp)).toMatchObject({ ready: 1, toPrint: 1 });
+    const list = async (f: string) => (await w.insp.get(`/qc/labels?${f}`).expect(200)).body.data.map((l: { id: string }) => l.id);
+    expect(await list("printed=no")).toEqual([ids[2]]);
+    expect(await list("printed=yes")).toEqual([ids[0]]);
+    expect(await list("status=VOID")).toEqual([ids[1]]);
+    expect(await list("")).toHaveLength(3);
+    await w.insp.get("/qc/labels?printed=maybe").expect(422);
+  });
+
+  it("gives no ready count without permission to make labels, and nothing without label access", async () => {
+    const role = await t.db.role.create({ data: { code: "LABEL_VIEW", name: "Label viewer", permissions: { create: [{ permission: { connect: { key: "qc.label.view" } } }] } } });
+    await t.createUser("viewer", [role.code]);
+    expect(await summary(await t.login("viewer"))).toMatchObject({ ready: null, toPrint: 0, held: 0 });
+    await t.createUser("planner", []);
+    await (await t.login("planner")).get("/qc/labels/summary").expect(403);
+  });
+
+  it("keeps an old partly labelled lot in the list behind more than 50 newer labelled ones", async () => {
+    const tpl = await template();
+    const old = await oqc(100);
+    await w.insp.post(`/qc/inspections/${old}/check-out`, good).expect(200);
+    await w.insp.post("/qc/labels", { inspectionId: old, templateId: tpl, totalQty: 60, qtyPerCarton: 60 }).expect(201);
+    const { id: _id, inspNo: _no, createdAt: _c, updatedAt: _u, checks, ...row } = await t.db.qcInspection.findUniqueOrThrow({ where: { id: old } });
+    const { id: _l, labelNo: _ln, createdAt: _lc, data, ...label } = await t.db.shippingLabel.findFirstOrThrow({ where: { inspectionId: old } });
+    for (let i = 0; i < 51; i++) {
+      const lot = await t.db.qcInspection.create({ data: { ...row, inspNo: `OQC-X-${i}`, checks: checks as object, checkedOutAt: new Date(row.checkedOutAt!.getTime() + (i + 1) * 60_000) } });
+      await t.db.shippingLabel.create({ data: { ...label, labelNo: `LBL-X-${i}`, inspectionId: lot.id, qty: 100, data: data as object } });
+    }
+    const ready = (await w.insp.get("/qc/labels/ready").expect(200)).body.data;
+    expect(ready).toEqual([expect.objectContaining({ id: old, releasedQty: "100", labelledQty: "60", remainingQty: "40", woNo: w.woNo })]);
+    expect((await summary(w.insp)).ready).toBe(1);
+  });
+});
+
 describe("QC masters", () => {
   it("validates templates and keeps defect scope", async () => {
     const bad = await w.admin.post("/qc/inspection-templates", { code: "X", name: "x", type: "OQC", items: [{ label: "Length", kind: "MEASURE" }] }).expect(422);
     expect(bad.body.issues[0].path).toContain("min");
-    await w.admin.post("/qc/defects", { code: "N", name: "n", category: "OTHER", appliesIqc: false, appliesOqc: false }).expect(422);
+    await w.admin.post("/qc/defects", { code: "N", name: "n", category: "OTHER", appliesIqc: false, appliesOqc: false, appliesProduction: false }).expect(422);
     const iqcOnly = (await w.admin.post("/qc/defects", { code: "WET", name: "Wet roll", category: "MATERIAL", appliesOqc: false }).expect(201)).body.data.id;
     const oqcList = (await w.insp.get("/qc/defects?type=OQC").expect(200)).body.data;
     expect(oqcList.find((d: { id: string }) => d.id === iqcOnly)).toBeUndefined();
@@ -157,5 +222,44 @@ describe("QC masters", () => {
     const wrong = await w.insp.post(`/qc/inspections/${lot.id}/check-out`, { results: [{ index: 0, pass: true }, { index: 1, value: 50 }], defects: [{ defectCodeId: iqcOnly, qty: 1 }] }).expect(422);
     expect(wrong.body.issues[0].path).toBe("defects.0.defectCodeId");
     await w.insp.post("/qc/defects", { code: "Z", name: "z", category: "OTHER" }).expect(403);
+  });
+});
+
+describe("label templates", () => {
+  it("keeps fields and barcode to the label type, one default per type, and freezes the look on shipping labels", async () => {
+    const a = w.admin;
+    const machine = { name: "Machine 100 x 50", type: "MACHINE", widthMm: 100, heightMm: 50, fields: ["machineCode", "machineName"], barcode: "QR" };
+    // A machine label can't print shipping fields, must keep a barcode and scans its own code.
+    expect((await a.post("/qc/label-templates", { ...machine, code: "M1", fields: ["machineCode", "lotNo"] }).expect(422)).body.issues[0].path).toBe("fields");
+    await a.post("/qc/label-templates", { ...machine, code: "M1", barcode: "NONE" }).expect(422);
+    await a.post("/qc/label-templates", { ...machine, code: "M1", barcodeField: "machineName" }).expect(422);
+    await a.post("/qc/label-templates", { ...machine, code: "M1", options: { fields: { lotNo: { size: "full" } } } }).expect(422);
+
+    // The first template of a type is its default; choosing another moves it.
+    const m1 = (await a.post("/qc/label-templates", { ...machine, code: "M1" }).expect(201)).body.data;
+    expect(m1).toMatchObject({ isDefault: true, barcodeField: "machineCode" });
+    const m2 = (await a.post("/qc/label-templates", { ...machine, code: "M2", isDefault: true }).expect(201)).body.data;
+    const list = (await a.get("/qc/label-templates?type=MACHINE").expect(200)).body.data;
+    expect(list.map((x: { code: string; isDefault: boolean }) => [x.code, x.isDefault])).toEqual([["M2", true], ["M1", false]]);
+    await a.put(`/qc/label-templates/${m2.id}/status`, { status: "INACTIVE" }).expect(422);
+    await a.patch(`/qc/label-templates/${m2.id}`, { isDefault: false }).expect(422);
+    // The type can't be changed afterwards.
+    await a.patch(`/qc/label-templates/${m1.id}`, { type: "SHIPPING" }).expect(200);
+    expect((await a.get("/qc/label-templates?type=SHIPPING").expect(200)).body.data).toHaveLength(0);
+
+    // Shipping labels come only from shipping templates and keep the look they were made with.
+    const lot = (await w.insp.post("/qc/oqc", { workOrderId: w.woId, qty: 100 }).expect(201)).body.data;
+    const out = await w.insp.post(`/qc/inspections/${lot.id}/check-out`, { results: [{ index: 0, pass: true }, { index: 1, value: 50 }] });
+    expect(out.status).toBe(200);
+    await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: m1.id, totalQty: 100, qtyPerCarton: 50 }).expect(422);
+    const look = { title: "Fragile", footer: null, showLogo: false, showCompany: true, hideEmpty: true, barcodeText: false, fields: { qty: { size: "fullLarge", caption: "Qty" } } };
+    const ship = (await a.post("/qc/label-templates", { code: "S1", name: "Carton", widthMm: 100, heightMm: 75, fields: ["woNo", "artworkRevision", "qty", "cartonNo"], barcode: "CODE128", barcodeField: "labelNo", options: look }).expect(201)).body.data;
+    expect(ship.isDefault).toBe(true);
+    const gen = await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: ship.id, totalQty: 100, qtyPerCarton: 50 });
+    expect(gen.status).toBe(201);
+    const ids = gen.body.data.ids;
+    await a.patch(`/qc/label-templates/${ship.id}`, { options: { ...look, title: "Changed" } }).expect(200);
+    const made = (await w.insp.get(`/qc/labels?ids=${ids.join(",")}`).expect(200)).body.data[0].data;
+    expect(made).toMatchObject({ artworkRevision: "01", options: { title: "Fragile", barcodeText: false, fields: { qty: { size: "fullLarge" } } }, fields: ["woNo", "artworkRevision", "qty", "cartonNo"] });
   });
 });

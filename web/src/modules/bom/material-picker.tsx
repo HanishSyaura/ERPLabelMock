@@ -106,7 +106,7 @@ export function MaterialPicker({
         </div>
       )}
       {open && (
-        <ul id={listId} role="listbox" className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-line bg-surface py-1 shadow-lg">
+        <ul id={listId} role="listbox" className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md edge bg-surface py-1 shadow-lg">
           {results.isPending && (
             <li className="flex items-center gap-2 px-3 py-2 text-sm text-muted">
               <Spinner className="size-4" /> Searching…

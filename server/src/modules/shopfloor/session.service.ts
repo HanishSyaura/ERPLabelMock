@@ -5,6 +5,11 @@ import type { Db, DbOrTx, Tx } from "../../lib/prisma";
 import { D, q, ZERO, type Qty } from "../../lib/qty";
 import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
+import { checkStatedReject, prepareWaste, wasteAudit, type PreparedWaste, type WasteLine } from "./waste";
+import { rejectHold, rejectView } from "./reject-limit";
+import { firstArticleState } from "../qc/process-inspection.service";
+import { closeRequested, cutQueueBlocker, markResumed, markStopped, openInterruptions, retarget } from "./cut-queue.service";
+import { lockedElsewhere, plannedMachines, stepCategoryId } from "./machine-lock";
 import { BLOCKED_MACHINE, checkAddition, processQuantities, recomputeMachine, recomputeProcess, recomputeWorkOrder, setMachineStatus, WORKABLE_WO } from "./state";
 
 /**
@@ -136,12 +141,15 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
 
   const steps = await route(db, wo.id);
   const supported = new Set((await db.machineCategoryProcess.findMany({ where: { categoryId: machine.categoryId } })).map((c) => c.processId));
-  const processNames = new Map((await db.process.findMany({ where: { id: { in: steps.map((s) => s.processId) } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+  const processes = new Map((await db.process.findMany({ where: { id: { in: steps.map((s) => s.processId) } }, select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } })).map((p) => [p.id, p]));
+  const processNames = new Map([...processes.values()].map((p) => [p.id, p.name]));
   const open = steps.filter((s) => s.status !== "COMPLETED");
   if (!open.length && !blockers.length) blockers.push({ code: "WO_ALL_DONE", message: `Every process of ${wo.woNo} is completed.` });
 
   const stepReasons: Blocker[] = [];
   let chosen: WorkOrderProcess | null = null;
+  // The first step that could run here if a machine change were approved.
+  let movable: { woProcessId: string; process: string } | null = null;
   for (const s of open) {
     const name = processNames.get(s.processId) ?? "process";
     if (!supported.has(s.processId)) continue;
@@ -149,6 +157,11 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
     const prev = qty.previous;
     if (prev && prev.status !== "COMPLETED" && !s.allowPartialTransfer) {
       stepReasons.push({ code: "PREVIOUS_NOT_DONE", message: `${processNames.get(prev.processId)} must be completed before ${name} (or a supervisor approves partial transfer).` });
+      continue;
+    }
+    const held = [prev, s].flatMap((x) => (x ? (rejectHold(processNames.get(x.processId) ?? "process", processes.get(x.processId)!, x, wo.quantity) ?? []) : []))[0];
+    if (held) {
+      stepReasons.push(held);
       continue;
     }
     if (qty.outstanding.lessThanOrEqualTo(ZERO) && !prev) {
@@ -173,9 +186,15 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
       stepReasons.push({ code: "ALREADY_RUNNING", message: `${wo.woNo} ${name} is already running on ${running[0]!.machine.code}. Split production is not authorised.` });
       continue;
     }
-    if (s.assignedMachineId && s.assignedMachineId !== machine.id && !s.allowSplit) {
-      const assigned = await db.machine.findUnique({ where: { id: s.assignedMachineId }, select: { code: true } });
-      stepReasons.push({ code: "ASSIGNED_ELSEWHERE", message: `${name} is assigned to machine ${assigned?.code}. Use Change Machine to move it here.` });
+    const locked = await lockedElsewhere(db, wo, s, machine, name);
+    if (locked) {
+      stepReasons.push(locked);
+      movable ??= { woProcessId: s.id, process: name };
+      continue;
+    }
+    const cut = await cutQueueBlocker(db, s.id, machine.id);
+    if (cut) {
+      stepReasons.push({ code: "CUT_QUEUE_WAIT", message: cut });
       continue;
     }
     chosen = s;
@@ -188,7 +207,8 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
   if (!chosen) blockers.push(...stepReasons);
   // Machine / Work Order blockers always win: no step may start while any exist.
   const step = blockers.length ? null : chosen;
-  return { step, blockers, processName: step ? (processNames.get(step.processId) ?? null) : null };
+  const change = !chosen && WORKABLE_WO.has(wo.status) && machine.isActive && !BLOCKED_MACHINE.has(machine.status) ? movable : null;
+  return { step, blockers, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +248,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
     where: { id: step.id },
     data: { assignedMachineId: step.allowSplit ? (step.assignedMachineId ?? machine.id) : machine.id, startedAt: step.startedAt ?? now },
   });
+  await markResumed(tx, step.id, now);
   await recomputeProcess(tx, step.id);
   await recomputeWorkOrder(tx, wo.id);
   await setMachineStatus(tx, machine, "RUNNING", now);
@@ -241,7 +262,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
 // Output
 // ---------------------------------------------------------------------------
 
-async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
+export async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
   const s0 = await tx.productionSession.findUnique({ where: { id: sessionId } });
   if (!s0) throw errors.notFound("Production session");
   const machine = await lockMachine(tx, s0.machineId);
@@ -255,6 +276,12 @@ async function loadRunningSession(tx: Tx, a: Actor, sessionId: string) {
   return { session, machine, step, wo };
 }
 
+/** Reject of a step against its process's limits, after a write. */
+async function rejectAfter(tx: Tx, wo: WorkOrder, woProcessId: string) {
+  const s = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: woProcessId }, include: { process: true } });
+  return rejectView(s.process, s, wo.quantity);
+}
+
 async function addOutput(
   tx: Tx,
   a: Actor,
@@ -262,11 +289,16 @@ async function addOutput(
   kind: string,
   good: Qty,
   reject: Qty,
-  rejectReason: string | null,
+  waste: PreparedWaste[],
   now: Date,
 ) {
-  if (good.isZero() && reject.isZero()) return;
-  await tx.productionOutput.create({
+  if (good.isZero() && !waste.length) return;
+  // A breakdown report is never refused: the machine has to be blocked.
+  if (!good.isZero() && kind !== "BREAKDOWN") {
+    const fa = await firstArticleState(tx, ctx.step, ctx.session.machineId);
+    if (!fa.passed) throw errors.rule("FIRST_ARTICLE_REQUIRED", fa.inspNo ? `First article ${fa.inspNo} failed. ${fa.process} needs a passed first article before good output counts; record setup waste meanwhile.` : `${fa.process} needs a passed first article before good output counts; record setup waste meanwhile.`);
+  }
+  const output = await tx.productionOutput.create({
     data: {
       sessionId: ctx.session.id,
       woProcessId: ctx.session.woProcessId,
@@ -275,29 +307,47 @@ async function addOutput(
       kind,
       goodQty: good,
       rejectQty: reject,
-      rejectReason,
       recordedAt: now,
       deviceId: a.ctx.deviceId,
     },
   });
+  if (waste.length) {
+    await tx.productionWaste.createMany({
+      data: waste.map((l) => ({
+        outputId: output.id,
+        sessionId: ctx.session.id,
+        woProcessId: ctx.session.woProcessId,
+        machineId: ctx.session.machineId,
+        wasteType: l.type,
+        defectCodeId: l.defectCodeId,
+        qty: l.qty,
+        unit: l.unit,
+        rejectQty: l.rejectQty,
+        formula: l.formula,
+        remark: l.remark,
+        recordedAt: now,
+      })),
+    });
+  }
   await tx.productionSession.update({ where: { id: ctx.session.id }, data: { goodQty: { increment: good }, rejectQty: { increment: reject } } });
   await tx.workOrderProcess.update({ where: { id: ctx.step.id }, data: { goodQty: { increment: good }, rejectQty: { increment: reject } } });
 }
 
-export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: { goodQty: string | number; rejectQty: string | number; rejectReason?: string | null }, now: Date) {
+export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: { goodQty: string | number; rejectQty?: string | number; waste: WasteLine[] }, now: Date) {
   const { session, step, wo } = await loadRunningSession(tx, a, sessionId);
   const good = D(input.goodQty);
-  const reject = D(input.rejectQty);
-  if (good.isZero() && reject.isZero()) throw errors.validation([{ path: "goodQty", message: "Enter good or reject quantity" }]);
+  const { lines: waste, reject } = await prepareWaste(tx, wo, input.waste);
+  checkStatedReject(input.rejectQty, reject, wo.uom);
+  if (good.isZero() && !waste.length) throw errors.validation([{ path: "goodQty", message: "Enter the good quantity or the waste" }]);
   const qty = processQuantities(wo, await route(tx, wo.id), step);
   const problem = checkAddition(qty, good, reject);
   if (problem) throw errors.rule("QTY_EXCEEDS_AUTHORIZED", problem);
-  await addOutput(tx, a, { session, step }, "INTERIM", good, reject, input.rejectReason ?? null, now);
+  await addOutput(tx, a, { session, step }, "INTERIM", good, reject, waste, now);
   const after = await tx.productionSession.findUniqueOrThrow({ where: { id: sessionId } });
   await audit(tx, a, "OUTPUT_RECORDED", "production_session", sessionId, `${session.sessionNo} · ${wo.woNo}`, {
-    next: { good: q(good), reject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), rejectReason: input.rejectReason ?? null },
+    next: { good: q(good), reject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), ...(waste.length ? { waste: wasteAudit(waste) } : {}) },
   });
-  return { sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty) };
+  return { addedReject: q(reject), sessionGood: q(after.goodQty), sessionReject: q(after.rejectQty), rejectLimit: await rejectAfter(tx, wo, step.id) };
 }
 
 // ---------------------------------------------------------------------------
@@ -306,10 +356,14 @@ export async function recordOutput(tx: Tx, a: Actor, sessionId: string, input: {
 
 export interface CheckOutInput {
   totalGood: string | number;
-  totalReject: string | number;
+  /** Waste since the last recorded output; added to the session's reject. */
+  waste: WasteLine[];
+  /** Optional cross-check: recorded reject + this waste. */
+  totalReject?: string | number;
+  /** Recorded good the operator's screen showed; refused when it was corrected since. */
+  recordedGood?: string | number;
   type: CheckOutType;
   remarks?: string | null;
-  rejectReason?: string | null;
   toMachineId?: string | null;
   changeReason?: string | null;
   breakdownReason?: string | null;
@@ -318,12 +372,16 @@ export interface CheckOutInput {
 export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: CheckOutInput, now: Date) {
   const { session, machine, step, wo } = await loadRunningSession(tx, a, sessionId);
   const totalGood = D(input.totalGood);
-  const totalReject = D(input.totalReject);
+  if (input.recordedGood !== undefined && !D(input.recordedGood).equals(D(session.goodQty))) {
+    throw errors.rule("RECORDED_OUTPUT_CHANGED", `The recorded good output of this session changed from ${q(input.recordedGood)} to ${q(session.goodQty)} while this screen was open. Go back, open it again and check the total.`);
+  }
   const addGood = totalGood.minus(D(session.goodQty));
-  const addReject = totalReject.minus(D(session.rejectQty));
-  if (addGood.isNegative() || addReject.isNegative()) {
+  if (addGood.isNegative() || (input.totalReject !== undefined && D(input.totalReject).lessThan(D(session.rejectQty)))) {
     throw errors.rule("OUTPUT_BELOW_RECORDED", `This session already recorded ${q(session.goodQty)} good and ${q(session.rejectQty)} reject. Totals can't be lower; a supervisor corrects recorded output.`);
   }
+  const { lines: waste, reject: addReject } = await prepareWaste(tx, wo, input.waste);
+  if (input.totalReject !== undefined) checkStatedReject(q(D(input.totalReject).minus(D(session.rejectQty))), addReject, wo.uom);
+  const totalReject = D(session.rejectQty).plus(addReject);
   const steps = await route(tx, wo.id);
   const qty = processQuantities(wo, steps, step);
   const problem = checkAddition(qty, addGood, addReject);
@@ -342,11 +400,17 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   }
   if (input.type === "MACHINE_BREAKDOWN" && !input.breakdownReason) throw errors.validation([{ path: "breakdownReason", message: "Choose the breakdown reason" }]);
 
-  await addOutput(tx, a, { session, step }, input.type === "MACHINE_BREAKDOWN" ? "BREAKDOWN" : "CHECKOUT", addGood, addReject, input.rejectReason ?? null, now);
+  // Read while the session still runs: is a cut queue asking for this stop?
+  const cut = (await openInterruptions(tx, { sessionId: session.id })).find((i) => i.status === "REQUESTED");
+
+  await addOutput(tx, a, { session, step }, input.type === "MACHINE_BREAKDOWN" ? "BREAKDOWN" : "CHECKOUT", addGood, addReject, waste, now);
   const closed = await tx.productionSession.update({
     where: { id: session.id },
     data: { status: SESSION_STATUS_FOR[input.type], checkOutType: input.type, checkOutAt: now, remarks: input.remarks?.trim() || null, checkOutDeviceId: a.ctx.deviceId, checkOutById: a.user.id },
   });
+
+  // A stop can't outlive its session.
+  await tx.machineDowntime.updateMany({ where: { sessionId: session.id, endedAt: null }, data: { endedAt: now, endedById: a.user.id, endedByCheckOut: true } });
 
   if (input.type === "COMPLETED") {
     await tx.workOrderProcess.update({ where: { id: step.id }, data: { status: "COMPLETED", completedAt: now, completedById: a.user.id, completionNote: input.remarks?.trim() || null } });
@@ -364,6 +428,16 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   if (input.type === "MACHINE_CHANGE") {
     change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: input.toMachineId!, reason: input.changeReason!, fromSessionId: session.id }, now);
   }
+  if (cut && input.type !== "COMPLETED" && input.type !== "MACHINE_CHANGE") {
+    // The rest of the step now waits to continue, here or on the machine the planner chose.
+    const move = cut.action === "MOVE" && (await canMoveTo(tx, step.id, cut.resumeMachineId));
+    await markStopped(tx, cut.id, move ? cut.resumeMachineId : machine.id, now);
+    if (move) {
+      const reason = `Cut queue by ${cut.urgentWoProcess.workOrder.woNo}${cut.reason ? `: ${cut.reason}` : ""}`.slice(0, 500);
+      change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: cut.resumeMachineId, reason, fromSessionId: session.id, approvedById: cut.moveApproved ? cut.requestedById : null }, now);
+    }
+  }
+  await closeRequested(tx, session.id, now);
   await recomputeWorkOrder(tx, wo.id);
 
   const after = processQuantities(wo, await route(tx, wo.id), await tx.workOrderProcess.findUniqueOrThrow({ where: { id: step.id } }));
@@ -377,8 +451,10 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
       sessionReject: q(totalReject),
       processGood: q(after.good),
       outstanding: q(after.outstanding),
+      ...(waste.length ? { waste: wasteAudit(waste) } : {}),
       ...(breakdownNo ? { breakdownNo } : {}),
       ...(change ? { machineChange: change.status } : {}),
+      ...(cut ? { cutQueueBy: cut.urgentWoProcess.workOrder.woNo } : {}),
     },
     remarks: input.remarks ?? null,
   });
@@ -391,6 +467,7 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
     outstanding: q(after.outstanding),
     breakdownNo,
     machineChange: change,
+    rejectLimit: await rejectAfter(tx, wo, step.id),
   };
 }
 
@@ -437,7 +514,7 @@ export async function reportBreakdown(
   tx: Tx,
   a: Actor,
   machineId: string,
-  input: { reason: string; remarks?: string | null; totalGood?: string | number; totalReject?: string | number },
+  input: { reason: string; remarks?: string | null; totalGood?: string | number; totalReject?: string | number; recordedGood?: string | number; waste: WasteLine[] },
   now: Date,
 ) {
   const machine = await lockMachine(tx, machineId);
@@ -451,7 +528,9 @@ export async function reportBreakdown(
       {
         type: "MACHINE_BREAKDOWN",
         totalGood: input.totalGood ?? q(running.goodQty),
-        totalReject: input.totalReject ?? q(running.rejectQty),
+        totalReject: input.totalReject,
+        recordedGood: input.recordedGood,
+        waste: input.waste,
         breakdownReason: input.reason,
         remarks: input.remarks ?? null,
       },
@@ -459,19 +538,39 @@ export async function reportBreakdown(
     );
     return { breakdownNo: result.breakdownNo!, sessionNo: result.sessionNo, outstanding: result.outstanding };
   }
+  if (input.waste.length || Number(input.totalReject ?? 0) > 0) throw errors.rule("NO_RUNNING_SESSION", `Nothing is running on ${machine.code}, so there is no Job Order to record waste on.`);
   const breakdownNo = await createBreakdown(tx, a, machine, { sessionId: null, workOrderId: null, woProcessId: null, reason: input.reason, remarks: input.remarks ?? null, lastConfirmedGood: null }, now);
   return { breakdownNo, sessionNo: null, outstanding: null };
 }
 
-export async function startMaintenance(tx: Tx, a: Actor, breakdownId: string, note: string | null, now: Date) {
+const checkEstimate = (at: Date | null | undefined, now: Date) => {
+  if (at && at <= now) throw errors.validation([{ path: "expectedReadyAt", message: "Enter a time from now on" }]);
+};
+
+/** When maintenance expects the machine back (null = not known). Auto schedule plans on it from then. */
+export async function setExpectedReady(tx: Tx, a: Actor, breakdownId: string, expectedReadyAt: Date | null, now: Date) {
+  checkEstimate(expectedReadyAt, now);
+  const b0 = await tx.machineBreakdown.findUnique({ where: { id: breakdownId } });
+  if (!b0) throw errors.notFound("Breakdown");
+  const machine = await lockMachine(tx, b0.machineId);
+  const b = await tx.machineBreakdown.findUniqueOrThrow({ where: { id: breakdownId } });
+  if (b.status === "RESOLVED") throw errors.rule("BREAKDOWN_RESOLVED", "This breakdown is already resolved.");
+  await tx.machineBreakdown.update({ where: { id: b.id }, data: { expectedReadyAt } });
+  await audit(tx, a, "BREAKDOWN_ESTIMATE_SET", "machine", machine.id, `${b.breakdownNo} · ${machine.code}`, { previous: { expectedReadyAt: b.expectedReadyAt }, next: { expectedReadyAt } });
+  return { expectedReadyAt };
+}
+
+/** expectedReadyAt not given = keep the time entered before. */
+export async function startMaintenance(tx: Tx, a: Actor, breakdownId: string, note: string | null, now: Date, expectedReadyAt?: Date | null) {
+  checkEstimate(expectedReadyAt, now);
   const b0 = await tx.machineBreakdown.findUnique({ where: { id: breakdownId } });
   if (!b0) throw errors.notFound("Breakdown");
   const machine = await lockMachine(tx, b0.machineId);
   const b = await tx.machineBreakdown.findUniqueOrThrow({ where: { id: breakdownId } });
   if (b.status !== "OPEN") throw errors.rule("BREAKDOWN_NOT_OPEN", "Maintenance has already started or the breakdown is resolved.");
-  await tx.machineBreakdown.update({ where: { id: b.id }, data: { status: "UNDER_MAINTENANCE", maintenanceNote: note, maintenanceStartedAt: now, maintenanceById: a.user.id } });
+  await tx.machineBreakdown.update({ where: { id: b.id }, data: { status: "UNDER_MAINTENANCE", maintenanceNote: note, maintenanceStartedAt: now, maintenanceById: a.user.id, ...(expectedReadyAt ? { expectedReadyAt } : {}) } });
   await setMachineStatus(tx, machine, "MAINTENANCE", now);
-  await audit(tx, a, "MAINTENANCE_STARTED", "machine", machine.id, `${b.breakdownNo} · ${machine.code}`, { previous: { status: machine.status }, next: { status: "MAINTENANCE" }, remarks: note });
+  await audit(tx, a, "MAINTENANCE_STARTED", "machine", machine.id, `${b.breakdownNo} · ${machine.code}`, { previous: { status: machine.status }, next: { status: "MAINTENANCE", ...(expectedReadyAt ? { expectedReadyAt } : {}) }, remarks: note });
   return { status: "UNDER_MAINTENANCE" };
 }
 
@@ -530,8 +629,10 @@ export async function setManualStatus(tx: Tx, a: Actor, machineId: string, input
 
 /** Machines that could take over a route step, with why not when they can't. */
 export async function alternativeMachines(db: DbOrTx, woProcessId: string) {
-  const step = await db.workOrderProcess.findUnique({ where: { id: woProcessId } });
+  const step = await db.workOrderProcess.findUnique({ where: { id: woProcessId }, include: { workOrder: { select: { pjoId: true } } } });
   if (!step) throw errors.notFound("Job Order process");
+  const planned = step.assignedMachineId ? [] : ((await plannedMachines(db, [step.id])).get(step.id) ?? []);
+  const categoryId = await stepCategoryId(db, step.workOrder.pjoId, step);
   const machines = await db.machine.findMany({
     where: { isActive: true, category: { status: "ACTIVE", processes: { some: { processId: step.processId } } } },
     include: { category: { select: { code: true, name: true } } },
@@ -539,7 +640,7 @@ export async function alternativeMachines(db: DbOrTx, woProcessId: string) {
   });
   const running = await db.productionSession.findMany({ where: { machineId: { in: machines.map((m) => m.id) }, status: "RUNNING" }, include: { workOrder: { select: { woNo: true } } } });
   return machines
-    .filter((m) => m.id !== step.assignedMachineId)
+    .filter((m) => m.id !== step.assignedMachineId && !planned.some((p) => p.id === m.id))
     .map((m) => {
       const busy = running.find((r) => r.machineId === m.id);
       const blocked = BLOCKED_MACHINE.has(m.status);
@@ -550,12 +651,26 @@ export async function alternativeMachines(db: DbOrTx, woProcessId: string) {
         category: m.category,
         status: m.status,
         available: !blocked,
-        note: blocked ? `Under ${m.status.toLowerCase()}` : busy ? `Running ${busy.workOrder.woNo} now (can take over after it checks out)` : null,
+        note: [blocked ? `Under ${m.status.toLowerCase()}` : busy ? `Running ${busy.workOrder.woNo} now (can take over after it checks out)` : null, categoryId && m.categoryId !== categoryId ? "Not the Master Card's machine category" : null].filter(Boolean).join(". ") || null,
       };
     });
 }
 
-async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; fromSessionId: string | null }, now: Date) {
+/** The target of a cut-queue move may have broken down meanwhile; the Check Out must still work. */
+async function canMoveTo(tx: Tx, woProcessId: string, toMachineId: string) {
+  const step = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: woProcessId } });
+  const to = await tx.machine.findUniqueOrThrow({ where: { id: toMachineId } });
+  return (
+    to.isActive &&
+    !BLOCKED_MACHINE.has(to.status) &&
+    to.id !== step.assignedMachineId &&
+    (await tx.machineCategoryProcess.count({ where: { categoryId: to.categoryId, processId: step.processId } })) > 0 &&
+    (await tx.machineChange.count({ where: { woProcessId, status: "PENDING" } })) === 0
+  );
+}
+
+/** approvedById: an authorised person approved the move already (by applying the cut queue). */
+async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; fromSessionId: string | null; approvedById?: string | null }, now: Date) {
   const step = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: input.woProcessId }, include: { workOrder: true, process: true } });
   const to = await tx.machine.findUnique({ where: { id: input.toMachineId } });
   if (!to || !to.isActive) throw errors.validation([{ path: "toMachineId", message: "Choose an active machine" }]);
@@ -565,12 +680,14 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
   if (!supports) throw errors.rule("PROCESS_NOT_SUPPORTED", `Machine ${to.code} can't do ${step.process.name}.`);
   if (await tx.machineChange.count({ where: { woProcessId: step.id, status: "PENDING" } })) throw errors.rule("CHANGE_PENDING", "A machine change for this process is already waiting for approval.");
 
-  const from = step.assignedMachineId;
+  // Not started yet: it moves away from the machine in the plan.
+  const from = step.assignedMachineId ?? (await plannedMachines(tx, [step.id])).get(step.id)?.find((m) => m.id !== to.id)?.id ?? null;
   const prev = from
     ? await tx.productionOutput.aggregate({ where: { woProcessId: step.id, machineId: from }, _sum: { goodQty: true, rejectQty: true } })
     : { _sum: { goodQty: null, rejectQty: null } };
   const qty = processQuantities(step.workOrder, await route(tx, step.workOrderId), step);
-  const approve = a.user.permissions.has("shopfloor.machine.change.approve");
+  const approver = input.approvedById ?? (a.user.permissions.has("shopfloor.machine.change.approve") ? a.user.id : null);
+  const approve = approver !== null;
   const change = await tx.machineChange.create({
     data: {
       workOrderId: step.workOrderId,
@@ -585,7 +702,7 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
       status: approve ? "APPROVED" : "PENDING",
       requestedById: a.user.id,
       requestedAt: now,
-      ...(approve ? { decidedById: a.user.id, decidedAt: now, decisionNote: "Applied by an authorised requester" } : {}),
+      ...(approve ? { decidedById: approver, decidedAt: now, decisionNote: input.approvedById ? "Approved with the cut queue" : "Applied by an authorised requester" } : {}),
     },
   });
   if (approve) await applyMachineChange(tx, step.id, from, to.id, now);
@@ -600,6 +717,7 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
 
 async function applyMachineChange(tx: Tx, woProcessId: string, fromMachineId: string | null, toMachineId: string, now: Date) {
   await tx.workOrderProcess.update({ where: { id: woProcessId }, data: { assignedMachineId: toMachineId } });
+  await retarget(tx, woProcessId, toMachineId);
   if (fromMachineId) await recomputeMachine(tx, fromMachineId, now);
   await recomputeMachine(tx, toMachineId, now);
 }
@@ -626,6 +744,8 @@ export async function decideMachineChange(tx: Tx, a: Actor, changeId: string, in
     const to = await tx.machine.findUniqueOrThrow({ where: { id: c.toMachineId } });
     if (!to.isActive || BLOCKED_MACHINE.has(to.status)) throw errors.rule("MACHINE_BLOCKED", `Machine ${to.code} is not available now (${to.status.toLowerCase()}). Reject this request and choose another machine.`);
     await applyMachineChange(tx, step.id, step.assignedMachineId, to.id, now);
+  } else if (step.assignedMachineId) {
+    await retarget(tx, step.id, step.assignedMachineId);
   }
   await tx.machineChange.update({ where: { id: c.id }, data: { status: input.approve ? "APPROVED" : "REJECTED", decidedById: a.user.id, decidedAt: now, decisionNote: input.note } });
   const wo = await tx.workOrder.findUniqueOrThrow({ where: { id: c.workOrderId } });

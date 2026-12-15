@@ -2,13 +2,17 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
+import { errors } from "../../lib/errors";
+import { isQtyInput } from "../../lib/qty";
 import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import type { Actor } from "./bom.service";
+import { conversionQuery } from "./conversion";
 import { fileView } from "./files.routes";
 import * as svc from "./product.service";
-import { UOM_CODES } from "./uom";
+import { uomCode } from "./uom";
+import { checkUoms } from "../masterdata/references.routes";
 
 const text = (max: number) =>
   z
@@ -72,7 +76,7 @@ export function productRoutes(deps: Deps) {
         take: f.pageSize,
         include: {
           bom: { select: { fatherCode: true, labelDescription: true, currentArtworkRevNo: true, artworkRevisions: { orderBy: { revisionNo: "desc" }, take: 1, select: { file: true } } } },
-          cards: { where: { status: { in: ["DRAFT", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
+          cards: { where: { status: { in: ["DRAFT", "SAMPLE", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
           part: { select: { id: true, nmiNo: true } },
         },
       }),
@@ -102,7 +106,7 @@ export function productRoutes(deps: Deps) {
     );
   });
 
-  /** Active Father Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
+  /** Active Parent Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
   r.get("/available-father-codes", requireAnyPermission("bom.product.manage", "bom.material.manage"), async (req, res) => {
     const f = query(req, z.object({ q: z.string().trim().max(60).optional() }));
     const rows = await db.bom.findMany({
@@ -125,6 +129,20 @@ export function productRoutes(deps: Deps) {
     res.json(ok(rows.map((x) => ({ id: x.id.toString(), occurredAt: x.occurredAt, userName: x.userName, action: x.action, previous: x.previous, next: x.next, remarks: x.remarks }))));
   });
 
+  r.put("/:id/require-approval", requirePermission("bom.mastercard.release"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const rules = body(req, z.object({ requireApproval: z.boolean().optional(), requireSample: z.boolean().optional() }));
+    await db.$transaction((tx) => svc.setReleaseRules(tx, actor(req), id, rules));
+    res.json(ok(rules));
+  });
+  /** Artwork revisions a proof can be sent for. */
+  r.get("/:id/artwork-revisions", requirePermission("bom.view"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const p = await db.product.findUnique({ where: { id }, select: { customerName: true, bom: { select: { artworkRevisions: { orderBy: { revisionNo: "desc" }, select: { id: true, revisionNo: true, labelDescription: true } } } } } });
+    if (!p) throw errors.notFound("Product");
+    res.json(ok({ customerName: p.customerName, revisions: p.bom.artworkRevisions }));
+  });
+
   // Create / edit / status of the finished-good part: Part Master (/materials).
 
   r.post("/:id/cards", requirePermission("bom.product.manage"), async (req, res) => {
@@ -137,6 +155,27 @@ export function productRoutes(deps: Deps) {
     const input = body(req, z.object({ spec: svc.specSchema.optional(), routineId: z.uuid().nullable().optional(), changeNote: patchText(500), refreshRevisions: z.boolean().optional() }));
     await db.$transaction((tx) => svc.updateDraft(tx, actor(req), id, cardId, input));
     res.json(ok({ saved: true }));
+  });
+  /** A quantity in labels, metres, m², rolls and kg, from this revision's data. */
+  r.get("/:id/cards/:cardId/conversion", requirePermission("bom.view"), async (req, res) => {
+    const { id, cardId } = params(req, cardParams);
+    const f = query(req, conversionQuery);
+    if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
+    res.json(ok(await svc.cardConversion(db, cardId, f)));
+  });
+  /** Material for a quantity: net + setup + running waste per Component Code, from this revision's data. */
+  r.get("/:id/cards/:cardId/material-requirement", requirePermission("bom.view"), async (req, res) => {
+    const { id, cardId } = params(req, cardParams);
+    const f = query(
+      req,
+      z.object({
+        qty: z.string().trim().refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)"),
+        uom: uomCode.default("PCS"),
+      }),
+    );
+    await checkUoms(db, [{ path: "uom", uom: f.uom }], { allowInactive: true });
+    if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
+    res.json(ok(await svc.cardRequirement(db, cardId, f)));
   });
   r.post("/:id/cards/:cardId/release", requirePermission("bom.mastercard.release"), async (req, res) => {
     const { id, cardId } = params(req, cardParams);

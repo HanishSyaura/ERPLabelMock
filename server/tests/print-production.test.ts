@@ -1,0 +1,293 @@
+import sharp from "sharp";
+import { beforeEach, describe, expect, it } from "vitest";
+import { addDays, dayKey } from "../src/lib/day";
+import { setupDb } from "./db-helpers";
+
+/** Customer approval and card colours, set-up sheets, shift handover, rolls, tool life, hours-based maintenance, OEE and ink formulas. */
+const t = setupDb();
+type Api = Awaited<ReturnType<typeof t.login>>;
+let n = 0;
+const txn = () => `print-txn-${Date.now()}-${++n}`;
+const HOUR = 3_600_000;
+const SPEC = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3" };
+
+let admin: Api, op: Api;
+let print: string, slit: string, press: string, slitter: string, wo: string, bomId: string, ink: string, medium: string, productId: string;
+
+const colour = async (code: string) => (await admin.post("/colour-standards", { code, name: code, labL: 55, labA: -37, labB: -50, tolerance: 2, illuminant: "D50", observer: "2" }).expect(201)).body.data.id as string;
+
+beforeEach(async () => {
+  await t.createAdmin();
+  admin = await t.login("admin");
+  const opUser = await t.createUser("op1", ["PRODUCTION_OPERATOR"]);
+  op = await t.login("op1");
+  const make = async (code: string, name: string, machine: string) => {
+    const process = (await admin.post("/planning/processes", { code, name }).expect(201)).body.data.id;
+    const cat = (await admin.post("/planning/machine-categories", { code, name, processIds: [process] }).expect(201)).body.data.id;
+    await admin.put(`/planning/machine-categories/${cat}/operators`, { userIds: [opUser.id] }).expect(200);
+    return [process, (await admin.post("/planning/machines", { code: machine, name: machine, categoryId: cat }).expect(201)).body.data.id] as [string, string];
+  };
+  [print, press] = await make("PRINT", "Printing", "FX-01");
+  [slit, slitter] = await make("SLIT", "Slitting", "SL-01");
+  const stock = (await admin.post("/materials", { code: "PP330", description: "PP white", uom: "M2" }).expect(201)).body.data.id;
+  ink = (await admin.post("/materials", { code: "INK-C", description: "Cyan base", uom: "KG" }).expect(201)).body.data.id;
+  medium = (await admin.post("/materials", { code: "INK-M", description: "Medium", uom: "KG" }).expect(201)).body.data.id;
+  const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
+  const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
+  bomId = (await admin.post("/boms", { fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
+  await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock, quantity: 10 }] }).expect(201);
+  productId = (await admin.post("/materials", { code: "FG-1", description: "Juice label", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
+});
+
+const draft = async (spec: object = {}) => {
+  const id = (await admin.post(`/products/${productId}/cards`).expect(201)).body.data.id as string;
+  await admin.patch(`/products/${productId}/cards/${id}`, { spec: { ...SPEC, ...spec } }).expect(200);
+  return id;
+};
+const release = (id: string) => admin.post(`/products/${productId}/cards/${id}/release`);
+const product = async () => (await admin.get(`/products/${productId}`).expect(200)).body.data;
+const job = async (processIds = [print, slit]) => {
+  if (!(await product()).released) await release(await draft()).expect(200);
+  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
+  await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
+  wo = (await admin.post("/planning/work-orders", { pjoId: pjo, quantity: 1000, processIds }).expect(201)).body.data.id;
+  await admin.post(`/planning/work-orders/${wo}/release`).expect(200);
+};
+const start = async (machineId = press) => (await op.post("/shopfloor/check-in", { machineId, workOrderId: wo, clientTxnId: txn() }).expect(201)).body.data.sessionId as string;
+const output = (s: string, goodQty: number, reject = 0) => op.post(`/shopfloor/sessions/${s}/outputs`, { goodQty, waste: reject ? [{ type: "SETUP", qty: reject, unit: "PCS" }] : [], clientTxnId: txn() }).expect(201);
+const checkOut = (s: string, totalGood: number, type = "PARTIAL") => op.post(`/shopfloor/sessions/${s}/check-out`, { type, totalGood, waste: [], remarks: "Note", clientTxnId: txn() }).expect(200);
+
+describe("colours on the Master Card", () => {
+  it("follow the standard while a draft and freeze its revision at release", async () => {
+    const cyan = await colour("CY");
+    const revise = (labL: number) => admin.post(`/colour-standards/${cyan}/revisions`, { labL, labA: -37, labB: -50, tolerance: 2, illuminant: "D50", observer: "2", changeNote: "New drawdown", expectedRevision: labL === 56 ? 1 : 2 }).expect(201);
+    const card = await draft({ colourSpec: [{ name: "Cyan", standardId: cyan, anilox: "400 lpi" }, { name: "Varnish" }] });
+    await revise(56);
+    expect((await product()).draft.colours).toEqual([expect.objectContaining({ name: "Cyan", anilox: "400 lpi", standard: expect.objectContaining({ code: "CY", revisionNo: 2, current: true }) }), expect.objectContaining({ name: "Varnish", standard: null })]);
+    await release(card).expect(200);
+    await revise(57);
+    expect((await product()).released.colours[0].standard).toMatchObject({ revisionNo: 2, current: false });
+    // The next draft is back on the current revision.
+    await admin.post(`/products/${productId}/cards`).expect(201);
+    expect((await product()).draft.colours[0].standard).toMatchObject({ revisionNo: 3, current: true });
+  });
+
+  it("refuse an unknown or retired standard", async () => {
+    const cyan = await colour("CY");
+    const id = await draft({ colourSpec: [{ name: "Cyan", standardId: cyan }] });
+    await admin.put(`/colour-standards/${cyan}/status`, { status: "INACTIVE", reason: "Replaced" }).expect(200);
+    expect((await release(id).expect(422)).body.problems.join()).toContain("CY is not in use");
+    expect((await admin.patch(`/products/${productId}/cards/${id}`, { spec: { ...SPEC, colourSpec: [{ name: "Cyan", standardId: cyan }] } }).expect(422)).body.issues[0].path).toBe("spec.colourSpec.0.standardId");
+  });
+});
+
+describe("customer approval", () => {
+  const send = (body: object) => admin.post("/approvals", { productId, customerName: "ACME", ...body });
+  const decide = (id: string, body: object = {}) => admin.post(`/approvals/${id}/decision`, { decision: "APPROVED", decidedBy: "Aina", decidedOn: dayKey(t.clock.now()), ...body });
+
+  it("shows the gaps and blocks the release only when the label needs it", async () => {
+    const cyan = await colour("CY");
+    const id = await draft({ colourSpec: [{ name: "Cyan", standardId: cyan }] });
+    let d = (await product()).draft;
+    expect(d.approvalGaps).toHaveLength(2);
+    expect(d.releaseProblems).toEqual([]);
+    await admin.put(`/products/${productId}/require-approval`, { requireApproval: true }).expect(200);
+    await op.put(`/products/${productId}/require-approval`, { requireApproval: false }).expect(403);
+    expect((await release(id).expect(422)).body.problems).toHaveLength(2);
+
+    const art = (await admin.get(`/products/${productId}/artwork-revisions`).expect(200)).body.data.revisions[0].id;
+    const proof = (await send({ kind: "PHYSICAL_PROOF", artworkRevisionId: art }).expect(201)).body.data;
+    expect((await send({ kind: "PHYSICAL_PROOF", artworkRevisionId: art }).expect(422)).body.code).toBe("ALREADY_SENT");
+    const shade = (await send({ kind: "COLOUR", colourStandardId: cyan }).expect(201)).body.data;
+    expect((await admin.get("/dashboard/notifications").expect(200)).body.data.find((x: { type: string }) => x.type === "Customer approval").record).toBe("2 approvals");
+    expect((await decide(proof.id, { decision: "REJECTED" }).expect(422)).body.issues[0].path).toBe("note");
+    expect((await decide(proof.id, { decidedOn: addDays(dayKey(t.clock.now()), 1) }).expect(422)).body.issues[0].path).toBe("decidedOn");
+    await decide(proof.id).expect(200);
+    expect((await decide(proof.id).expect(422)).body.code).toBe("APPROVAL_DECIDED");
+    await decide(shade.id, { decision: "REJECTED", note: "Too dark" }).expect(200);
+    d = (await product()).draft;
+    expect(d.releaseProblems).toEqual([expect.stringContaining("rejected by the customer")]);
+    // A new answer replaces the old one, also when both are typed in at the same moment later.
+    t.clock.advance(1000);
+    await decide((await send({ kind: "COLOUR", colourStandardId: cyan }).expect(201)).body.data.id).expect(200);
+    await release(id).expect(200);
+  });
+
+  it("belongs to one revision: a new colour revision needs a new approval", async () => {
+    const cyan = await colour("CY");
+    await decide((await send({ kind: "COLOUR", colourStandardId: cyan }).expect(201)).body.data.id).expect(200);
+    await draft({ colourSpec: [{ name: "Cyan", standardId: cyan }] });
+    expect((await product()).draft.colours[0].approval.state).toBe("APPROVED");
+    await admin.post(`/colour-standards/${cyan}/revisions`, { labL: 60, labA: -37, labB: -50, tolerance: 2, illuminant: "D50", observer: "2", changeNote: "Lighter", expectedRevision: 1 }).expect(201);
+    expect((await product()).draft.colours[0].approval.state).toBe("NONE");
+    await op.post("/approvals", { productId, kind: "COLOUR", colourStandardId: cyan, customerName: "ACME" }).expect(403);
+  });
+});
+
+describe("set-up sheet", () => {
+  it("records settings on a running job and shows those of the last good set-up", async () => {
+    const items = [{ label: "Web tension", kind: "MEASURE", unit: "N", required: true }, { label: "Impression", kind: "MEASURE", min: 1, max: 2, required: true }, { label: "Plates clean", kind: "PASS_FAIL", required: false }];
+    // An inspection must judge a measurement; a set-up sheet may just record it.
+    await admin.post("/qc/inspection-templates", { code: "IP", name: "X", type: "IPQC", items }).expect(422);
+    const tpl = (await admin.post("/qc/inspection-templates", { code: "SU", name: "Press set-up", type: "SETUP", items }).expect(201)).body.data.id;
+    await job([print]);
+    let s = await start();
+    expect((await op.post(`/shopfloor/sessions/${s}/setup`, { results: [], clientTxnId: txn() }).expect(422)).body.code).toBe("NO_SETUP_SHEET");
+    await admin.patch(`/planning/processes/${print}`, { setupTemplateId: tpl }).expect(200);
+    const dash = async () => (await op.get(`/shopfloor/machines/${press}/dashboard`).expect(200)).body.data.current.setup;
+    expect(await dash()).toEqual({ template: "Press set-up", recorded: false });
+    expect((await op.post(`/shopfloor/sessions/${s}/setup`, { results: [{ index: 1, value: 1.5 }], clientTxnId: txn() }).expect(422)).body.issues[0].path).toBe("results.0");
+    const save = (tension: number, impression: number) => op.post(`/shopfloor/sessions/${s}/setup`, { results: [{ index: 0, value: tension }, { index: 1, value: impression }], clientTxnId: txn() }).expect(201);
+    expect((await save(80, 3)).body.data.ok).toBe(false);
+    expect((await save(80, 1.5)).body.data.ok).toBe(true);
+    expect((await dash()).recorded).toBe(true);
+    await output(s, 10); // never blocks output
+    await checkOut(s, 10);
+    s = await start();
+    const state = (await op.get(`/shopfloor/sessions/${s}/setup`).expect(200)).body.data;
+    expect(state.last).toBeNull();
+    expect(state.before.checks.map((c: { value: number | null }) => c.value)).toEqual([80, 1.5, null]);
+    expect((await admin.get(`/shopfloor/work-orders/${wo}/setups`).expect(200)).body.data).toHaveLength(2);
+    await expect(t.db.setupRecord.deleteMany({})).rejects.toThrow();
+  });
+
+  it("only takes a set-up sheet as the template of a process", async () => {
+    const tpl = (await admin.post("/qc/inspection-templates", { code: "IP", name: "X", type: "IPQC", items: [{ label: "A", kind: "PASS_FAIL", required: true }] }).expect(201)).body.data.id;
+    expect((await admin.patch(`/planning/processes/${print}`, { setupTemplateId: tpl }).expect(422)).body.issues[0].path).toBe("setupTemplateId");
+  });
+});
+
+describe("shift handover", () => {
+  it("keeps the floor as it was and is received by somebody else, once", async () => {
+    await job([print]);
+    await start();
+    const shiftId = (await admin.post("/planning/shifts", { code: "D", name: "Day", startTime: "08:00", endTime: "20:00", weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201)).body.data.id;
+    await t.createUser("sup", ["PRODUCTION_SUPERVISOR"]);
+    const sup = await t.login("sup");
+    const id = (await admin.post("/shopfloor/handovers", { day: dayKey(t.clock.now()), shiftId, notes: "Watch the tension" }).expect(201)).body.data.id;
+    expect((await sup.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "Shift handover")).toBe(true);
+    const [row] = (await sup.get("/shopfloor/handovers?open=1").expect(200)).body.data;
+    expect(row).toMatchObject({ notes: "Watch the tension", mine: false, floor: { running: [{ machine: "FX-01", process: "Printing" }], down: [] } });
+    expect((await admin.post(`/shopfloor/handovers/${id}/receive`, {}).expect(422)).body.code).toBe("OWN_HANDOVER");
+    await sup.post(`/shopfloor/handovers/${id}/receive`, { note: "Ok" }).expect(200);
+    expect((await sup.post(`/shopfloor/handovers/${id}/receive`, {}).expect(422)).body.code).toBe("HANDOVER_RECEIVED");
+    expect((await sup.get("/shopfloor/handovers?open=1").expect(200)).body.data).toHaveLength(0);
+    await op.get("/shopfloor/handovers").expect(403);
+  });
+});
+
+describe("rolls", () => {
+  const register = (body: object) => admin.post("/rolls", { clientTxnId: txn(), ...body });
+  it("name recorded output only, and follow it through split and join", async () => {
+    await job();
+    const s = await start();
+    await output(s, 500);
+    const step = (await admin.get(`/rolls/job/${wo}`).expect(200)).body.data.steps[0];
+    expect(step).toMatchObject({ process: "Printing", good: "500", unassigned: "500" });
+    expect((await register({ woProcessId: step.id, qty: 300, count: 2 }).expect(422)).body.issues[0].path).toBe("qty");
+    const body = { woProcessId: step.id, qty: 200, count: 2, location: "A1", clientTxnId: txn() };
+    const [a, b] = (await admin.post("/rolls", body).expect(201)).body.data.rolls;
+    expect((await admin.post("/rolls", body).expect(200)).body.data.rolls).toEqual([a, b]);
+
+    const split = (parts: object[], extra: object = {}) => admin.post(`/rolls/${a.id}/split`, { parts, clientTxnId: txn(), ...extra });
+    expect((await split([{ qty: 150 }, { qty: 100 }]).expect(422)).body.issues[0].path).toBe("parts");
+    expect((await split([{ qty: 100 }, { qty: 90 }]).expect(422)).body.issues[0].path).toBe("note");
+    const [c, d] = (await split([{ qty: 100 }, { qty: 90 }], { note: "10 damaged" }).expect(201)).body.data.rolls;
+    expect((await split([{ qty: 100 }, { qty: 100 }]).expect(422)).body.code).toBe("ROLL_NOT_OPEN");
+    // Split rolls don't use up output a second time.
+    expect((await admin.get(`/rolls/job/${wo}`).expect(200)).body.data.steps[0].unassigned).toBe("100");
+
+    const act = (id: string, action: string, extra: object = {}) => admin.post(`/rolls/${id}/action`, { action, ...extra });
+    expect((await act(d.id, "HOLD").expect(422)).body.issues[0].path).toBe("note");
+    await act(d.id, "HOLD", { note: "Scratches" }).expect(200);
+    expect((await admin.post("/rolls/merge", { rollIds: [c.id, d.id], clientTxnId: txn() }).expect(422)).body.code).toBe("ROLL_NOT_OPEN");
+    await act(d.id, "MOVE", { location: "QC rack" }).expect(200);
+    await act(d.id, "RELEASE").expect(200);
+    const m = (await admin.post("/rolls/merge", { rollIds: [c.id, d.id], clientTxnId: txn() }).expect(201)).body.data.rolls[0];
+    const detail = (await admin.get(`/rolls/${m.id}`).expect(200)).body.data;
+    expect(detail).toMatchObject({ qty: "190", status: "OPEN" });
+    expect(detail.parents.map((p: { rollNo: string }) => p.rollNo).sort()).toEqual([c.rollNo, d.rollNo].sort());
+    await act(m.id, "USE").expect(200);
+    const trace = (await admin.get(`/reports/trace?code=${b.rollNo}`).expect(200)).body.data;
+    expect(trace.found).toEqual(["Roll"]);
+    expect(trace.jobs[0].rolls).toHaveLength(5);
+    expect((await t.db.workOrderProcess.findUniqueOrThrow({ where: { id: step.id } })).goodQty.toString()).toBe("500");
+    await expect(t.db.rollEvent.deleteMany({})).rejects.toThrow();
+  });
+});
+
+describe("print tool life", () => {
+  it("adds impressions up, corrects with a note and warns at the limit", async () => {
+    const id = (await admin.post("/print-tools", { code: "ANX-1", toolType: "ANILOX", description: "400 lpi", maxImpressions: 1000 }).expect(201)).body.data.id;
+    const use = (impressions: number, extra: object = {}) => op.post(`/print-tools/${id}/usages`, { impressions, clientTxnId: txn(), ...extra });
+    await use(1200).expect(201);
+    const due = async () => (await admin.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "Print tool at its limit");
+    expect(await due()).toBe(true);
+    expect((await use(-300).expect(422)).body.issues[0].path).toBe("note");
+    expect((await use(-1300, { note: "x" }).expect(422)).body.issues[0].path).toBe("impressions");
+    await use(-300, { note: "Counted twice" }).expect(201);
+    expect((await admin.get("/print-tools").expect(200)).body.data[0]).toMatchObject({ usedImpressions: 900, lifePct: 90 });
+    expect(await due()).toBe(false);
+    expect((await admin.get(`/print-tools/${id}/usages`).expect(200)).body.data).toHaveLength(2);
+  });
+});
+
+describe("maintenance by running hours", () => {
+  it("is due after the hours the machine really ran, and starts again when finished", async () => {
+    await job([print]);
+    const planId = (await admin.post("/maintenance/plans", { machineId: press, title: "Oil", intervalDays: 365, intervalHours: 2, checklist: ["Oil"], nextDueDate: addDays(dayKey(t.clock.now()), 300) }).expect(201)).body.data.id;
+    const plan = async () => (await admin.get("/maintenance/plans").expect(200)).body.data[0];
+    t.clock.advance(3 * HOUR); // standing still does not count
+    admin = await t.login("admin");
+    op = await t.login("op1");
+    expect(await plan()).toMatchObject({ runHours: 0, due: false });
+    const s = await start();
+    t.clock.advance(HOUR);
+    await output(s, 10);
+    t.clock.advance(HOUR * 1.2);
+    admin = await t.login("admin");
+    op = await t.login("op1");
+    await checkOut(s, 10);
+    expect(await plan()).toMatchObject({ runHours: 2.2, due: true });
+    expect((await admin.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "Maintenance due")).toBe(true);
+    const order = (await admin.post("/maintenance/orders", { planId }).expect(201)).body.data;
+    expect(order.dueDate).toBe(dayKey(t.clock.now()));
+    await admin.post(`/maintenance/orders/${order.id}/start`, { stopsMachine: false }).expect(200);
+    await admin.post(`/maintenance/orders/${order.id}/finish`, { workDone: "Done", checklist: [{ done: true }] }).expect(200);
+    expect(await plan()).toMatchObject({ runHours: 0, due: false });
+  });
+});
+
+describe("OEE", () => {
+  const row = async () => (await admin.get("/reports/oee").expect(200)).body.data.rows.find((x: { machine: string }) => x.machine === "FX-01");
+  it("multiplies availability, performance and quality, and stays empty without a machine speed", async () => {
+    await job([print]);
+    const s = await start();
+    t.clock.advance(HOUR);
+    await output(s, 300, 100);
+    expect(await row()).toMatchObject({ running: 1, performance: null, oee: null, missing: "machine speed" });
+    await admin.put(`/planning/machines/${press}/rates`, { rates: [{ processId: print, rate: "800", rateUom: "PCS", ratePer: "HOUR", setupMinutes: 0, efficiencyPct: 50 }] }).expect(200);
+    const r = await row();
+    expect(r).toMatchObject({ ideal: 0.5, performance: 50, quality: 75, missing: null });
+    // 300 good at 800 an hour = 0.375 h of the planned time
+    expect(r.oee).toBeCloseTo((0.375 / r.planned) * 100, 1);
+  });
+});
+
+describe("ink formula", () => {
+  it("adds up to 100% and gives the exact quantities of a batch", async () => {
+    const make = (shares: (number | string)[]) => admin.post("/ink/formulas", { code: `F-${++n}`, name: "Cyan 80", lines: shares.map((sharePct, i) => ({ materialId: [ink, medium][i], sharePct })) });
+    expect((await make([80, 19]).expect(422)).body.issues[0].path).toBe("lines");
+    const f = (await make(["66.6667", "33.3333"]).expect(201)).body.data;
+    const scaled = (await admin.get(`/ink/formulas/${f.id}/quantities?qty=10`).expect(200)).body.data.lines;
+    expect(scaled.map((l: { qty: string }) => l.qty)).toEqual(["6.6667", "3.3333"]);
+    expect((await admin.get(`/ink/formulas/${f.id}/quantities?qty=0.0001`).expect(200)).body.data.lines.reduce((s: number, l: { qty: string }) => s + Number(l.qty), 0)).toBeCloseTo(0.0001, 6);
+    const b = (await admin.post("/ink/batches", { name: "Cyan", uom: "KG", formulaId: f.id, components: [{ materialId: ink, qty: 6.7 }, { materialId: medium, qty: 3.3 }], clientTxnId: txn() }).expect(201)).body.data.id;
+    expect((await admin.get(`/ink/batches/${b}`).expect(200)).body.data.formula.code).toBe(f.code);
+    // A changed formula never changes a batch; a stopped one can't start a new batch.
+    await admin.put(`/ink/formulas/${f.id}`, { name: "Cyan 50", lines: [{ materialId: ink, sharePct: 50 }, { materialId: medium, sharePct: 50 }] }).expect(200);
+    expect((await admin.get(`/ink/batches/${b}`).expect(200)).body.data.components[0].sharePct).toBe("67");
+    await admin.put(`/ink/formulas/${f.id}/status`, { status: "INACTIVE" }).expect(200);
+    expect((await admin.post("/ink/batches", { name: "Cyan", uom: "KG", formulaId: f.id, components: [{ materialId: ink, qty: 1 }], clientTxnId: txn() }).expect(422)).body.issues[0].path).toBe("formulaId");
+  });
+});

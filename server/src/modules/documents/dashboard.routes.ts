@@ -6,9 +6,11 @@ import { addDays, dateColumn, dateColumnKey, dayKey, dayRange } from "../../lib/
 import { ok, query } from "../../lib/http";
 import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { requireAuth } from "../../middleware/auth";
-import { hasPermission, requireUser } from "../../middleware/context";
+import { hasPermission, requireUser, type AuthUser } from "../../middleware/context";
 import { lineBalances } from "../planning/material.service";
-import { processQuantities } from "../shopfloor/state";
+import { rejectHold, rejectView } from "../shopfloor/reject-limit";
+import { isStanding, processQuantities } from "../shopfloor/state";
+import { notifications } from "./notifications.service";
 
 /**
  * Manufacturing dashboard (mounted at /dashboard). Every figure is counted
@@ -33,7 +35,8 @@ const PERIODS = { today: 1, "7d": 7, "30d": 30 } as const;
 const humanize = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
 
 type Severity = "critical" | "high" | "medium" | "low";
-interface Alert {
+export const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+export interface Alert {
   key: string;
   severity: Severity;
   type: string;
@@ -57,10 +60,8 @@ export function dashboardRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
 
-  r.get("/", requireAuth, async (req, res) => {
-    const user = requireUser(req);
+  const build = async (user: AuthUser, f: { period: keyof typeof PERIODS; processId?: string }) => {
     const can = (k: string) => hasPermission(user, k);
-    const f = query(req, z.object({ period: z.enum(["today", "7d", "30d"]).default("today"), processId: z.uuid().optional() }));
     const now = deps.now();
     const todayKey = dayKey(now);
     const todayCol = dateColumn(todayKey);
@@ -112,7 +113,7 @@ export function dashboardRoutes(deps: Deps) {
         where: { status: { in: [...OPEN_WO] } },
         include: {
           pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } },
-          processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, name: true } } } },
+          processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
           _count: { select: { scheduleEntries: true } },
         },
       });
@@ -121,8 +122,14 @@ export function dashboardRoutes(deps: Deps) {
         db.workOrder.findMany({ where: { status: "COMPLETED", completedAt: periodRange }, select: { quantity: true, uom: true, processes: { orderBy: { seq: "desc" }, take: 1, select: { goodQty: true } } } }),
       ]);
       const byStatus = Object.fromEntries(groups.map((g) => [g.status, g._count._all]));
+      // Planned finish of each Job Order in the applied production schedule.
+      const applied = await db.scheduleRun.findFirst({ where: { status: "APPLIED" }, orderBy: { decidedAt: "desc" }, select: { id: true } });
+      const planEnds = new Map(
+        applied ? (await db.scheduleOperation.groupBy({ by: ["workOrderId"], where: { runId: applied.id }, _max: { plannedEnd: true } })).map((g) => [g.workOrderId, g._max.plannedEnd!]) : [],
+      );
       const weekCol = dateColumn(addDays(todayKey, 7));
       const soonCol = dateColumn(addDays(todayKey, 2));
+      const heldStep = (w: (typeof open)[number], p: (typeof open)[number]["processes"][number] | undefined) => (p ? rejectHold(p.process.name, p.process, p, w.quantity) : null);
       const rows = open.map((w) => {
         const last = w.processes[w.processes.length - 1];
         const output = last ? D(last.goodQty) : ZERO;
@@ -134,8 +141,10 @@ export function dashboardRoutes(deps: Deps) {
           fatherCode: w.pjo.bom.fatherCode, labelDescription: w.pjo.artworkRevision.labelDescription, uom: w.uom,
           planned: q(w.quantity), output: q(output), remaining: q(maxQ(D(w.quantity).minus(output), ZERO)),
           requiredDate: req ? dateColumnKey(req) : null, plannedDate: w.plannedDate ? dateColumnKey(w.plannedDate) : null, due,
-          scheduled: !!w.plannedDate || w._count.scheduleEntries > 0,
+          scheduled: !!w.plannedDate || planEnds.has(w.id) || w._count.scheduleEntries > 0,
+          plannedEnd: planEnds.get(w.id) ?? null,
           currentProcess: current ? `${current.seq}/${w.processes.length} ${current.process.name}` : "All steps done",
+          rejectHeld: w.processes.some((p) => heldStep(w, p)),
           allStepsDone: w.processes.length > 0 && w.processes.every((p) => p.status === "COMPLETED"),
           _req: req,
         };
@@ -179,12 +188,25 @@ export function dashboardRoutes(deps: Deps) {
       for (const x of rows) {
         const path = `/planning/job-order/${x.id}`;
         if (x.due === "overdue")
-          alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${x.remaining} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
+          alerts.push({ key: `wo-overdue-${x.id}`, severity: "high", type: "Overdue Job Order", record: x.woNo, reason: `Required ${x.requiredDate} (${x.pjoNo}); ${Number(x.remaining).toLocaleString("en-US")} ${x.uom} still to produce.`, at: null, role: "Production Planner", action: "Expedite or agree a new date", path });
         else if (x.status === "RELEASED" && x._req && x._req <= soonCol)
           alerts.push({ key: `wo-notstarted-${x.id}`, severity: "medium", type: "Not started, due soon", record: x.woNo, reason: `Required ${x.requiredDate}; no Check In yet.`, at: null, role: "Production Supervisor", action: "Check In on a machine", path });
-        if (x.allStepsDone && x.status !== "ON_HOLD")
+        else if (x.plannedEnd && x.requiredDate && x.plannedEnd > dayRange(x.requiredDate).end)
+          alerts.push({ key: `wo-planlate-${x.id}`, severity: "medium", type: "Schedule finishes late", record: x.woNo, reason: `Required ${x.requiredDate}; the applied schedule finishes it ${dayKey(x.plannedEnd)}.`, at: null, role: "Production Planner", action: "Reschedule, insert as urgent or agree a new date", path: "/planning/machine-schedule" });
+        if (x.allStepsDone && !x.rejectHeld && x.status !== "ON_HOLD")
+          // Held steps first: completion is refused until the reject is approved.
           alerts.push({ key: `wo-confirm-${x.id}`, severity: "low", type: "Awaiting completion", record: x.woNo, reason: "Every route step is completed; the Job Order is not confirmed complete.", at: null, role: "Production Planner", action: "Confirm completion", path });
       }
+
+      // Reject above a process limit (Master Data › Process).
+      for (const w of open)
+        for (const p of w.processes) {
+          const path = `/planning/job-order/${w.id}`;
+          const held = heldStep(w, p);
+          const v = rejectView(p.process, p, w.quantity);
+          if (held) alerts.push({ key: `reject-${p.id}`, severity: "high", type: "Reject above the limit", record: w.woNo, reason: held.message, at: null, role: "Production Supervisor", action: "Check the cause, then approve the reject", path });
+          else if (v.level === "WARN" && p.status !== "COMPLETED") alerts.push({ key: `reject-${p.id}`, severity: "medium", type: "Reject warning", record: w.woNo, reason: `Reject of ${p.process.name} is ${v.pct}%, above the ${v.warnPct}% warning.`, at: null, role: "Production Supervisor", action: "Check the cause at the machine", path });
+        }
 
       // WIP from the route steps of released / running Work Orders.
       const stepIds = open.flatMap((w) => w.processes.map((p) => p.id));
@@ -207,8 +229,8 @@ export function dashboardRoutes(deps: Deps) {
           const rs = runningBy.get(p.id);
           if (rs) wip.push({ ...base, kind: "running", machine: rs.machine.code, qty: q(qty.available), lastMovement: lastMove.get(p.id) ?? rs.checkInAt });
           else if (p.status === "PAUSED") wip.push({ ...base, kind: "paused", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.outstanding), lastMovement: lastMove.get(p.id) ?? null });
-          // Waiting = the step could start now: previous step completed, or partial transfer approved (same rule as Check In).
-          else if (prev && qty.available.greaterThan(0) && (prev.status === "COMPLETED" || p.allowPartialTransfer)) wip.push({ ...base, kind: "waiting", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.available), lastMovement: lastMove.get(prev.id) ?? prev.completedAt ?? null });
+          // Waiting = the step could start now: previous step completed, or partial transfer approved, and no reject waiting for approval (same rule as Check In).
+          else if (prev && qty.available.greaterThan(0) && (prev.status === "COMPLETED" || p.allowPartialTransfer) && !heldStep(w, p) && !heldStep(w, w.processes.find((x) => x.id === prev.id))) wip.push({ ...base, kind: "waiting", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.available), lastMovement: lastMove.get(prev.id) ?? prev.completedAt ?? null });
         }
       }
       const order = { running: 0, waiting: 1, paused: 2 };
@@ -234,13 +256,13 @@ export function dashboardRoutes(deps: Deps) {
         }),
         db.productionOutput.findMany({
           where: { recordedAt: { gte: dayRange(addDays(todayKey, -(Math.max(days, 7) - 1))).start }, ...(f.processId ? { session: { woProcess: { processId: f.processId } } } : {}) },
-          select: { machineId: true, recordedAt: true, goodQty: true, rejectQty: true },
+          select: { machineId: true, recordedAt: true, goodQty: true, rejectQty: true, kind: true, correctedBy: { select: { id: true } } },
         }),
         db.machineChange.findMany({ where: { status: "PENDING" }, select: { id: true, requestedAt: true, reason: true, workOrderId: true, toMachineId: true } }),
       ]);
       const names = await userNames(db, sessions.map((s) => s.operatorId));
       const lastOut = new Map<string, { at: Date; good: number }>();
-      for (const o of outputs) {
+      for (const o of outputs.filter(isStanding)) {
         const cur = lastOut.get(o.machineId);
         if (!cur || o.recordedAt > cur.at) lastOut.set(o.machineId, { at: o.recordedAt, good: Number(o.goodQty) });
       }
@@ -274,7 +296,7 @@ export function dashboardRoutes(deps: Deps) {
         alerts.push({ key: `mc-${c.id}`, severity: "medium", type: "Machine change waiting", record: "Machine change", reason: c.reason, at: c.requestedAt, role: "Production Supervisor", action: "Approve or reject the change", path: "/shopfloor/machine-output-control?tab=changes" });
       const startOfToday = dayRange(todayKey).start;
       for (const s of sessions.filter((x) => x.checkInAt < startOfToday))
-        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/wip-check-in-out?status=RUNNING" });
+        alerts.push({ key: `ses-${s.id}`, severity: "medium", type: "Session open since a previous day", record: s.workOrder.woNo, reason: `${s.sessionNo} checked in ${dayKey(s.checkInAt)} by ${names.get(s.operatorId) ?? "an operator"}; not checked out.`, at: s.checkInAt, role: "Production Supervisor", action: "Check Out the session", path: "/shopfloor/machine-output-control?tab=history&status=RUNNING" });
     }
 
     // ----- Operator: my running sessions ----------------------------------------
@@ -399,14 +421,24 @@ export function dashboardRoutes(deps: Deps) {
     const who = await userNames(db, recent.map((a) => a.userId));
     out.activity = recent.map(({ userId, ...a }) => ({ ...a, by: userId ? (who.get(userId) ?? null) : null }));
 
-    const sev = { critical: 0, high: 1, medium: 2, low: 3 };
-    alerts.sort((a, b) => sev[a.severity] - sev[b.severity] || (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
+    alerts.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
     out.alerts = alerts;
     out.kpis = kpis;
-    res.json(ok(out));
+    return { out, alerts };
+  };
+
+  r.get("/", requireAuth, async (req, res) => {
+    const f = query(req, z.object({ period: z.enum(["today", "7d", "30d"]).default("today"), processId: z.uuid().optional() }));
+    res.json(ok((await build(requireUser(req), f)).out));
   });
 
-  /** Quick find across the records the user may see: PJO, Job Order, Father Code, product, part, MRS, inspection. */
+  /** Notification pane: the dashboard alerts plus what waits on the schedule. */
+  r.get("/notifications", requireAuth, async (req, res) => {
+    const user = requireUser(req);
+    res.json(ok(await notifications(deps, user, (await build(user, { period: "today" })).alerts)));
+  });
+
+  /** Quick find across the records the user may see: PJO, Job Order, Parent Code, product, part, MRS, inspection. */
   r.get("/find", requireAuth, async (req, res) => {
     const user = requireUser(req);
     const can = (k: string) => hasPermission(user, k);
@@ -430,7 +462,7 @@ export function dashboardRoutes(deps: Deps) {
       jobs.push(
         db.bom
           .findMany({ where: { OR: [{ fatherCode: { contains: term } }, { labelDescription: { contains: term } }] }, take, orderBy: { fatherCode: "asc" } })
-          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Father Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
+          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Parent Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
         db.product
           .findMany({ where: { OR: [{ productCode: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { productCode: "asc" } })
           .then((rows) => void hits.push(...rows.map((p) => ({ type: "Master Card", label: p.productCode, detail: p.name, path: `/bom/master-card/${p.id}` })))),

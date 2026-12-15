@@ -30,7 +30,7 @@ export interface BomRow {
   artworkFile: FileInfo | null;
   updatedAt: string;
   updatedBy: string | null;
-  /** The product that owns this Father Code (one per product), if any. */
+  /** The product that owns this Parent Code (one per product), if any. */
   product: { id: string; productCode: string; name: string; customerName: string | null; status: "ACTIVE" | "INACTIVE"; currentCardRevNo: number; draftRevNo: number | null } | null;
 }
 
@@ -50,7 +50,7 @@ export interface ComponentLine {
 export interface BomDetail {
   id: string;
   fatherCode: string;
-  /** The finished-good part whose Master Card this Father Code carries. */
+  /** The finished-good part whose Master Card this Parent Code carries. */
   finishedPart: { productId: string; partId: string; code: string; currentCardRevNo: number } | null;
   status: "ACTIVE" | "INACTIVE";
   labelDescription: string;

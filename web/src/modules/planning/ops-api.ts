@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
+import type { MaterialNeed, MaterialRequirement } from "@/modules/bom/material-need";
 import type { PjoStatus, Priority, WoStatus } from "./api";
 
 /** Daily Job Information, MRS movements, Production Order Complete Utility. */
@@ -7,7 +8,7 @@ import type { PjoStatus, Priority, WoStatus } from "./api";
 export type MaterialState = "NONE" | "PARTIAL" | "ISSUED";
 export type MrsStatus = "OPEN" | "PARTIALLY_ISSUED" | "ISSUED" | "CLOSED" | "CANCELLED";
 export type MovementType = "ISSUE" | "ADDITIONAL_ISSUE" | "RETURN" | "REJECT" | "SCRAP";
-export type ReasonCategory = "ADDITIONAL_ISSUE" | "REJECT" | "SCRAP";
+export type ReasonCategory = "ADDITIONAL_ISSUE" | "REJECT" | "SCRAP" | "DOWNTIME";
 
 export interface DailyJob {
   stage: "PLANNED" | "IN_PROGRESS" | "COMPLETED";
@@ -50,6 +51,8 @@ export interface MrsLineView {
   materialDescription: string;
   uom: string;
   requested: string;
+  /** Need of the whole Job Order when the MRS was raised (null = no calculation). */
+  calculated: { net: string; setup: string; running: string; total: string } | null;
   issued: string;
   additional: string;
   returned: string;
@@ -105,7 +108,8 @@ export interface MrsDetail {
 export interface MrsTemplate {
   workOrder: { id: string; woNo: string; status: WoStatus; quantity: string; uom: string };
   pjo: { id: string; pjoNo: string; status: PjoStatus; componentRevision: number | null };
-  lines: { sonCodeId: string; sonCode: string; materialId: string; materialCode: string; materialDescription: string; bomQty: string | null; uom: string; alreadyRequested: string }[];
+  requirement: Pick<MaterialRequirement, "masterCard" | "labels" | "allowance"> | null;
+  lines: { need: MaterialNeed | null; suggestedQty: string | null; sonCodeId: string; sonCode: string; materialId: string; materialCode: string; materialDescription: string; bomQty: string | null; uom: string; alreadyRequested: string }[];
 }
 export interface Reason {
   id: string;
@@ -151,7 +155,7 @@ export const MOVEMENT_PERMISSION: Record<MovementType, string> = {
 };
 
 export const useDaily = (date: string) => useQuery({ queryKey: ["planning", "daily", date], queryFn: () => api.get<DailyData>(`/planning/daily${qs({ date })}`), placeholderData: (p) => p });
-export const useMrsList = (p: { page: number; q?: string; status?: string; withOnHand?: string; activeJob?: string }) =>
+export const useMrsList = (p: { page: number; pageSize?: number; q?: string; status?: string; withOnHand?: string; activeJob?: string }) =>
   useQuery({ queryKey: ["planning", "mrs", p], queryFn: () => api.list<MrsRow>(`/material/requisitions${qs(p)}`), placeholderData: (prev) => prev });
 export const useMrs = (id: string | null) => useQuery({ queryKey: ["planning", "mrs", "detail", id], queryFn: () => api.get<MrsDetail>(`/material/requisitions/${id}`), enabled: !!id });
 export const useMovements = (p: { page: number; type?: MovementType; q?: string; from?: string; to?: string }) =>

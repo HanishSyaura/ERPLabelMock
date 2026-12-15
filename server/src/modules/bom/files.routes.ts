@@ -87,8 +87,8 @@ export function bomFileRoutes(deps: Deps) {
   r.get("/:id/thumbnail", requirePermission("bom.view"), async (req, res) => {
     const file = await visibleFile(req);
     if (!file.thumbnailKey) throw errors.notFound("Thumbnail");
-    res.setHeader("Cache-Control", "private, max-age=86400, immutable");
-    sendStored(res, files.pathOf(file.thumbnailKey), "image/png", `${file.originalName}.png`, true, false);
+    // Cached only when the file is sent (an error response must not be cached for a day).
+    sendStored(res, files.pathOf(file.thumbnailKey), "image/png", `${file.originalName}.png`, true, false, { "Cache-Control": "private, max-age=86400, immutable" });
   });
 
   /** Attached files are visible to anyone with bom.view; unattached uploads only to the uploader. */
@@ -141,6 +141,7 @@ function sendStored(
   name: string,
   inline: boolean,
   sandbox: boolean,
+  extraHeaders: Record<string, string> = {},
 ) {
   const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
   res.setHeader("Content-Type", mimeType);
@@ -148,7 +149,9 @@ function sendStored(
   res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`);
   // SVG can carry scripts: opened directly it runs in a locked-down sandbox.
   if (sandbox) res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
-  res.sendFile(absPath, { headers: { "Content-Type": mimeType } });
+  // Relative to its folder: send() refuses any dot-segment in the path it checks, and the
+  // upload folder may sit under one (e.g. a .claude worktree). Keys never start with a dot.
+  res.sendFile(path.basename(absPath), { root: path.dirname(absPath), headers: { "Content-Type": mimeType, ...extraHeaders } });
 }
 
 export const fileView = (f: { id: string; originalName: string; extension: string; mimeType: string; sizeBytes: number; sha256: string; previewKind: string; thumbnailKey: string | null; createdAt: Date }) => ({

@@ -1,6 +1,4 @@
-import { Printer } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
-import { Button, Dialog } from "./ui";
+import { useEffect, useRef } from "react";
 
 /**
  * Code 128 (default) or QR barcode drawn on a canvas. The value is only the
@@ -24,26 +22,4 @@ export function Barcode({ value, kind = "code128", scale = 3, height = 14 }: { v
     };
   }, [value, kind, scale, height]);
   return <canvas ref={ref} className="max-w-full" aria-label={`Barcode ${value}`} />;
-}
-
-/** Print dialog for barcode labels (machine label, Work Order traveller). */
-export function BarcodePrintDialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={title}
-      size="md"
-      footer={
-        <>
-          <Button onClick={onClose}>Close</Button>
-          <Button variant="primary" icon={<Printer className="size-4" />} onClick={() => window.print()}>
-            Print
-          </Button>
-        </>
-      }
-    >
-      <div className="print-area rounded-lg border border-line bg-white p-6 text-black">{children}</div>
-    </Dialog>
-  );
 }

@@ -16,7 +16,7 @@ export interface GuidedFlow {
 }
 
 export const GUIDED_FLOWS: GuidedFlow[] = [
-  { id: "new-product", stage: "1 · Set up", label: "New product", summary: "Artwork to a released Master Card, ready for orders.", steps: ["Artwork", "Son Codes", "Part", "Master Card", "Release"], path: "/bom/new-product", permission: "bom.product.manage", icon: Sparkles },
+  { id: "new-product", stage: "1 · Set up", label: "New product", summary: "Artwork to a released Master Card, ready for orders.", steps: ["Artwork", "Component Codes", "Part", "Master Card", "Release"], path: "/bom/new-product", permission: "bom.product.manage", icon: Sparkles },
   { id: "new-part", stage: "1 · Set up", label: "New part", summary: "A material, packaging or consumable in Part Master.", steps: ["Type", "General", "Technical", "Shipping & IQC"], path: "/master-data/part-master/new", permission: "bom.material.manage", icon: PackagePlus },
   { id: "iqc", stage: "2 · Material in", label: "Receive a lot (IQC)", summary: "Delivered lot to inspected, released material in its location.", steps: ["Lot", "Inspect", "Decide", "Store"], path: "/qc/iqc-check-in-out/receive", permission: "qc.iqc.inspect", icon: ClipboardCheck },
   { id: "new-pjo", stage: "3 · Order", label: "New Production Job Order", summary: "Order, Job Orders and MRS from the Master Card in one go.", steps: ["Product", "Order", "Job Orders", "Material", "Release"], path: "/planning/production-job-order/new", permission: "planning.pjo.create", icon: PackageCheck },

@@ -342,7 +342,7 @@ export function materialMovementRoutes(deps: Deps) {
   });
 
   // ----- Reason codes ----------------------------------------------------------
-  const category = z.enum(["ADDITIONAL_ISSUE", "REJECT", "SCRAP"]);
+  const category = z.enum(["ADDITIONAL_ISSUE", "REJECT", "SCRAP", "DOWNTIME"]);
   r.get("/reasons", requireAnyPermission(...MATERIAL_VIEW, "planning.reason.manage"), async (req, res) => {
     const f = query(req, z.object({ category: category.optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
     const rows = await db.reasonCode.findMany({ where: { ...(f.category ? { category: f.category } : {}), ...(f.status ? { status: f.status } : {}) }, orderBy: [{ category: "asc" }, { code: "asc" }] });

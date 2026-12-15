@@ -2,22 +2,28 @@ import { z } from "zod";
 import type { MasterCardRevision, Prisma, Product } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
-import { q } from "../../lib/qty";
+import { D, isQtyInput, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
+import { screenPreview } from "../masterdata/colour";
+import { approvalProblems, approvalStates } from "./approval.service";
 import type { Actor } from "./bom.service";
 import { fileView } from "./files.routes";
+import { convertQuantity, CONVERT_UNITS, type ConvertUnit } from "./conversion";
 import { dieSpec, qpaLines } from "./qpa";
+import { allowanceProblems, allowanceSteps, materialNeed, type RequirementLine } from "./requirement";
 
 /**
  * Master Card (owner record "product" = the finished-good part's card holder).
  *
  * The finished-good part lives in Part Master; its Artwork No. is exactly one
- * Father Code (confirmed rule). This record is created with that part and
+ * Parent Code (confirmed rule). This record is created with that part and
  * keeps the Master Card revisions; its code / name / unit follow the part. A Master Card revision is the approved bundle that
  * production runs from: one specification + one artwork revision + one BOM
  * (component) revision + routing + tooling references. Drafts are edited;
  * released revisions are frozen (DB triggers) and only ever superseded.
  * Production Job Orders freeze the released revision they were created on.
+ * A draft can be frozen for a sample (status SAMPLE): it can't change any more,
+ * a sample Job Order runs from it, and it may be released as it is.
  */
 
 const num = z.number().positive().max(100_000);
@@ -68,7 +74,7 @@ export const specSchema = z
     sampleCount: z.number().int().min(0).max(100_000),
     feedUps: int,
     actualUps: int,
-    // Material Spec: per Son Code dimensions and Manual QPA (BOM lines come from the Father Code revision).
+    // Material Spec: per Component Code dimensions and Manual QPA (BOM lines come from the Parent Code revision).
     bomDetail: z
       .array(
         z.object({
@@ -77,33 +83,34 @@ export const specSchema = z
           lengthMm: num.nullable().optional(),
           heightMm: num.nullable().optional(),
           manualQpa: z.number().positive().max(1_000_000).nullable().optional(),
+          /** Routine step the part is first used in: its waste allowance counts from here. */
+          usedFromSeq: z.number().int().min(1).max(100).nullable().optional(),
         }),
       )
       .max(100),
-    // Process Detail: per routine step.
+    // Process Detail: per routine step. Auto schedule picks the machine within the category; setup and speed belong to the machine.
     processDetail: z
       .array(
         z.object({
           seq: z.number().int().min(1).max(100),
           machineCategoryId: z.uuid().nullable().optional(),
-          defaultMachineId: z.uuid().nullable().optional(),
-          setupMins: z.number().min(0).max(100_000).nullable().optional(),
           outputPerPress: z.number().min(0).max(10_000_000).nullable().optional(),
           noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
-          speed: z.number().min(0).max(1_000_000).nullable().optional(),
-          speedUom: str(20).nullable().optional(),
+          /** Waste allowance: metres of full web to set up, and % of the net quantity while running. */
+          setupWasteM: z.number().min(0).max(100_000).refine(isQtyInput, "Max 4 decimals").nullable().optional(),
+          runningWastePct: z.number().min(0, "Enter 0 to 100").max(100, "Enter 0 to 100").refine(isQtyInput, "Max 4 decimals").nullable().optional(),
         }),
       )
       .max(30),
-    printingMachines: z
+    /** Colours to print, in order. A draft follows its standards; release freezes their revision. */
+    colourSpec: z
       .array(
         z.object({
-          machineCategoryId: z.uuid().nullable().optional(),
-          machineId: z.uuid().nullable().optional(),
-          noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
-          setupMins: z.number().min(0).max(100_000).nullable().optional(),
-          outputPerPress: z.number().min(0).max(10_000_000).nullable().optional(),
-          speed: z.number().min(0).max(1_000_000).nullable().optional(),
+          name: z.string().trim().min(1, "Enter the colour").max(60),
+          standardId: z.uuid().nullable().optional(),
+          standardRevisionId: z.uuid().nullable().optional(),
+          anilox: str(60).optional(),
+          remark: str(200).optional(),
         }),
       )
       .max(20),
@@ -126,40 +133,40 @@ function cleanSpec(spec: CardSpec): CardSpec {
   return Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== "" && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))) as CardSpec;
 }
 
-/** Die, machine categories and machines named in the spec must exist (dies and machines active). */
-async function checkSpecRefs(tx: Tx, spec: CardSpec) {
+/** The die must be in use; a step's machine category must be in use and able to do its process. */
+async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   const issues: { path: string; message: string }[] = [];
   if (spec.dieCutId) {
     const d = await tx.dieCut.findUnique({ where: { id: spec.dieCutId } });
     if (!d || d.status !== "ACTIVE") issues.push({ path: "spec.dieCutId", message: "Choose a die that is in use" });
   }
-  const catIds = [...(spec.processDetail ?? []).map((p) => p.machineCategoryId), ...(spec.printingMachines ?? []).map((p) => p.machineCategoryId)].filter((x): x is string => !!x);
-  const machIds = [...(spec.processDetail ?? []).map((p) => p.defaultMachineId), ...(spec.printingMachines ?? []).map((p) => p.machineId)].filter((x): x is string => !!x);
-  const [cats, machines] = await Promise.all([
-    catIds.length ? tx.machineCategory.findMany({ where: { id: { in: catIds } }, select: { id: true } }) : [],
-    machIds.length ? tx.machine.findMany({ where: { id: { in: machIds } }, select: { id: true, categoryId: true, isActive: true } }) : [],
-  ]);
-  const catSet = new Set(cats.map((c) => c.id));
-  const machOf = new Map(machines.map((m) => [m.id, m]));
-  (spec.processDetail ?? []).forEach((p, i) => {
-    if (p.machineCategoryId && !catSet.has(p.machineCategoryId)) issues.push({ path: `spec.processDetail.${i}.machineCategoryId`, message: "Machine category not found" });
-    const m = p.defaultMachineId ? machOf.get(p.defaultMachineId) : null;
-    if (p.defaultMachineId && (!m || !m.isActive)) issues.push({ path: `spec.processDetail.${i}.defaultMachineId`, message: "Choose an active machine" });
-    else if (m && p.machineCategoryId && m.categoryId !== p.machineCategoryId) issues.push({ path: `spec.processDetail.${i}.defaultMachineId`, message: "The machine isn't in that machine category" });
-  });
-  (spec.printingMachines ?? []).forEach((p, i) => {
-    if (p.machineCategoryId && !catSet.has(p.machineCategoryId)) issues.push({ path: `spec.printingMachines.${i}.machineCategoryId`, message: "Machine category not found" });
-    const m = p.machineId ? machOf.get(p.machineId) : null;
-    if (p.machineId && (!m || !m.isActive)) issues.push({ path: `spec.printingMachines.${i}.machineId`, message: "Choose an active machine" });
-    else if (m && p.machineCategoryId && m.categoryId !== p.machineCategoryId) issues.push({ path: `spec.printingMachines.${i}.machineId`, message: "The machine isn't in that machine category" });
-  });
+  const standardIds = (spec.colourSpec ?? []).flatMap((c) => (c.standardId ? [c.standardId] : []));
+  if (standardIds.length) {
+    const active = new Set((await tx.colourStandard.findMany({ where: { id: { in: standardIds }, status: "ACTIVE" }, select: { id: true } })).map((s) => s.id));
+    (spec.colourSpec ?? []).forEach((c, i) => {
+      if (c.standardId && !active.has(c.standardId)) issues.push({ path: `spec.colourSpec.${i}.standardId`, message: "Choose an active colour standard" });
+    });
+  }
+  const catIds = (spec.processDetail ?? []).map((p) => p.machineCategoryId).filter((x): x is string => !!x);
+  if (catIds.length) {
+    const cats = new Map((await tx.machineCategory.findMany({ where: { id: { in: catIds } }, include: { processes: true } })).map((c) => [c.id, c]));
+    const steps = new Map((routineId ? await tx.routineStep.findMany({ where: { routineId }, include: { process: true } }) : []).map((s) => [s.seq, s]));
+    (spec.processDetail ?? []).forEach((p, i) => {
+      if (!p.machineCategoryId) return;
+      const cat = cats.get(p.machineCategoryId);
+      const step = steps.get(p.seq);
+      const path = `spec.processDetail.${i}.machineCategoryId`;
+      if (!cat || cat.status !== "ACTIVE") issues.push({ path, message: "Choose a machine category that is in use" });
+      else if (step && !cat.processes.some((x) => x.processId === step.processId)) issues.push({ path, message: `Machines in ${cat.code} can't do ${step.process.name}` });
+    });
+  }
   if (issues.length) throw errors.validation(issues);
 }
 
-const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, category: { select: { kind: true } } } } } } as const;
+const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
 type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; materialDescription: string; quantity: Prisma.Decimal | null; uom: string | null; material: { uom: string; widthMm: Prisma.Decimal | null; category: { kind: string } | null } };
 
-/** Material Spec + Die Cut Spec of a card: QPA per Son Code with the formulas. */
+/** Material Spec + Die Cut Spec of a card: QPA per Component Code with the formulas. */
 export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { across: number; around: number; repeatMm: Prisma.Decimal | null } | null) {
   const d = dieSpec({ feedLengthMm: spec.feedLengthMm ?? null, feedUps: spec.feedUps ?? null, actualUps: spec.actualUps ?? null, die: die ? { across: die.across, around: die.around, repeatMm: die.repeatMm ? Number(die.repeatMm) : null } : null });
   const detail = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b]));
@@ -186,13 +193,146 @@ export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { acro
   return { die: d, lines: qpa };
 }
 
+/** Part kinds that run through the press as a web. */
+const WEB_KINDS = new Set(["LABEL_STOCK", "FILM", "PAPER", "LAMINATE", "FOIL"]);
+const WEB_UOMS = new Set(["M", "RM", "M2"]);
+
+const isWebPart = (kind: string | null, uom: string) => (kind ? WEB_KINDS.has(kind) : WEB_UOMS.has(uom.toUpperCase()));
+
+/** The lines of a card as the material requirement needs them. */
+function requirementLines(spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnType<typeof materialSpec>["lines"]): RequirementLine[] {
+  const from = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b.usedFromSeq ?? null]));
+  return qpa.map((l, i) => ({ sonCode: l.sonCode, uom: l.uom, qpa: l.qpa, isWeb: isWebPart(lines[i]!.material.category?.kind ?? null, l.uom), widthMm: l.widthMm, usedFromSeq: from.get(l.sonCode) ?? null }));
+}
+
+/**
+ * What a quantity needs of every Component Code on one Master Card revision: net,
+ * setup and running waste, total. A quantity in another unit is first turned
+ * into labels with the card's own data.
+ */
+export async function cardRequirement(db: DbOrTx, cardId: string, input: { qty: string | number | Prisma.Decimal; uom: string }) {
+  const card = await db.masterCardRevision.findUnique({
+    where: { id: cardId },
+    include: {
+      product: { select: { productCode: true } },
+      componentRevision: { select: { lines: LINE_INCLUDE } },
+      routine: { select: { steps: { orderBy: { seq: "asc" }, select: { seq: true, process: { select: { name: true } } } } } },
+    },
+  });
+  if (!card) throw errors.notFound("Master Card revision");
+  const spec = (card.spec ?? {}) as CardSpec;
+  const die = spec.dieCutId ? await db.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
+  const lines = card.componentRevision?.lines ?? [];
+  const material = materialSpec(spec, lines, die);
+  const uom = input.uom.toUpperCase() === "RM" ? "M" : input.uom.toUpperCase();
+  let labels: { value: string | null; missing: string[] } = { value: null, missing: [`a conversion from ${uom} to labels`] };
+  if (uom === "PCS") labels = { value: q(input.qty), missing: [] };
+  else if ((CONVERT_UNITS as readonly string[]).includes(uom)) {
+    const r = (await cardConversion(db, cardId, { qty: q(input.qty), unit: uom as ConvertUnit })).results.find((x) => x.unit === "PCS")!;
+    labels = { value: r.value, missing: r.missing };
+  }
+  const steps = allowanceSteps(spec.processDetail);
+  const nameOf = new Map((card.routine?.steps ?? []).map((s) => [s.seq, s.process.name]));
+  return {
+    masterCard: { productCode: card.product.productCode, revisionNo: card.revisionNo, status: card.status },
+    qty: q(input.qty),
+    uom: input.uom,
+    labels: labels.value,
+    allowance: steps.map((s) => ({ seq: s.seq, process: nameOf.get(s.seq) ?? null, setupWasteM: q(s.setupWasteM), runningWastePct: q(s.runningWastePct) })),
+    lines: requirementLines(spec, lines, material.lines).map((l, i) => ({
+      sonCode: l.sonCode,
+      materialCode: material.lines[i]!.materialCode,
+      materialDescription: material.lines[i]!.materialDescription,
+      uom: l.uom,
+      qpa: l.qpa,
+      /** BOM = the BOM quantity taken as per label; its basis is not confirmed by the factory. */
+      qpaSource: material.lines[i]!.source,
+      ...materialNeed(l, { value: labels.value === null ? null : D(labels.value), missing: labels.missing }, steps, material.die),
+    })),
+  };
+}
+
+/**
+ * Convert a quantity with one Master Card revision's own data (die, UPS,
+ * labels per roll) and the width / gsm of one of its web parts. Default web:
+ * the first label stock, else the first web part.
+ */
+export async function cardConversion(db: DbOrTx, cardId: string, input: { qty: string | number; unit: ConvertUnit; sonCode?: string | null }) {
+  const card = await db.masterCardRevision.findUnique({
+    where: { id: cardId },
+    include: { product: { select: { productCode: true } }, componentRevision: { select: { lines: LINE_INCLUDE } } },
+  });
+  if (!card) throw errors.notFound("Master Card revision");
+  const spec = (card.spec ?? {}) as CardSpec;
+  const die = spec.dieCutId ? await db.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
+  const lines = card.componentRevision?.lines ?? [];
+  const material = materialSpec(spec, lines, die);
+  const webs = lines.flatMap((l, i) => {
+    const line = material.lines[i]!;
+    const kind = l.material.category?.kind ?? null;
+    if (!isWebPart(kind, line.uom)) return [];
+    return [{ sonCode: line.sonCode, materialCode: line.materialCode, materialDescription: line.materialDescription, kind, widthMm: line.widthMm, gsm: l.material.gsm ? Number(l.material.gsm) : null }];
+  });
+  const web = input.sonCode ? webs.find((w) => w.sonCode === input.sonCode) : (webs.find((w) => w.kind === "LABEL_STOCK") ?? webs[0] ?? null);
+  if (web === undefined) throw errors.validation([{ path: "sonCode", message: "Choose a web part (label stock, film, paper, laminate or foil) of this Master Card" }]);
+  const basis = { feedLengthMm: material.die.feedLengthMm, actualUps: material.die.actualUps, labelsPerRoll: spec.labelsPerRoll ?? null };
+  return {
+    masterCard: { productCode: card.product.productCode, revisionNo: card.revisionNo, status: card.status },
+    basis,
+    webs,
+    sonCode: web?.sonCode ?? null,
+    qty: q(input.qty),
+    unit: input.unit,
+    results: convertQuantity(input.qty, input.unit, { ...basis, webWidthMm: web?.widthMm ?? null, gsm: web?.gsm ?? null }),
+  };
+}
+
 /** Why a card can't be released (empty = releasable). */
 export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">) {
   const problems = REQUIRED.filter((r) => spec[r.key] === undefined).map((r) => `${r.label} is required`);
-  if (!card.componentRevisionId) problems.push("The Father Code has no component list (Son Codes) yet");
+  if (!card.componentRevisionId) problems.push("The Parent Code has no component list (Component Codes) yet");
   return problems;
 }
 const qpaProblems = (lines: { sonCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.sonCode} (enter a Manual QPA)`);
+/** Every reason a draft can't be released yet, with its waste allowance. */
+const draftProblems = (spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">, lines: QpaSourceLine[], m: ReturnType<typeof materialSpec>, routineSeqs: number[] | null) => [
+  ...releaseProblems(spec, card),
+  ...qpaProblems(m.lines),
+  ...allowanceProblems(spec.processDetail, requirementLines(spec, lines, m.lines), m.die, routineSeqs),
+];
+
+/** Standards of the colours on some cards: the frozen revision once released, else the current one. */
+async function colourLookup(db: DbOrTx, specs: CardSpec[]) {
+  const ids = [...new Set(specs.flatMap((s) => (s.colourSpec ?? []).flatMap((c) => (c.standardId ? [c.standardId] : []))))];
+  const rows = ids.length ? await db.colourStandard.findMany({ where: { id: { in: ids } }, include: { revisions: { orderBy: { revisionNo: "desc" } } } }) : [];
+  const byId = new Map(rows.map((s) => [s.id, s]));
+  return (spec: CardSpec, frozen: boolean) =>
+    (spec.colourSpec ?? []).map((c) => {
+      const s = c.standardId ? byId.get(c.standardId) : undefined;
+      const rev = s ? (frozen ? (s.revisions.find((r) => r.id === c.standardRevisionId) ?? null) : s.revisions[0]!) : null;
+      return {
+        name: c.name,
+        anilox: c.anilox || null,
+        remark: c.remark || null,
+        standard: s && rev ? { id: s.id, code: s.code, name: s.name, active: s.status === "ACTIVE", revisionId: rev.id, revisionNo: rev.revisionNo, current: rev.revisionNo === s.currentRevNo, tolerance: rev.tolerance === null ? null : q(rev.tolerance), preview: screenPreview({ l: Number(rev.labL), a: Number(rev.labA), b: Number(rev.labB) }) } : null,
+      };
+    });
+}
+type CardColour = ReturnType<Awaited<ReturnType<typeof colourLookup>>>[number];
+const retiredColours = (colours: CardColour[]) => colours.filter((c) => c.standard && !c.standard.active).map((c) => `Colour ${c.name}: standard ${c.standard!.code} is not in use any more`);
+type Approvals = Awaited<ReturnType<typeof approvalStates>>;
+/** What the customer has not approved yet for this artwork and these colours. */
+const approvalGaps = (a: Approvals, artwork: { id: string; revisionNo: number }, colours: CardColour[]) =>
+  approvalProblems({ revisionNo: artwork.revisionNo, approval: a.artwork(artwork.id) }, colours.map((c) => ({ name: c.name, code: c.standard?.code ?? null, approval: c.standard ? a.colour(c.standard.revisionId) : null })));
+
+/** Card revisions with an approved (golden) sample. */
+const goldenCards = async (db: DbOrTx, productId: string) =>
+  new Set((await db.sampleRound.findMany({ where: { golden: true, cardRevision: { productId } }, select: { cardRevisionId: true } })).map((r) => r.cardRevisionId));
+/** Why a revision can't be released for want of an approved sample (only when the label needs one). */
+export const sampleProblems = (card: Pick<MasterCardRevision, "id" | "revisionNo" | "status">, golden: Set<string>) =>
+  golden.has(card.id) ? [] : [card.status === "DRAFT" ? `Approved sample: Rev ${String(card.revisionNo).padStart(2, "0")} has no sample yet (make one from a Sample Request)` : `Approved sample: no sample of Rev ${String(card.revisionNo).padStart(2, "0")} was approved yet`];
+/** Statuses a card revision can be released from. */
+const RELEASABLE = ["DRAFT", "SAMPLE"] as const;
 
 const audit = (tx: Tx, a: Actor, p: { id: string; productCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "product", entityId: p.id, recordRef: p.productCode, ...extra });
@@ -211,7 +351,7 @@ async function draftOf(tx: Tx, product: Product, cardId: string) {
   return card;
 }
 
-/** Current artwork and component revisions of a Father Code. */
+/** Current artwork and component revisions of a Parent Code. */
 async function currentRevisions(tx: DbOrTx, bomId: string) {
   const bom = await tx.bom.findUniqueOrThrow({ where: { id: bomId } });
   const artwork = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } } });
@@ -233,15 +373,15 @@ export interface ProductInput {
   partId: string;
 }
 
-/** Called when a finished-good part gets its Artwork No. (Father Code). */
+/** Called when a finished-good part gets its Artwork No. (Parent Code). */
 export async function createProduct(tx: Tx, a: Actor, input: ProductInput) {
   const productCode = input.productCode.trim().toUpperCase();
   if (await tx.product.findUnique({ where: { productCode } })) throw errors.validation([{ path: "code", message: `${productCode} already has a Master Card record` }]);
   await tx.$queryRaw`SELECT id FROM boms WHERE id = ${input.bomId} FOR UPDATE`;
   const bom = await tx.bom.findUnique({ where: { id: input.bomId }, include: { product: true } });
-  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Father Code" }]);
+  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
-  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Father Code belongs to one finished-good part.` }]);
+  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Parent Code belongs to one finished-good part.` }]);
   const product = await tx.product.create({
     data: {
       productCode,
@@ -268,18 +408,19 @@ export async function syncProductFromPart(tx: Tx, partId: string, part: { descri
 // Master Card revisions
 // ---------------------------------------------------------------------------
 
-/** New draft: spec and routine from the latest released card, current Father Code revisions. */
+/** New draft: spec and routine from the latest released card, current Parent Code revisions. */
 export async function createDraft(tx: Tx, a: Actor, productId: string) {
   const p = await lockProduct(tx, productId);
   if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
   const existing = await tx.masterCardRevision.findFirst({ where: { productId, status: "DRAFT" } });
   if (existing) throw errors.rule("DRAFT_EXISTS", `Master Card Rev ${existing.revisionNo} is already a draft. Edit or discard it first.`);
   const [released, max, revs] = await Promise.all([
-    tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } }),
+    // The latest released or sample revision: a new draft carries on from a sample that wasn't released yet.
+    tx.masterCardRevision.findFirst({ where: { productId, status: { in: ["RELEASED", "SAMPLE"] } }, orderBy: { revisionNo: "desc" } }),
     tx.masterCardRevision.aggregate({ where: { productId }, _max: { revisionNo: true } }),
     currentRevisions(tx, p.bomId),
   ]);
-  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Father Code ${revs.bom.fatherCode} is inactive.`);
+  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${revs.bom.fatherCode} is inactive.`);
   const revisionNo = (max._max.revisionNo ?? 0) + 1;
   const card = await tx.masterCardRevision.create({
     data: {
@@ -310,7 +451,7 @@ export async function updateDraft(tx: Tx, a: Actor, productId: string, cardId: s
   const changed: Record<string, unknown> = {};
   if (input.spec) {
     const spec = cleanSpec(input.spec);
-    await checkSpecRefs(tx, spec);
+    await checkSpecRefs(tx, spec, input.routineId === undefined ? card.routineId : input.routineId);
     data.spec = spec as Prisma.InputJsonValue;
     changed.spec = data.spec;
   }
@@ -334,32 +475,87 @@ export async function updateDraft(tx: Tx, a: Actor, productId: string, cardId: s
   return updated;
 }
 
-export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: string, now: Date) {
+/** Whether this label needs the customer's approval, and an approved sample, before a Master Card is released. */
+export async function setReleaseRules(tx: Tx, a: Actor, productId: string, rules: { requireApproval?: boolean; requireSample?: boolean }) {
+  const p = await lockProduct(tx, productId);
+  const next = { requireApproval: rules.requireApproval ?? p.requireApproval, requireSample: rules.requireSample ?? p.requireSample };
+  if (next.requireApproval === p.requireApproval && next.requireSample === p.requireSample) return;
+  await tx.product.update({ where: { id: productId }, data: { ...next, updatedById: a.user.id } });
+  await audit(tx, a, p, "APPROVAL_RULE_CHANGED", { previous: { requireApproval: p.requireApproval, requireSample: p.requireSample }, next });
+}
+
+/** The draft's checks (what release would check, without the customer's answers), as a list. */
+async function cardChecks(tx: Tx, card: MasterCardRevision) {
+  const spec = (card.spec ?? {}) as CardSpec;
+  const steps = card.routineId ? await tx.routineStep.findMany({ where: { routineId: card.routineId }, select: { seq: true } }) : null;
+  const comp = card.componentRevisionId ? await tx.bomComponentRevision.findUnique({ where: { id: card.componentRevisionId }, include: { lines: LINE_INCLUDE } }) : null;
+  const die = spec.dieCutId ? await tx.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
+  const problems = draftProblems(spec, card, comp?.lines ?? [], materialSpec(spec, comp?.lines ?? [], die), steps?.map((s) => s.seq) ?? null);
+  const colours = (await colourLookup(tx, [spec]))(spec, card.status !== "DRAFT");
+  problems.push(...retiredColours(colours));
+  return { spec, comp, problems, colours };
+}
+/** The colour standard revisions as they are now, written into the spec (release or sample freeze). */
+const frozenSpec = (spec: CardSpec, colours: CardColour[]) => (spec.colourSpec ? { ...spec, colourSpec: spec.colourSpec.map((c, i) => ({ ...c, standardRevisionId: colours[i]!.standard?.revisionId ?? null })) } : spec);
+
+/**
+ * Freezes a complete draft for a sample: same checks as a release except the
+ * customer's answers, colours fixed to their current standard revision. From
+ * now on the revision can't change; a change = a new draft (based on it).
+ */
+export async function freezeForSample(tx: Tx, a: Actor, productId: string, cardId: string, sampleRef: string) {
   const p = await lockProduct(tx, productId);
   const card = await draftOf(tx, p, cardId);
   if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
-  const spec = (card.spec ?? {}) as CardSpec;
-  const comp = card.componentRevisionId ? await tx.bomComponentRevision.findUnique({ where: { id: card.componentRevisionId }, include: { lines: LINE_INCLUDE } }) : null;
-  const die = spec.dieCutId ? await tx.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
-  const problems = [...releaseProblems(spec, card), ...qpaProblems(materialSpec(spec, comp?.lines ?? [], die).lines)];
+  const { spec, problems, colours } = await cardChecks(tx, card);
+  if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be used for a sample: ${problems.join("; ")}.`, { problems });
+  const frozen = await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "SAMPLE", spec: frozenSpec(spec, colours) as Prisma.InputJsonValue } });
+  await audit(tx, a, p, "MASTER_CARD_FROZEN_FOR_SAMPLE", { next: { revisionNo: card.revisionNo, sample: sampleRef } });
+  return frozen;
+}
+
+/** The card revision a sample Job Order runs from: frozen for a sample, or released. */
+export async function sampleCardSnapshot(db: DbOrTx, cardId: string) {
+  const card = await db.masterCardRevision.findUnique({ where: { id: cardId }, include: { product: true } });
+  if (!card) throw errors.notFound("Master Card revision");
+  if (card.status !== "SAMPLE" && card.status !== "RELEASED") throw errors.rule("CARD_NOT_FROZEN", `Master Card Rev ${card.revisionNo} is ${card.status.toLowerCase()}: a sample runs from a revision frozen for it or released.`);
+  const { product, ...rest } = card;
+  return { product, card: rest };
+}
+
+export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: string, now: Date) {
+  const p = await lockProduct(tx, productId);
+  const card = await tx.masterCardRevision.findUnique({ where: { id: cardId } });
+  if (!card || card.productId !== p.id) throw errors.notFound("Master Card revision");
+  if (!(RELEASABLE as readonly string[]).includes(card.status)) throw errors.rule("CARD_NOT_DRAFT", `Master Card Rev ${card.revisionNo} is ${card.status.toLowerCase()} and can't be released. Start a new draft instead.`);
+  if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
+  const { spec, comp, problems, colours } = await cardChecks(tx, card);
+  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
+  const gaps = approvalGaps(await approvalStates(tx, p.id), art, colours);
+  if (p.requireApproval) problems.push(...gaps);
+  if (p.requireSample) problems.push(...sampleProblems(card, await goldenCards(tx, p.id)));
   if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be released: ${problems.join("; ")}.`, { problems });
   const previous = await tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } });
-  if (previous) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
-  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id } });
+  // The released revision and older sample revisions are replaced; newer drafts and samples stay.
+  await tx.masterCardRevision.updateMany({ where: { productId, revisionNo: { lt: card.revisionNo }, status: { in: ["RELEASED", "SAMPLE"] } }, data: { status: "SUPERSEDED", supersededAt: now } });
+  if (previous && previous.revisionNo > card.revisionNo) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
+  // A sample revision already holds its colour revisions (frozen when the sample was made).
+  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, ...(card.status === "DRAFT" ? { spec: frozenSpec(spec, colours) as Prisma.InputJsonValue } : {}) } });
   // The released card's header is the customer reference the shop floor and labels use.
+  // A customer code from the Customer master gives the customer's name.
+  const customer = spec.customerCode ? await tx.customer.findUnique({ where: { code: spec.customerCode.toUpperCase() } }) : null;
   await tx.product.update({
     where: { id: productId },
     data: {
       currentCardRevNo: card.revisionNo,
-      ...(spec.customerCode !== undefined ? { customerName: spec.customerCode } : {}),
+      ...(spec.customerCode !== undefined ? { customerName: customer?.name ?? spec.customerCode } : {}),
       ...(spec.customerPartCode !== undefined ? { customerPartNo: spec.customerPartCode } : {}),
       updatedById: a.user.id,
     },
   });
-  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
   await audit(tx, a, p, "MASTER_CARD_RELEASED", {
     previous: previous ? { revisionNo: previous.revisionNo } : undefined,
-    next: { revisionNo: card.revisionNo, artworkRevision: art.revisionNo, componentRevision: comp?.revisionNo ?? null },
+    next: { revisionNo: card.revisionNo, artworkRevision: art.revisionNo, componentRevision: comp?.revisionNo ?? null, ...(gaps.length ? { releasedWithout: gaps } : {}) },
     remarks: card.changeNote,
   });
   return { revisionNo: card.revisionNo, superseded: previous?.revisionNo ?? null };
@@ -377,9 +573,9 @@ export async function discardDraft(tx: Tx, a: Actor, productId: string, cardId: 
 // ---------------------------------------------------------------------------
 
 /**
- * For a Father Code that belongs to a product: the product's released Master
- * Card (refuses when there is none). For a Father Code without a product:
- * null, and the caller uses the Father Code's current revisions.
+ * For a Parent Code that belongs to a product: the product's released Master
+ * Card (refuses when there is none). For a Parent Code without a product:
+ * null, and the caller uses the Parent Code's current revisions.
  */
 export async function cardSnapshot(db: DbOrTx, bomId: string) {
   const product = await db.product.findUnique({ where: { bomId } });
@@ -395,7 +591,7 @@ export async function cardSnapshot(db: DbOrTx, bomId: string) {
 // ---------------------------------------------------------------------------
 
 const CARD_INCLUDE = {
-  artworkRevision: { select: { revisionNo: true, labelDescription: true, file: true } },
+  artworkRevision: { select: { id: true, revisionNo: true, labelDescription: true, file: true } },
   componentRevision: { select: { revisionNo: true, lines: LINE_INCLUDE } },
   routine: { select: { id: true, code: true, name: true, steps: { orderBy: { seq: "asc" as const }, include: { process: { select: { id: true, name: true } } } } } },
 } as const;
@@ -404,17 +600,22 @@ type CardRow = Prisma.MasterCardRevisionGetPayload<{ include: typeof CARD_INCLUD
 
 type DieRow = { id: string; code: string; description: string; across: number; around: number; repeatMm: Prisma.Decimal | null; labelWidthMm: Prisma.Decimal; labelHeightMm: Prisma.Decimal };
 
-function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>) {
+function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, rules: { requireApproval: boolean; requireSample: boolean }, golden: Set<string>) {
   const spec = (c.spec ?? {}) as CardSpec;
   const die = spec.dieCutId ? (dies.get(spec.dieCutId) ?? null) : null;
   const material = materialSpec(spec, c.componentRevision?.lines ?? [], die);
+  const colours = look(spec, c.status !== "DRAFT");
+  const gaps = approvalGaps(approvals, c.artworkRevision, colours);
   return {
     id: c.id,
     revisionNo: c.revisionNo,
     status: c.status,
     spec,
     changeNote: c.changeNote,
-    artwork: { revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
+    colours: colours.map((x) => ({ ...x, approval: x.standard ? approvals.colour(x.standard.revisionId) : null })),
+    /** What the customer has not approved; blocks the release only when the label needs it. */
+    approvalGaps: gaps,
+    artwork: { id: c.artworkRevision.id, approval: approvals.artwork(c.artworkRevision.id), revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
     component: c.componentRevision
       ? {
           revisionNo: c.componentRevision.revisionNo,
@@ -428,7 +629,11 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
     die: die ? { id: die.id, code: die.code, description: die.description, across: die.across, around: die.around, repeatMm: die.repeatMm ? q(die.repeatMm) : null, labelWidthMm: q(die.labelWidthMm), labelHeightMm: q(die.labelHeightMm) } : null,
     dieSpec: material.die,
     qpa: material.lines,
-    releaseProblems: c.status === "DRAFT" ? [...releaseProblems(spec, c), ...qpaProblems(material.lines)] : [],
+    releaseProblems: (RELEASABLE as readonly string[]).includes(c.status)
+      ? [...draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null), ...retiredColours(colours), ...(rules.requireApproval ? gaps : []), ...(rules.requireSample ? sampleProblems(c, golden) : [])]
+      : [],
+    /** A sample of this revision was approved (golden sample). */
+    goldenSample: golden.has(c.id),
     createdBy: names.get(c.createdById) ?? null,
     createdAt: c.createdAt,
     releasedBy: c.releasedById ? (names.get(c.releasedById) ?? null) : null,
@@ -444,7 +649,7 @@ export async function productDetail(db: DbOrTx, id: string) {
       part: { select: { id: true, code: true, nmiNo: true, description: true } },
       bom: { select: { id: true, fatherCode: true, status: true, labelDescription: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
       cards: { orderBy: { revisionNo: "desc" }, include: CARD_INCLUDE },
-      productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },
+      productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, kind: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },
     },
   });
   if (!p) throw errors.notFound("Product");
@@ -453,9 +658,14 @@ export async function productDetail(db: DbOrTx, id: string) {
   const current = { artworkRevNo: p.bom.currentArtworkRevNo, componentRevNo: p.bom.currentComponentRevNo };
   const dieIds = [...new Set(p.cards.map((c) => (c.spec as CardSpec | null)?.dieCutId).filter((x): x is string => !!x))];
   const dies = new Map((dieIds.length ? await db.dieCut.findMany({ where: { id: { in: dieIds } } }) : []).map((d) => [d.id, d]));
-  const cards = p.cards.map((c) => cardView(c, names, current, dies));
+  const look = await colourLookup(db, p.cards.map((c) => (c.spec ?? {}) as CardSpec));
+  const approvals = await approvalStates(db, p.id);
+  const golden = await goldenCards(db, p.id);
+  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p, golden));
   const released = cards.find((c) => c.status === "RELEASED") ?? null;
   const draft = cards.find((c) => c.status === "DRAFT") ?? null;
+  /** Revisions frozen for a sample and not released (newest first). */
+  const samples = cards.filter((c) => c.status === "SAMPLE");
   const thumb = released?.artwork.file ?? draft?.artwork.file ?? cards[0]?.artwork.file ?? null;
   return {
     id: p.id,
@@ -467,13 +677,16 @@ export async function productDetail(db: DbOrTx, id: string) {
     uom: p.uom,
     status: p.status,
     remarks: p.remarks,
+    requireApproval: p.requireApproval,
+    requireSample: p.requireSample,
     currentCardRevNo: p.currentCardRevNo,
     createdAt: p.createdAt,
     fatherCode: { ...p.bom, newerThanReleased: !!released && (!released.artwork.current || (released.component ? !released.component.current : p.bom.currentComponentRevNo > 0)) },
     artworkFile: thumb,
     released,
     draft,
-    cards: cards.map((c) => ({ id: c.id, revisionNo: c.revisionNo, status: c.status, artworkRevision: c.artwork.revisionNo, componentRevision: c.component?.revisionNo ?? null, changeNote: c.changeNote, releasedAt: c.releasedAt, releasedBy: c.releasedBy, supersededAt: c.supersededAt, createdAt: c.createdAt })),
-    orders: p.productionJobOrders.map((o) => ({ id: o.id, pjoNo: o.pjoNo, status: o.status, orderQty: q(o.orderQty), uom: o.uom, requiredDate: o.requiredDate, cardRevisionNo: o.masterCardRevision?.revisionNo ?? null })),
+    samples,
+    cards: cards.map((c) => ({ id: c.id, revisionNo: c.revisionNo, status: c.status, goldenSample: c.goldenSample, artworkRevision: c.artwork.revisionNo, componentRevision: c.component?.revisionNo ?? null, changeNote: c.changeNote, releasedAt: c.releasedAt, releasedBy: c.releasedBy, supersededAt: c.supersededAt, createdAt: c.createdAt })),
+    orders: p.productionJobOrders.map((o) => ({ id: o.id, pjoNo: o.pjoNo, kind: o.kind, status: o.status, orderQty: q(o.orderQty), uom: o.uom, requiredDate: o.requiredDate, cardRevisionNo: o.masterCardRevision?.revisionNo ?? null })),
   };
 }

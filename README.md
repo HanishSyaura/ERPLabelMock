@@ -28,7 +28,8 @@ docs/     Plan, database design
 
 1. **MySQL 8.4** on `127.0.0.1:3306` with databases `label_mes_dev` and
    `label_mes_test` and a `label_mes` user. On this machine it is the Windows
-   service `LabelMES-MySQL` (data in `%LOCALAPPDATA%\label-mes-mysql`).
+   service `LabelMES-MySQL` (config and data in `C:\ProgramData\LabelMES\mysql`;
+   not under `%LOCALAPPDATA%`, which the Claude desktop app keeps a private copy of).
    Docker alternative: `npm run db:docker:up` (uses `docker-compose.yml`).
 2. `npm install`
 3. `copy server\.env.example server\.env` and fill in `DATABASE_URL`,

@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Plus, Trash2, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -8,6 +9,7 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
+import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspectionTemplates, type CheckResult, type Disposition, type InspectionDetail } from "./api";
 
 /**
@@ -119,7 +121,7 @@ export function IqcReceivingJourney() {
       <Card className="mb-4">
         <Journey steps={steps} current={step} />
       </Card>
-      {error && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{error}</p>}
+      {error && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{error}</p>}
 
       {step === "lot" && (
         <Card title="1. The lot received">
@@ -141,7 +143,7 @@ export function IqcReceivingJourney() {
             <Field label="Lot / roll no." required>{(p) => <Input {...p} value={lot.lotRef} onChange={(e) => setLot((l) => ({ ...l, lotRef: e.target.value }))} />}</Field>
             <Field label={`Quantity${part ? ` (${part.uom})` : ""}`} required>{(p) => <Input {...p} inputMode="decimal" value={lot.qty} onChange={(e) => setLot((l) => ({ ...l, qty: e.target.value }))} />}</Field>
             <Field label="Delivery order / GRN">{(p) => <Input {...p} value={lot.deliveryRef} onChange={(e) => setLot((l) => ({ ...l, deliveryRef: e.target.value }))} />}</Field>
-            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <Input {...p} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} />}</Field>
+            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} /><SupplierNameOptions /></>}</Field>
             <Field label="Sample size" hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={lot.sampleSize} onChange={(e) => setLot((l) => ({ ...l, sampleSize: e.target.value }))} />}</Field>
             <Field label="Template" hint="Empty = the part category's default.">
               {(p) => (
@@ -162,7 +164,7 @@ export function IqcReceivingJourney() {
       {step === "inspect" && i && (
         <Card title={`2. Inspect ${i.inspNo}`}>
           <p className="mb-3 text-sm text-muted">
-            {i.part?.code} · lot {i.lotRef} · {i.qty} {i.uom} {i.sampleSize ? `(sample ${i.sampleSize})` : "(100 %)"}
+            {i.part?.code} · lot {i.lotRef} · {formatQty(i.qty)} {i.uom} {i.sampleSize ? `(sample ${i.sampleSize})` : "(100 %)"}
           </p>
           {i.checks.length === 0 && <p className="mb-3 text-sm text-muted">No template checks: record defects and the reject quantity.</p>}
           <ul className="space-y-3">
@@ -263,8 +265,7 @@ export function IqcReceivingJourney() {
                 {accepted.toLocaleString()} {i.uom} of lot {i.lotRef} is released. Record where it is kept (Location Qty, keyed in by hand until the WMS integration).
               </p>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Warehouse code" required>{(p) => <Input {...p} value={loc.warehouseCode} onChange={(e) => setLoc((l) => ({ ...l, warehouseCode: e.target.value }))} />}</Field>
-                <Field label="Location code" required>{(p) => <Input {...p} value={loc.locationCode} onChange={(e) => setLoc((l) => ({ ...l, locationCode: e.target.value }))} />}</Field>
+                <StorageFields value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
                 <Field label="Shelf">{(p) => <Input {...p} value={loc.shelfLocation} onChange={(e) => setLoc((l) => ({ ...l, shelfLocation: e.target.value }))} />}</Field>
               </div>
             </>
@@ -306,7 +307,7 @@ export function IqcReceivingJourney() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <span className="text-xs text-muted">
             Step {index + 1} of 4 · {steps[index]!.label}
           </span>

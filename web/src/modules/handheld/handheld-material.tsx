@@ -93,7 +93,7 @@ function FindMrs({ type, title, onBack, onPick }: { type: MovementType; title: s
         <div className="space-y-2">
           <p className="text-base font-medium">Several MRS match. Choose one:</p>
           {open.map((m) => (
-            <button key={m.id} onClick={() => onPick(m.id)} className="flex w-full items-center justify-between gap-3 rounded-xl border-2 border-line bg-surface p-4 text-left">
+            <button key={m.id} onClick={() => onPick(m.id)} className="flex w-full items-center justify-between gap-3 rounded-md edge bg-surface p-4 text-left">
               <span className="min-w-0">
                 <span className="block text-lg font-semibold">{m.mrsNo}</span>
                 <span className="block truncate text-sm text-muted">
@@ -135,7 +135,7 @@ function PickLine({ type, mrsId, onBack, onPick }: { type: MovementType; mrsId: 
         {m.lines.map((l) => {
           const ok = lineAllowed(type, l);
           return (
-            <button key={l.id} disabled={!ok} onClick={() => onPick(l.id)} className={cn("w-full rounded-xl border-2 p-4 text-left", ok ? "border-line bg-surface active:bg-surface-2" : "border-line bg-surface-2 opacity-50")}>
+            <button key={l.id} disabled={!ok} onClick={() => onPick(l.id)} className={cn("w-full rounded-xl border-2 p-4 text-left", ok ? "border-edge bg-surface active:bg-surface-2" : "border-line bg-surface-2 opacity-50")}>
               <p className="text-lg font-semibold">{l.materialCode}</p>
               <p className="text-sm text-muted">{l.materialDescription}</p>
               <p className="mt-1 text-base tabular-nums">{lineLimit(type, l)}</p>
@@ -217,7 +217,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {reasons.data?.map((r) => (
-                <button key={r.id} type="button" onClick={() => setReason(r.id)} aria-pressed={reason === r.id} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", reason === r.id ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface")}>
+                <button key={r.id} type="button" onClick={() => setReason(r.id)} aria-pressed={reason === r.id} className={cn("min-h-14 rounded-xl border-2 p-2 text-base font-medium", reason === r.id ? "border-primary bg-primary-soft text-primary" : "border-edge bg-surface")}>
                   {r.description}
                 </button>
               ))}
@@ -230,7 +230,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
           <legend className="mb-2 text-base font-semibold">At which process? (optional)</legend>
           <div className="grid grid-cols-2 gap-2">
             {mrs.data.workOrder.processes.map((p) => (
-              <button key={p.id} type="button" onClick={() => setStep(step === p.id ? "" : p.id)} aria-pressed={step === p.id} className={cn("min-h-14 rounded-xl border-2 p-2 text-base", step === p.id ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface")}>
+              <button key={p.id} type="button" onClick={() => setStep(step === p.id ? "" : p.id)} aria-pressed={step === p.id} className={cn("min-h-14 rounded-xl border-2 p-2 text-base", step === p.id ? "border-primary bg-primary-soft text-primary" : "border-edge bg-surface")}>
                 {p.seq}. {p.name}
               </button>
             ))}

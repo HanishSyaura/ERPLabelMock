@@ -19,6 +19,7 @@
     "vite": "^8.3.8"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "@tanstack/react-query": "^5.108.1",
     "bwip-js": "^4.11.4",
     "clsx": "^2.1.1",

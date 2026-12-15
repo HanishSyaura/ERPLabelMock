@@ -10,7 +10,8 @@ import { normQty } from "./bom.rules";
 import * as svc from "./bom.service";
 import { duplicateWarnings } from "./duplicates";
 import { fileView } from "./files.routes";
-import { UOM_CODES } from "./uom";
+import { uomCode } from "./uom";
+import { checkUoms } from "../masterdata/references.routes";
 
 const bomParam = z.object({ id: z.uuid() });
 const sonParam = z.object({ id: z.uuid(), sonId: z.uuid() });
@@ -24,7 +25,7 @@ const quantity = z
   .nullable()
   .transform((v) => (v === "" || v === undefined ? null : v))
   .refine((v) => v === null || (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 1e14), "Enter a quantity greater than 0");
-const uom = z.enum(UOM_CODES, { message: "Choose a unit" }).optional().nullable();
+const uom = uomCode.optional().nullable();
 const remarks = z.string().trim().max(500).optional().nullable();
 
 const createSchema = z.object({ fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, changeNote: note });
@@ -159,7 +160,7 @@ export function bomRoutes(deps: Deps) {
   r.get("/:id", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, bomParam);
     const bom = await db.bom.findUnique({ where: { id }, include: { product: { select: { id: true, productCode: true, partId: true, currentCardRevNo: true } } } });
-    if (!bom) throw errors.notFound("Father Code");
+    if (!bom) throw errors.notFound("Parent Code");
     const [artwork, lines, sonCodes, componentRev] = await Promise.all([
       db.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId: id, revisionNo: bom.currentArtworkRevNo } }, include: { file: true } }),
       svc.currentLines(db, bom),
@@ -195,7 +196,7 @@ export function bomRoutes(deps: Deps) {
           return { ...l, status: son?.status ?? "ACTIVE", materialActive: son?.material.status === "ACTIVE" };
         }),
         removedSonCount: sonCodes.filter((s) => s.status === "REMOVED").length,
-        /** The finished-good part whose Master Card this Father Code carries. */
+        /** The finished-good part whose Master Card this Parent Code carries. */
         finishedPart: bom.product ? { productId: bom.product.id, partId: bom.product.partId, code: bom.product.productCode, currentCardRevNo: bom.product.currentCardRevNo } : null,
       }),
     );
@@ -208,6 +209,7 @@ export function bomRoutes(deps: Deps) {
     res.json(
       ok(
         revs.map((r) => ({
+          id: r.id,
           revisionNo: r.revisionNo,
           labelDescription: r.labelDescription,
           changeType: r.changeType,
@@ -268,7 +270,7 @@ export function bomRoutes(deps: Deps) {
     );
   });
 
-  /** BOM audit history (artwork, Son Codes, status). */
+  /** BOM audit history (artwork, Component Codes, status). */
   r.get("/:id/history", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, bomParam);
     const rows = await db.auditLog.findMany({ where: { entityType: "bom", entityId: id }, orderBy: { id: "desc" }, take: 200 });
@@ -316,6 +318,7 @@ export function bomRoutes(deps: Deps) {
   r.post("/:id/son-codes", requirePermission("bom.son.add"), async (req, res) => {
     const { id } = params(req, bomParam);
     const input = body(req, addSchema);
+    await checkUoms(db, input.lines.map((l, i) => ({ path: `lines.${i}.uom`, uom: l.uom })));
     const result = await db.$transaction((tx) => svc.addSonCodes(tx, actor(req), id, input));
     res.status(201).json(ok(result));
   });
@@ -323,6 +326,7 @@ export function bomRoutes(deps: Deps) {
   r.patch("/:id/son-codes/:sonId", requirePermission("bom.son.edit"), async (req, res) => {
     const { id, sonId } = params(req, sonParam);
     const input = body(req, editSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     const result = await db.$transaction((tx) => svc.editSonCode(tx, actor(req), id, sonId, input));
     res.json(ok(result));
   });

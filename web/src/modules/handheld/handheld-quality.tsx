@@ -6,6 +6,7 @@ import { Button, Spinner } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
+import { StorageFields } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCandidates, type Disposition, type InspectionDetail, type QcType } from "@/modules/qc/api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
@@ -34,7 +35,7 @@ function StepBar({ steps, current }: { steps: string[]; current: number }) {
         ))}
       </div>
       <p className="mt-1 text-sm text-muted">
-        Step {Math.min(current + 1, steps.length)} of {steps.length} · <span className="font-semibold text-fg">{steps[Math.min(current, steps.length - 1)]}</span>
+        Step {Math.min(current + 1, steps.length)} of {steps.length} · <span className="font-semibold text-text">{steps[Math.min(current, steps.length - 1)]}</span>
       </p>
     </div>
   );
@@ -181,17 +182,17 @@ function PartFinder({ onPick, onBack }: { onPick: (p: PartOption) => void; onBac
   return (
     <div className="space-y-4">
       <BackLink onClick={onBack} />
-      <div className="rounded-xl border-2 border-line bg-surface p-3">
+      <div className="rounded-md edge bg-surface p-3">
         <p className="mb-2 text-base font-semibold">Scan the part barcode on the delivery</p>
         <ScanBox label="Part code" placeholder="e.g. PP-WHT-80" onScan={(c) => void scan(c)} busy={busy} />
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {term && (
         <div className="space-y-2">
-          <p className="text-sm font-semibold tracking-wide text-muted uppercase">Matches for “{term}”</p>
+          <p className="text-sm font-semibold text-muted">Matches for “{term}”</p>
           {list.isPending && <Spinner />}
           {list.data?.map((p) => (
-            <button key={p.id} onClick={() => onPick(p)} className="flex min-h-16 w-full items-center gap-3 rounded-xl border-2 border-line bg-surface p-3 text-left active:bg-surface-2">
+            <button key={p.id} onClick={() => onPick(p)} className="flex min-h-16 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2">
               <span className="min-w-0 flex-1">
                 <span className="block text-lg font-semibold">{p.code}</span>
                 <span className="block truncate text-sm text-muted">
@@ -240,14 +241,13 @@ function StoreScreen({ inspId, part, lotRef, onSkip, onStored }: { inspId: strin
   return (
     <div className="space-y-4">
       <div className="rounded-xl bg-surface-2 p-3">
-        <p className="text-xs text-muted uppercase">Accepted to store</p>
+        <p className="text-xs text-muted">Accepted to store</p>
         <p className="text-3xl font-bold tabular-nums">
           {accepted.toLocaleString()} <span className="text-base font-normal text-muted">{i.uom}</span>
         </p>
         <p className="text-sm text-muted">Lot {lotRef}</p>
       </div>
-      <TextInput label="Warehouse code *" value={loc.warehouseCode} onChange={(v) => setLoc((l) => ({ ...l, warehouseCode: v }))} />
-      <TextInput label="Location code *" value={loc.locationCode} onChange={(v) => setLoc((l) => ({ ...l, locationCode: v }))} />
+      <StorageFields large value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
       <TextInput label="Shelf" value={loc.shelfLocation} onChange={(v) => setLoc((l) => ({ ...l, shelfLocation: v }))} />
       {error && <Alert tone="danger">{error}</Alert>}
       <BigButton variant="primary" loading={busy} disabled={!loc.warehouseCode.trim() || !loc.locationCode.trim()} onClick={() => void save()}>
@@ -287,7 +287,7 @@ export function HandheldOqc() {
   const [mode, setMode] = useState<"home" | "offer" | "inspect" | "decide" | "done">("home");
   const [inspId, setInspId] = useState<string | null>(null);
   const toModule = () => navigate("/hh/module/quality");
-  const open = useInspections("OQC", { page: 1, view: "open" });
+  const open = useInspections("OQC", { page: 1, pageSize: 100, view: "open" });
   const reset = () => {
     setInspId(null);
     setMode("home");
@@ -303,8 +303,8 @@ export function HandheldOqc() {
       {mode === "home" && (
         <div className="space-y-4">
           {can("qc.oqc.inspect") && (
-            <button onClick={() => setMode("offer")} className="flex min-h-20 w-full items-center gap-4 rounded-xl border-2 border-success bg-success-soft p-3 text-left active:scale-[0.99]">
-              <span className="grid size-12 place-items-center rounded-lg bg-success text-white">
+            <button onClick={() => setMode("offer")} className="flex min-h-20 w-full items-center gap-4 rounded-xl edge bg-success-soft p-3 text-left active:scale-[0.99]">
+              <span className="grid size-12 place-items-center rounded-lg bg-success-fill text-on-fill">
                 <Plus className="size-7" />
               </span>
               <span className="min-w-0 flex-1">
@@ -315,7 +315,7 @@ export function HandheldOqc() {
             </button>
           )}
           <section className="space-y-2">
-            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Waiting lots</h2>
+            <h2 className="text-sm font-semibold text-muted">Waiting lots</h2>
             {open.isPending && <Spinner />}
             {open.error && <ErrorPanel message={(open.error as Error).message} onRetry={() => void open.refetch()} />}
             {open.data && !open.data.data.length && <p className="rounded-xl bg-surface-2 p-4 text-base text-muted">No OQC lots are waiting.</p>}
@@ -326,7 +326,7 @@ export function HandheldOqc() {
                   setInspId(l.id);
                   setMode(l.status === "IN_INSPECTION" ? "inspect" : "decide");
                 }}
-                className="flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-line bg-surface p-3 text-left active:bg-surface-2"
+                className="flex min-h-20 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2"
               >
                 <ClipboardCheck className="size-7 shrink-0 text-success" />
                 <span className="min-w-0 flex-1">
@@ -420,13 +420,13 @@ function OfferJobOrder({ onBack, onCheckedIn }: { onBack: () => void; onCheckedI
   return (
     <div className="space-y-4">
       <BackLink onClick={onBack} />
-      <div className="rounded-xl border-2 border-line bg-surface p-3">
+      <div className="rounded-md edge bg-surface p-3">
         <p className="mb-2 text-base font-semibold">Scan the Job Order</p>
         <ScanBox label="Job Order / PJO no." placeholder="e.g. WO-…" onScan={scan} />
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       <section className="space-y-2">
-        <p className="text-sm font-semibold tracking-wide text-muted uppercase">{term ? `Matches for “${term}”` : "Finished, not yet offered"}</p>
+        <p className="text-sm font-semibold text-muted">{term ? `Matches for “${term}”` : "Finished, not yet offered"}</p>
         {candidates.isPending && <Spinner />}
         {candidates.data && !candidates.data.length && <p className="rounded-xl bg-surface-2 p-4 text-base text-muted">No Job Order with finished labels to offer{term ? " matches" : ""}.</p>}
         {candidates.data?.map((x) => (
@@ -436,7 +436,7 @@ function OfferJobOrder({ onBack, onCheckedIn }: { onBack: () => void; onCheckedI
               setPick(x.id);
               setQty(x.availableQty);
             }}
-            className="flex min-h-16 w-full items-center gap-3 rounded-xl border-2 border-line bg-surface p-3 text-left active:bg-surface-2"
+            className="flex min-h-16 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2"
           >
             <span className="min-w-0 flex-1">
               <span className="block text-lg font-semibold">{x.woNo}</span>
@@ -536,14 +536,14 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
       </div>
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Checks {i.checks.length ? `(${i.checks.length - missing}/${i.checks.length})` : ""}</h2>
+        <h2 className="text-sm font-semibold text-muted">Checks {i.checks.length ? `(${i.checks.length - missing}/${i.checks.length})` : ""}</h2>
         {!i.checks.length && <p className="rounded-xl bg-surface-2 p-3 text-base text-muted">No template checks – record defects and the reject quantity.</p>}
         {i.checks.map((c, n) => {
           const r = results[n];
           const setR = (patch: Partial<{ pass: boolean | null; value: string }>) => setResults((m) => ({ ...m, [n]: { pass: null, value: "", ...m[n], ...patch } }));
           const mp = c.kind === "MEASURE" && r?.value ? measurePass(n, r.value) : null;
           return (
-            <div key={n} className="rounded-xl border-2 border-line bg-surface p-3">
+            <div key={n} className="rounded-md edge bg-surface p-3">
               <p className="text-base font-semibold">
                 {c.label}
                 {c.required && <span className="text-danger"> *</span>}
@@ -555,16 +555,16 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
               )}
               {c.kind === "MEASURE" ? (
                 <div className="mt-2 flex items-center gap-2">
-                  <input value={r?.value ?? ""} onChange={(e) => setR({ value: e.target.value.replace(/[^\d.-]/g, "") })} inputMode="decimal" aria-label={c.label} className="h-14 min-w-0 flex-1 rounded-xl border border-line bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
+                  <input value={r?.value ?? ""} onChange={(e) => setR({ value: e.target.value.replace(/[^\d.-]/g, "") })} inputMode="decimal" aria-label={c.label} className="h-14 min-w-0 flex-1 rounded-md edge bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
                   <span className="w-12 text-base text-muted">{c.unit}</span>
                   {mp != null && <span className={cn("rounded-lg px-2 py-1 text-sm font-bold", mp ? "bg-success-soft text-success" : "bg-danger-soft text-danger")}>{mp ? "OK" : "OUT"}</span>}
                 </div>
               ) : (
                 <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button type="button" aria-pressed={r?.pass === true} onClick={() => setR({ pass: true })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === true ? "border-success bg-success text-white" : "border-line bg-surface text-success")}>
+                  <button type="button" aria-pressed={r?.pass === true} onClick={() => setR({ pass: true })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === true ? "border-edge bg-success-fill text-on-fill" : "border-line bg-surface text-success")}>
                     <Check className="size-6" /> Pass
                   </button>
-                  <button type="button" aria-pressed={r?.pass === false} onClick={() => setR({ pass: false })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === false ? "border-danger bg-danger text-white" : "border-line bg-surface text-danger")}>
+                  <button type="button" aria-pressed={r?.pass === false} onClick={() => setR({ pass: false })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === false ? "border-edge bg-danger-fill text-on-fill" : "border-line bg-surface text-danger")}>
                     <X className="size-6" /> Fail
                   </button>
                 </div>
@@ -575,24 +575,24 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
       </section>
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Defects found</h2>
+        <h2 className="text-sm font-semibold text-muted">Defects found</h2>
         <div className="grid gap-2">
           {defects.data?.map((d) => {
             const q = found[d.id] ?? 0;
             const set = (v: number) => setFound((m) => ({ ...m, [d.id]: Math.max(0, v) }));
             return (
-              <div key={d.id} className={cn("flex items-center gap-2 rounded-xl border-2 p-2", q ? "border-danger bg-danger-soft" : "border-line bg-surface")}>
+              <div key={d.id} className={cn("flex items-center gap-2 rounded-xl border-2 p-2", q ? "border-edge bg-danger-soft" : "border-edge bg-surface")}>
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-semibold">{d.name}</span>
                   <span className="text-xs text-muted">
                     {d.code} · {d.severity.toLowerCase()}
                   </span>
                 </span>
-                <button type="button" onClick={() => set(q - 1)} disabled={!q} className="grid size-12 place-items-center rounded-lg border border-line bg-surface disabled:opacity-40" aria-label={`Less ${d.name}`}>
+                <button type="button" onClick={() => set(q - 1)} disabled={!q} className="grid size-12 place-items-center rounded-md edge bg-surface disabled:opacity-40" aria-label={`Less ${d.name}`}>
                   <Minus className="size-5" />
                 </button>
                 <span className="w-10 text-center text-xl font-bold tabular-nums">{q}</span>
-                <button type="button" onClick={() => set(q + 1)} className="grid size-12 place-items-center rounded-lg border border-line bg-surface" aria-label={`More ${d.name}`}>
+                <button type="button" onClick={() => set(q + 1)} className="grid size-12 place-items-center rounded-md edge bg-surface" aria-label={`More ${d.name}`}>
                   <Plus className="size-5" />
                 </button>
               </div>
@@ -640,7 +640,7 @@ function DecideScreen({ type, inspId, onNext, nextLabel }: { type: QcType; inspI
   };
   return (
     <div className="space-y-4">
-      <div className={cn("rounded-2xl p-5 text-center", pass ? "bg-success text-white" : "bg-danger text-white")}>
+      <div className={cn("rounded-2xl p-5 text-center", pass ? "bg-success-fill text-on-fill" : "bg-danger-fill text-on-fill")}>
         <p className="text-4xl font-black tracking-wide">{pass ? "PASS" : "FAIL"}</p>
         <p className="mt-1 text-lg">{i.inspNo}</p>
         <p className="text-base opacity-90">{statusLine(i)}</p>
@@ -657,10 +657,10 @@ function DecideScreen({ type, inspId, onNext, nextLabel }: { type: QcType; inspI
       {pending &&
         (mayDispose ? (
           <section className="space-y-2">
-            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Disposition</h2>
+            <h2 className="text-sm font-semibold text-muted">Disposition</h2>
             <div className="grid gap-2">
               {DISPOSITIONS[type].map((d) => (
-                <button key={d} type="button" aria-pressed={disposition === d} onClick={() => setDisposition(d)} className={cn("min-h-14 rounded-xl border-2 px-3 text-left text-lg font-semibold", disposition === d ? "border-warning bg-warning-soft text-warning" : "border-line bg-surface")}>
+                <button key={d} type="button" aria-pressed={disposition === d} onClick={() => setDisposition(d)} className={cn("min-h-14 rounded-xl border-2 px-3 text-left text-lg font-semibold", disposition === d ? "border-warning bg-warning-soft text-warning" : "border-edge bg-surface")}>
                   {DISPOSITION_LABEL[d]}
                 </button>
               ))}

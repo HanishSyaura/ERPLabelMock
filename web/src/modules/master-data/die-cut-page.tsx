@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import {
   DIE_CONDITION_LABEL,
   DIE_CUT_LABEL,
@@ -112,7 +113,7 @@ export function DieCutPage() {
     <>
       <PageHeader
         title="Die Cut Master"
-        description="Cutting dies by die no.: label size and shape, layout across and around, rotary repeat, condition and where the die is kept."
+        description="Every cutting die: its label size, layout, condition and where it is kept."
         crumbs={[{ label: "Master Data" }, { label: "Die Cut Master" }]}
         actions={
           manage && (
@@ -296,7 +297,7 @@ function DieDialog({ die, onClose }: { die: DieCut | null; onClose: () => void }
             )}
           </Field>
           <Field label="Location" error={field("location")}>{(p) => <Input {...p} value={form.location} onChange={set("location")} placeholder="e.g. Rack B-3" />}</Field>
-          <Field label="Supplier" error={field("supplierName")}>{(p) => <Input {...p} value={form.supplierName} onChange={set("supplierName")} />}</Field>
+          <Field label="Supplier" error={field("supplierName")}>{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-3">{(p) => <Textarea {...p} rows={2} value={form.remarks} onChange={set("remarks")} />}</Field>
         </div>
       </form>

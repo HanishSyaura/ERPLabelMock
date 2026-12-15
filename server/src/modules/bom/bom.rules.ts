@@ -72,7 +72,7 @@ export function lineDiff(before: LineState, after: LineState) {
   return { sonCode: after.sonCode, before: pick(before), after: pick(after) };
 }
 
-/** Added / modified / removed between two component lists (matched by Son Code). */
+/** Added / modified / removed between two component lists (matched by Component Code). */
 export function diffLines(current: LineState[], next: LineState[]): ComponentChanges {
   const cur = new Map(current.map((l) => [l.sonCodeId, l]));
   const nxt = new Map(next.map((l) => [l.sonCodeId, l]));

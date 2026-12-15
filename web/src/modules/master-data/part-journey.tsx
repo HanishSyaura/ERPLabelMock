@@ -8,6 +8,7 @@ import { Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/compon
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useUoms } from "@/modules/bom/api";
+import { SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCategories, usePartGroups, type PartType, type SpecKey } from "./api";
 
 /**
@@ -17,7 +18,7 @@ import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCateg
  *   3 Technical the fields of the category kind (width, thickness, adhesive…)
  *   4 Shipping  reorder, lead time, over-receive tolerance, Require IQC
  *   5 Review    create
- *   Done        next: Location Qty, use it in Son Codes, receive it at IQC
+ *   Done        next: Location Qty, use it in Component Codes, receive it at IQC
  * Finished goods go through product onboarding (artwork → Master Card) instead.
  */
 type StepId = "type" | "general" | "technical" | "shipping" | "review" | "done";
@@ -98,7 +99,7 @@ export function NewPartJourney() {
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || busy ? undefined : go} locked={(s) => s === "done"} />
       </Card>
-      {errors.form && <p className="mb-4 rounded-md bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
+      {errors.form && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
 
       {step === "type" && (
         <Card title="1. What kind of part?">
@@ -172,7 +173,7 @@ export function NewPartJourney() {
                 </>
               )}
             </Field>
-            <Field label="Supplier">{(p) => <Input {...p} value={f.supplierName} onChange={set("supplierName")} />}</Field>
+            <Field label="Supplier" hint="From the Supplier Master, or type a name">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={f.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
             <Field label="Supplier part no.">{(p) => <Input {...p} value={f.supplierPartNo} onChange={set("supplierPartNo")} />}</Field>
             <Field label="Specification" className="sm:col-span-2">{(p) => <Textarea {...p} rows={2} value={f.specification} onChange={set("specification")} />}</Field>
           </div>
@@ -285,14 +286,14 @@ export function NewPartJourney() {
             items={[
               { label: "UOM conversion and Location Qty", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=location`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
-              { label: "Use it in a BOM", detail: "Pick it as a Son Code on a Father Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Bill of Material</Link> },
+              { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Parent Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
           />
         </div>
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button disabled={index === 0 || busy} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>

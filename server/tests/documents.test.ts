@@ -7,7 +7,7 @@ const t = setupDb();
 const layout = () => ({
   page: { size: "A4", orientation: "portrait", marginMm: 12, fontSizePt: 9, accent: "primary", density: "comfortable" },
   header: { showLogo: true, logoAlign: "left", showCompanyName: true, showAddress: true, showContact: true, showRegistration: false, title: "Production Job Order", subtitle: "", showDocNo: true, showDocDate: true, showBarcode: true, repeat: "all", divider: true, extraText: "" },
-  sections: [{ key: "order", enabled: true, title: "Order details" }, { key: "components", enabled: true, title: "Son Codes", columns: ["sonCode", "materialCode"] }],
+  sections: [{ key: "order", enabled: true, title: "Order details" }, { key: "components", enabled: true, title: "Component Codes", columns: ["sonCode", "materialCode"] }],
   notes: { title: "", text: "" },
   signatures: [{ label: "Prepared by" }, { label: "Approved by" }],
   footer: { left: "{company}", center: "Printed {printedAt}", right: "", showPageNumbers: true, divider: true },

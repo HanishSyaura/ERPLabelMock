@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { Button, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { newTxnId, useFormError } from "@/lib/use-form-error";
+import { formatQty } from "@/lib/utils";
 import { useToast } from "@/stores/toast";
 import { useUoms, type BomRow } from "@/modules/bom/api";
 import { ArtworkThumb } from "@/modules/bom/artwork";
@@ -19,13 +20,13 @@ const footer = (form: string, busy: boolean, onClose: () => void, label: string)
   </>
 );
 
-/** Search active Father Codes. */
+/** Search active Parent Codes. */
 function FatherCodePicker({ value, onChange, invalid }: { value: BomRow | null; onChange: (b: BomRow) => void; invalid?: boolean }) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["boms", "pick", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", pageSize: 8 })}`) });
   return (
     <div className="space-y-2">
-      <Input placeholder="Search Father Code or label description" value={q} onChange={(e) => setQ(e.target.value)} aria-invalid={invalid} />
+      <Input placeholder="Search Parent Code or label description" value={q} onChange={(e) => setQ(e.target.value)} aria-invalid={invalid} />
       <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-line p-1">
         {list.data?.data.map((b) => (
           <button
@@ -38,12 +39,12 @@ function FatherCodePicker({ value, onChange, invalid }: { value: BomRow | null; 
             <span className="min-w-0">
               <span className="block font-medium">{b.fatherCode}</span>
               <span className="block truncate text-xs text-muted">
-                {b.labelDescription} · Artwork Rev {String(b.artworkRevision).padStart(2, "0")} · {b.sonCount} Son Codes
+                {b.labelDescription} · Artwork Rev {String(b.artworkRevision).padStart(2, "0")} · {b.sonCount} Component Codes
               </span>
             </span>
           </button>
         ))}
-        {list.data?.data.length === 0 && <p className="p-2 text-sm text-muted">No active Father Code matches.</p>}
+        {list.data?.data.length === 0 && <p className="p-2 text-sm text-muted">No active Parent Code matches.</p>}
       </div>
     </div>
   );
@@ -69,11 +70,11 @@ export function NewPjoDialog({ onClose }: { onClose: () => void }) {
     });
   };
   return (
-    <Dialog open onClose={onClose} size="lg" title="New Production Job Order" description="Choose the Father Code; its current artwork and BOM revisions are frozen when the order is released." footer={footer("pjo-form", save.isPending, onClose, "Create")}>
+    <Dialog open onClose={onClose} size="lg" title="New Production Job Order" description="Choose the Parent Code; its current artwork and BOM revisions are frozen when the order is released." footer={footer("pjo-form", save.isPending, onClose, "Create")}>
       <form id="pjo-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
         <div className="sm:col-span-2">
           <p className="mb-1.5 text-sm font-medium">
-            Father Code<span className="ml-0.5 text-danger">*</span>
+            Parent Code<span className="ml-0.5 text-danger">*</span>
           </p>
           <FatherCodePicker value={bom} onChange={setBom} invalid={!!field("bomId")} />
           {field("bomId") && <p className="mt-1 text-xs text-danger">{field("bomId")}</p>}
@@ -234,38 +235,91 @@ export function JobOrderDialog({ pjo, wo, onClose }: { pjo?: PjoDetail; wo?: WoV
   );
 }
 
-export function AuthorizeDialog({ step, onClose }: { step: WoProcess; onClose: () => void }) {
+/** Supervisor decisions on one route step. `onDone` (optional) is called instead of `onClose` after a save. */
+export function AuthorizeDialog({ wo, step, onClose, onDone }: { wo: Pick<WoView, "processes" | "uom">; step: WoProcess; onClose: () => void; onDone?: () => void }) {
   const toast = useToast();
   const [form, setForm] = useState({ allowPartialTransfer: step.allowPartialTransfer, allowSplit: step.allowSplit, extraAllowedQty: step.extraAllowedQty, note: "" });
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => api.put(`/planning/work-order-processes/${step.id}/authorization`, form));
+  const changed = form.allowPartialTransfer !== step.allowPartialTransfer || form.allowSplit !== step.allowSplit || Number(form.extraAllowedQty) !== Number(step.extraAllowedQty);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: () => (toast.success("Authorisation saved."), onClose()), onError: handle });
+    if (changed) save.mutate(undefined, { onSuccess: () => (toast.success("Authorisation saved."), (onDone ?? onClose)()), onError: handle });
   };
+  const previous = [...wo.processes].reverse().find((p) => p.seq < step.seq);
+  const limit = Number(step.quantities.authorized) - Number(step.extraAllowedQty);
+  const qty = (n: number | string) => `${formatQty(n)} ${wo.uom}`;
   return (
-    <Dialog open onClose={onClose} title={`Authorise – ${step.process.name}`} description="Supervisor decisions for this route step. Recorded in the audit trail." footer={footer("auth-form", save.isPending, onClose, "Save")}>
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Authorise – ${step.process.name}`}
+      description="Choose what the operators may do on this step. Nothing starts by itself: they Check In on the handheld as usual."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="auth-form" variant="primary" loading={save.isPending} disabled={!changed}>
+            Save
+          </Button>
+        </>
+      }
+    >
       <form id="auth-form" onSubmit={submit} className="space-y-4" noValidate>
-        {step.seq > 1 && (
+        {previous && (
           <Checkbox
-            label="Allow partial transfer"
-            description="This process may start on what the previous process has already produced, before it is completed."
+            label={`Start before ${previous.process.name} is finished (partial transfer)`}
+            description={
+              previous.status === "COMPLETED"
+                ? `Not needed: ${previous.process.name} is already finished.`
+                : `${previous.process.name} has made ${qty(previous.quantities.good)} so far. ${step.process.name} can use that now, and more as it is made.`
+            }
             checked={form.allowPartialTransfer}
             onChange={(e) => setForm((f) => ({ ...f, allowPartialTransfer: e.target.checked }))}
           />
         )}
         <Checkbox
-          label="Allow split production"
-          description="Run this process on more than one machine at the same time. Combined output still can't exceed the authorised quantity."
+          label="Use more than one machine at the same time (split production)"
+          description={`A second operator scans the same Job Order on another machine. Together they can't make more than ${qty(limit + (Number(form.extraAllowedQty) || 0))}${previous && previous.status !== "COMPLETED" ? " for now" : ""}.`}
           checked={form.allowSplit}
           onChange={(e) => setForm((f) => ({ ...f, allowSplit: e.target.checked }))}
         />
-        <Field label="Extra authorised quantity" hint="Approved overrun beyond the target (or beyond what the previous process passed on)." error={field("extraAllowedQty")}>
+        <Field
+          label="Extra quantity allowed"
+          hint={
+            previous
+              ? `Usually 0. The limit is what ${previous.process.name} passed on (${qty(limit)}); to make more labels, add the extra on the first process.`
+              : `On top of the ${qty(limit)} target. The next processes may then use everything made here.`
+          }
+          error={field("extraAllowedQty")}
+        >
           {(p) => <Input {...p} inputMode="decimal" value={form.extraAllowedQty} onChange={(e) => setForm((f) => ({ ...f, extraAllowedQty: e.target.value }))} />}
         </Field>
-        <Field label="Reason" required error={field("note")}>{(p) => <Input {...p} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />}</Field>
+        <Field label="Reason" required error={field("note")} hint="Kept in the audit trail.">{(p) => <Input {...p} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />}</Field>
+        {(form.allowPartialTransfer || form.allowSplit) && <AuthorizedWork step={{ ...step, ...form }} previous={previous} />}
       </form>
     </Dialog>
+  );
+}
+
+/** What the operators do with the authorisations of a step. */
+export function AuthorizedWork({ step, previous }: { step: Pick<WoProcess, "process" | "allowPartialTransfer" | "allowSplit">; previous?: WoProcess }) {
+  return (
+    <div className="rounded-md edge bg-info-soft p-3 text-sm">
+      <p className="font-semibold">What the operators do</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {step.allowPartialTransfer && previous && previous.status !== "COMPLETED" && (
+          <li>
+            Check In for {step.process.name} once {previous.process.name} has output. When that is used up, Check Out as <b>Partial</b>, not Completed: Completed closes the step and the balance can't be made.
+          </li>
+        )}
+        {step.allowSplit && (
+          <li>
+            Scan the same Job Order on each machine. The machine that stops first does Check Out as <b>Partial</b>; only the last one chooses <b>Completed</b>.
+          </li>
+        )}
+        {!step.allowSplit && !(step.allowPartialTransfer && previous && previous.status !== "COMPLETED") && <li>Check In, record output and Check Out as usual.</li>}
+      </ul>
+    </div>
   );
 }
 
@@ -279,19 +333,29 @@ interface AltMachine {
   note: string | null;
 }
 
+export interface MovableStep {
+  id: string;
+  process: { name: string };
+  assignedMachine: { code: string; name: string } | null;
+  plannedMachine?: { code: string; name: string } | null;
+  quantities: { outstanding: string };
+}
+
 /** Change Machine for a paused / broken-down route step. */
-export function ChangeMachineDialog({ step, canApprove, onClose }: { step: WoProcess; canApprove: boolean; onClose: () => void }) {
+/** `onDone` (optional) is called instead of `onClose` after a save. */
+/** `suggested` / `why` prefill the machine and the reason. */
+export function ChangeMachineDialog({ step, canApprove, suggested = "", why = "", onClose, onDone }: { step: MovableStep; canApprove: boolean; suggested?: string; why?: string; onClose: () => void; onDone?: (status: string) => void }) {
   const toast = useToast();
   const alts = useQuery({ queryKey: ["shopfloor", "alts", step.id], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${step.id}/alternative-machines`) });
-  const [to, setTo] = useState("");
-  const [reason, setReason] = useState("");
+  const [to, setTo] = useState(suggested);
+  const [reason, setReason] = useState(why);
   const [txn] = useState(newTxnId);
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => api.post<{ status: string }>("/shopfloor/machine-changes", { woProcessId: step.id, toMachineId: to, reason, clientTxnId: txn }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, {
-      onSuccess: (r) => (toast.success(r.status === "APPROVED" ? "Machine changed. The operator can Check In on the new machine." : "Machine change requested. A supervisor must approve it."), onClose()),
+      onSuccess: (r) => (toast.success(r.status === "APPROVED" ? "Machine changed. The operator can Check In on the new machine." : "Machine change requested. A supervisor must approve it."), onDone ? onDone(r.status) : onClose()),
       onError: handle,
     });
   };
@@ -300,7 +364,7 @@ export function ChangeMachineDialog({ step, canApprove, onClose }: { step: WoPro
       open
       onClose={onClose}
       title={`Change machine – ${step.process.name}`}
-      description={`Currently ${step.assignedMachine ? `${step.assignedMachine.code} (${step.assignedMachine.name})` : "not assigned"}. Output so far stays with that machine; only the remaining ${step.quantities.outstanding} moves.`}
+      description={`Currently ${step.assignedMachine ? `${step.assignedMachine.code} (${step.assignedMachine.name})` : step.plannedMachine ? `planned on ${step.plannedMachine.code} (${step.plannedMachine.name})` : "not assigned"}. Output so far stays with that machine; only the remaining ${formatQty(step.quantities.outstanding)} moves.`}
       footer={footer("change-form", save.isPending, onClose, canApprove ? "Change machine" : "Request change")}
     >
       <form id="change-form" onSubmit={submit} className="space-y-4" noValidate>

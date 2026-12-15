@@ -6,11 +6,12 @@ import { ConfirmDialog, DataTable, ErrorState, LoadingState, PageHeader, SearchI
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useUoms } from "@/modules/bom/api";
+import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { ArtworkDropzone, ArtworkPreview, ArtworkThumb, type UploadResult } from "@/modules/bom/artwork";
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, specSummary, useMasterMutation, usePart, useParts, usePartCategories, usePartGroups, type Part, type PartCategory, type PartDetail, type PartGroup, type PartKind, type PartType, type RecordStatus, type SpecKey } from "./api";
 
@@ -92,7 +93,7 @@ export function PartCategoryPage() {
     <>
       <PageHeader
         title="Part Category Master"
-        description="What a part is: label stock, film, ink, foil, ribbon, core… The kind decides which specification fields its parts show."
+        description="What a part is, such as label stock, ink or core. The kind decides which fields its parts have."
         crumbs={[{ label: "Master Data" }, { label: "Part Category Master" }]}
         actions={
           manage && (
@@ -375,7 +376,7 @@ export function PartMasterPage() {
     <>
       <PageHeader
         title="Part Master"
-        description="Every item code: label stock, film, ink, varnish, foil, ribbon, core, packaging and the finished labels. Son Codes and the MRS pick raw parts from here; a finished-good part's Artwork No. is its Father Code."
+        description="Every item code: raw materials, packaging and finished labels."
         crumbs={[{ label: "Master Data" }, { label: "Part Master" }]}
       />
       <DataTable
@@ -392,7 +393,7 @@ export function PartMasterPage() {
         onRowClick={(m) => navigate(`/master-data/part-master/${m.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, NMI, Father Code, supplier" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, NMI, Parent Code, supplier" />
             <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Part type">
               <option value="">All types</option>
               {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
@@ -449,7 +450,7 @@ export function PartMasterPage() {
           code={toggling.code}
           status={toggling.status}
           path={`/materials/${toggling.id}/status`}
-          effect="It can no longer be added to Son Codes. BOMs that already use it keep it."
+          effect="It can no longer be added to Component Codes. BOMs that already use it keep it."
           onClose={() => setToggling(null)}
         />
       )}
@@ -542,7 +543,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
       onClose={onClose}
       size="lg"
       title={part ? `Edit ${part.code}` : fg ? "New finished-good part" : "New part"}
-      description={part ? "Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with." : fg ? "A finished label. Its Artwork No. (Father Code) gets the Master Card." : "Choose the category first: it decides which specification fields apply."}
+      description={part ? "Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with." : fg ? "A finished label. Its Artwork No. (Parent Code) gets the Master Card." : "Choose the category first: it decides which specification fields apply."}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -570,13 +571,13 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
           </Field>
           <Field label="Part description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
           {fg && (
-            <Field label="Artwork No. (Father Code)" error={field("bomId")} className="sm:col-span-2" hint={part?.product ? "Fixed once the Master Card exists." : "Father Codes not yet used by another finished-good part. You can add it later."}>
+            <Field label="Artwork No. (Parent Code)" error={field("bomId")} className="sm:col-span-2" hint={part?.product ? "Fixed once the Master Card exists." : "Parent Codes not yet used by another finished-good part. You can add it later."}>
               {(p) =>
                 part?.product ? (
                   <Input {...p} value={part.bom ? `${part.bom.fatherCode} – ${part.bom.labelDescription}` : "—"} disabled />
                 ) : (
                   <div className="space-y-2">
-                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Father Code or label description" aria-label="Search Father Code" />
+                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
                     <Select {...p} value={form.bomId} onChange={set("bomId")}>
                       <option value="">Not linked yet</option>
                       {part?.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
@@ -690,7 +691,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
           </fieldset>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Supplier" error={field("supplierName")}>{(p) => <Input {...p} value={form.supplierName} onChange={set("supplierName")} />}</Field>
+          <Field label="Supplier" error={field("supplierName")} hint="From the Supplier Master, or type a name">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
           <Field label="Supplier part no." error={field("supplierPartNo")}>{(p) => <Input {...p} value={form.supplierPartNo} onChange={set("supplierPartNo")} />}</Field>
         </div>
       </form>
@@ -745,7 +746,7 @@ export function PartDetailPage() {
           </>
         }
       />
-      <div className="mb-4 flex flex-col gap-4 rounded-lg border border-line bg-surface p-4 sm:flex-row sm:items-center">
+      <div className="mb-4 flex flex-col gap-4 rounded-md edge bg-surface p-4 sm:flex-row sm:items-center">
         <ArtworkThumb file={p.image} className="size-20 shrink-0" />
         <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-6 gap-y-2 text-sm lg:grid-cols-5">
           <div>
@@ -802,7 +803,7 @@ export function PartDetailPage() {
             <Row label="Part UOM">{p.uom}</Row>
             <Row label="Source">{p.source}</Row>
             <Row label="Supplier">{[p.supplierName, p.supplierPartNo].filter(Boolean).join(" · ") || null}</Row>
-            <Row label="Used in">{`${p.activeSonCodes} Son Code${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
+            <Row label="Used in">{`${p.activeSonCodes} Component Code${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
           </dl>
           <div className="mt-4 border-t border-line pt-3 text-sm">
             <p className="mb-1 text-muted">Specification</p>
@@ -962,7 +963,7 @@ function Locations({ part, readOnly }: { part: PartDetail; readOnly: boolean }) 
     { key: "shelf", header: "Shelf", cell: (l) => l.shelfLocation ?? "—" },
     { key: "lot", header: "Lot no.", cell: (l) => l.lotNo ?? "—" },
     { key: "hold", header: "DO hold qty", className: "text-right", cell: (l) => <span className="tabular-nums">{l.doHoldQty}</span> },
-    { key: "qty", header: "Location qty", className: "text-right", cell: (l) => <span className="font-medium tabular-nums">{l.qty}</span> },
+    { key: "qty", header: "Location qty", className: "text-right", cell: (l) => <span className="font-medium tabular-nums">{formatQty(l.qty)}</span> },
     { key: "upd", header: "Updated", hideOnMobile: true, cell: (l) => <span className="text-xs">{l.updatedBy} · {formatDateTime(l.updatedAt)}</span> },
     ...(readOnly
       ? []
@@ -1051,8 +1052,7 @@ function LocationDialog({ part, loc, onClose }: { part: PartDetail; loc: Loc | n
       }
     >
       <form id="loc-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
-        <Field label="Warehouse code" required error={field("warehouseCode")}>{(p) => <Input {...p} value={form.warehouseCode} onChange={set("warehouseCode")} autoFocus />}</Field>
-        <Field label="Location code" required error={field("locationCode")}>{(p) => <Input {...p} value={form.locationCode} onChange={set("locationCode")} />}</Field>
+        <StorageFields value={form} onChange={(v) => setForm((f) => ({ ...f, ...v }))} errors={{ warehouseCode: field("warehouseCode"), locationCode: field("locationCode") }} />
         <Field label="Shelf location" error={field("shelfLocation")}>{(p) => <Input {...p} value={form.shelfLocation} onChange={set("shelfLocation")} />}</Field>
         <Field label="Lot no." error={field("lotNo")}>{(p) => <Input {...p} value={form.lotNo} onChange={set("lotNo")} />}</Field>
         <Field label={`DO hold qty (${part.uom})`} error={field("doHoldQty")}>{(p) => <Input {...p} inputMode="decimal" value={form.doHoldQty} onChange={set("doHoldQty")} />}</Field>

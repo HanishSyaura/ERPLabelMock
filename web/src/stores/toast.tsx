@@ -50,13 +50,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={t.id}
             role={t.tone === "error" ? "alert" : "status"}
             className={cn(
-              "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border bg-surface p-3 text-sm shadow-lg",
-              t.tone === "success" ? "border-success/40" : "border-danger/40",
+              "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-md edge lift p-3 text-sm font-medium text-on-fill",
+              t.tone === "success" ? "bg-success-fill" : "bg-danger-fill",
             )}
           >
-            {t.tone === "success" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />}
+            {t.tone === "success" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
             <p className="min-w-0 flex-1">{t.message}</p>
-            <button className="text-muted hover:text-text" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} aria-label="Dismiss">
+            <button className="-m-2 p-2" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} aria-label="Dismiss">
               <X className="size-4" />
             </button>
           </div>

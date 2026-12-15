@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setupDb } from "./db-helpers";
 
 /**
- * Product Master and Master Card: one Father Code per product; released
+ * Product Master and Master Card: one Parent Code per product; released
  * Master Card revisions are frozen; Production Job Orders freeze them.
  */
 const t = setupDb();
@@ -57,7 +57,7 @@ async function releasedProduct() {
 }
 
 describe("Product Master", () => {
-  it("links exactly one finished-good part to a Father Code and keeps the code immutable and upper-case", async () => {
+  it("links exactly one finished-good part to a Parent Code and keeps the code immutable and upper-case", async () => {
     const created = await newProduct(w.planner, w.bomId, "fg-10482").expect(201);
     expect(created.body.data).toMatchObject({ code: "FG-10482", partType: "FINISHED_GOOD", bom: { id: w.bomId }, product: { currentCardRevNo: 0 } });
     const again = await newProduct(w.planner, w.bomId, "FG-99999").expect(422);
@@ -67,7 +67,7 @@ describe("Product Master", () => {
     const raw = await w.planner.post("/materials", { code: "RAW-1", description: "x", uom: "M2", bomId: w.bomId2 }).expect(422);
     expect(raw.body.issues[0].path).toBe("bomId");
 
-    // The BOM list shows each Father Code with its finished-good part.
+    // The BOM list shows each Parent Code with its finished-good part.
     const withProduct = (await w.planner.get("/boms?product=with").expect(200)).body.data;
     expect(withProduct.map((b: { id: string; product: { productCode: string } }) => [b.id, b.product.productCode])).toEqual([[w.bomId, "FG-10482"]]);
     const without = (await w.planner.get("/boms?product=without").expect(200)).body.data;
@@ -90,17 +90,17 @@ describe("Product Master", () => {
 });
 
 describe("Master Card", () => {
-  it("drafts from the Father Code, needs a complete spec and components to release, and supersedes the previous release", async () => {
+  it("drafts from the Parent Code, needs a complete spec and components to release, and supersedes the previous release", async () => {
     const id = (await newProduct(w.planner, w.bomId2, "FG-2").expect(201)).body.data.product.id;
     const d1 = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     expect(d1.revisionNo).toBe(1);
     await w.planner.post(`/products/${id}/cards`).expect(422);
     const missing = await w.planner.post(`/products/${id}/cards/${d1.id}/release`).expect(422);
     expect(missing.body.code).toBe("CARD_INCOMPLETE");
-    expect(missing.body.problems).toEqual(expect.arrayContaining(["Label width is required", "The Father Code has no component list (Son Codes) yet"]));
+    expect(missing.body.problems).toEqual(expect.arrayContaining(["Label width is required", "The Parent Code has no component list (Component Codes) yet"]));
     await w.planner.patch(`/products/${id}/cards/${d1.id}`, { spec: { ...SPEC, bogus: 1 } }).expect(422);
 
-    // Add components to the Father Code, then refresh the draft's revisions.
+    // Add components to the Parent Code, then refresh the draft's revisions.
     const m = (await w.admin.post("/materials", { code: "INK-CYAN", description: "Cyan ink", uom: "KG" }).expect(201)).body.data.id;
     await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: m, quantity: 1 }] }).expect(201);
     await w.planner.patch(`/products/${id}/cards/${d1.id}`, { spec: SPEC, refreshRevisions: true }).expect(200);
@@ -195,7 +195,7 @@ describe("Production Job Orders run from the released Master Card", () => {
     expect(view.processes.map((p: { process: { code: string } }) => p.process.code)).toEqual(["PRINT", "SLIT"]);
   });
 
-  it("Father Codes without a product keep using their current revisions", async () => {
+  it("Parent Codes without a product keep using their current revisions", async () => {
     const pjo = (await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 10, uom: "PCS" }).expect(201)).body.data;
     const view = (await w.planner.get(`/planning/production-job-orders/${pjo.id}`).expect(200)).body.data;
     expect(view.masterCard).toBeNull();
@@ -216,13 +216,16 @@ describe("Master Card sections and QPA", () => {
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const sons = (await w.admin.get(`/boms/${w.bomId2}`).expect(200)).body.data.components.map((c: { sonCode: string }) => c.sonCode);
-    // A machine of another category is refused as the default machine.
+    // A step takes a machine category that can do its process, never a machine.
     const pr = (await w.admin.post("/planning/processes", { code: "PRINT", name: "Printing", sequence: 10 }).expect(201)).body.data.id;
-    const cat = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
-    const cat2 = (await w.admin.post("/planning/machine-categories", { code: "OTHER", name: "Other", processIds: [pr] }).expect(201)).body.data.id;
-    const m = (await w.admin.post("/planning/machines", { code: "P-1", name: "Press 1", categoryId: cat2 }).expect(201)).body.data.id;
-    const bad = await w.planner.patch(`/products/${id}/cards/${d.id}`, { spec: { ...SPEC, processDetail: [{ seq: 1, machineCategoryId: cat, defaultMachineId: m }] } }).expect(422);
-    expect(bad.body.issues[0].path).toBe("spec.processDetail.0.defaultMachineId");
+    const sl = (await w.admin.post("/planning/processes", { code: "SLIT", name: "Slitting", sequence: 20 }).expect(201)).body.data.id;
+    const press = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
+    const slitter = (await w.admin.post("/planning/machine-categories", { code: "SLITTER", name: "Slitter", processIds: [sl] }).expect(201)).body.data.id;
+    const routineId = (await w.admin.post("/shopfloor/routines", { code: "R-PR", name: "Print", processIds: [pr] }).expect(201)).body.data.id;
+    const save = (machineCategoryId: string) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...SPEC, processDetail: [{ seq: 1, machineCategoryId }] } });
+    const bad = await save(slitter).expect(422);
+    expect(bad.body.issues[0]).toMatchObject({ path: "spec.processDetail.0.machineCategoryId", message: "Machines in SLITTER can't do Printing" });
+    await save(press).expect(200);
 
     await w.planner
       .patch(`/products/${id}/cards/${d.id}`, {
@@ -242,8 +245,10 @@ describe("Master Card sections and QPA", () => {
     expect(card.releaseProblems).toEqual([]);
     expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: "FG-QPA", nmiNo: "NMI-0001" });
 
+    // A code from the Customer master gives the product (and its labels) the customer's name.
+    await w.admin.post("/master-data/customers", { code: "C-FRESH", name: "Fresh Valley Sdn Bhd" }).expect(201);
     await w.planner.post(`/products/${id}/cards/${d.id}/release`).expect(200);
     const after = await t.db.product.findUniqueOrThrow({ where: { id } });
-    expect(after).toMatchObject({ customerName: "C-FRESH", customerPartNo: "FV-77" });
+    expect(after).toMatchObject({ customerName: "Fresh Valley Sdn Bhd", customerPartNo: "FV-77" });
   });
 });

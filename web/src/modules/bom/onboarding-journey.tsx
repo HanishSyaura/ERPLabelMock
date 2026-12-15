@@ -8,8 +8,9 @@ import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, useDieCuts, usePartCategories, usePartGroups } from "@/modules/master-data/api";
-import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
+import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
+import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
@@ -17,8 +18,8 @@ import { WindingPicker } from "./winding";
 
 /**
  * Product onboarding, start to end – every record gets what it needs:
- *   1 Artwork        new Father Code (artwork + label description) or one without a part
- *   2 Son Codes      component materials and quantities (the BOM)
+ *   1 Artwork        new Parent Code (artwork + label description) or one without a part
+ *   2 Component Codes      component materials and quantities (the BOM)
  *   3 Part           finished-good part: code, description, UOM, NMI No., source,
  *                    category / group, specification, cartons per pallet
  *   4 Customer       Master Card header + AFRF-CS (incl. printing direction)
@@ -45,12 +46,10 @@ interface Created {
 }
 interface ProcRow {
   machineCategoryId: string;
-  defaultMachineId: string;
-  setupMins: string;
   outputPerPress: string;
   noOfPrint: string;
-  speed: string;
-  speedUom: string;
+  setupWasteM: string;
+  runningWastePct: string;
 }
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
@@ -61,9 +60,8 @@ export function ProductOnboardingPage() {
   const qc = useQueryClient();
   const uoms = useUoms();
   const routines = useRoutines();
-  const dies = useDieCuts({ page: 1, status: "ACTIVE" });
+  const dies = useDieCuts({ page: 1, pageSize: 100, status: "ACTIVE" });
   const cats = useMachineCategories();
-  const machines = useMachines();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("artwork");
   // 1
@@ -99,7 +97,7 @@ export function ProductOnboardingPage() {
   const existingSons = artMode === "existing" ? (existingDetail.data?.components ?? []) : [];
   const newSons = sons.filter((s) => s.material);
   const routine = routines.data?.find((r) => r.id === routineId);
-  const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, process: s.process.name })) ?? [], [routine]);
+  const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) ?? [], [routine]);
   const die = dies.data?.data.find((d) => d.id === dieCutId);
 
   const check = (s: StepId): Record<string, string> => {
@@ -108,7 +106,7 @@ export function ProductOnboardingPage() {
       if (artMode === "new") {
         if (!upload) e.upload = "Upload the artwork";
         if (!labelDescription.trim()) e.labelDescription = "Enter the label description";
-      } else if (!existing) e.existing = "Choose the Father Code";
+      } else if (!existing) e.existing = "Choose the Parent Code";
     }
     if (s === "sons" && !existingSons.length && !newSons.length) e.sons = "Add at least one component material";
     if (s === "part") {
@@ -137,8 +135,8 @@ export function ProductOnboardingPage() {
   };
   const steps: JourneyStep<StepId>[] = (
     [
-      { id: "artwork", label: "Artwork", hint: "Father Code" },
-      { id: "sons", label: "Son Codes", hint: "Materials (BOM)" },
+      { id: "artwork", label: "Artwork", hint: "Parent Code" },
+      { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
       { id: "part", label: "Part", hint: "Part Master" },
       { id: "customer", label: "Customer", hint: "Header & AFRF-CS" },
       { id: "label", label: "Label", hint: "Size, print, roll" },
@@ -159,14 +157,14 @@ export function ProductOnboardingPage() {
     try {
       let bomId = existing?.id ?? "";
       if (artMode === "new") {
-        setRunning("Creating the Father Code…");
+        setRunning("Creating the Parent Code…");
         const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription });
         bomId = b.id;
-        push({ label: "Father Code", ref: b.fatherCode, to: `/bom/${b.id}` });
+        push({ label: "Parent Code", ref: b.fatherCode, to: `/bom/${b.id}` });
       }
       let newCodes: string[] = [];
       if (newSons.length) {
-        setRunning("Adding the Son Codes…");
+        setRunning("Adding the Component Codes…");
         const added = await api.post<{ sonCodes: string[] }>(`/boms/${bomId}/son-codes`, { lines: newSons.map((l) => ({ materialId: l.material!.id, ...(l.quantity ? { quantity: Number(l.quantity) } : {}) })), changeNote: "Product onboarding" });
         newCodes = added.sonCodes;
       }
@@ -215,8 +213,8 @@ export function ProductOnboardingPage() {
         .map((st) => {
           const r = proc[st.seq];
           if (!r) return null;
-          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, defaultMachineId: r.defaultMachineId || null, setupMins: num(r.setupMins) ?? null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, speed: num(r.speed) ?? null, speedUom: r.speedUom || null };
-          return row.machineCategoryId || row.defaultMachineId || row.setupMins != null || row.speed != null || row.outputPerPress != null || row.noOfPrint != null ? row : null;
+          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, setupWasteM: num(r.setupWasteM) ?? null, runningWastePct: num(r.runningWastePct) ?? null };
+          return row.machineCategoryId || row.outputPerPress != null || row.noOfPrint != null || row.setupWasteM != null || row.runningWastePct != null ? row : null;
         })
         .filter(Boolean);
       if (processDetail.length) specOut.processDetail = processDetail;
@@ -250,35 +248,39 @@ export function ProductOnboardingPage() {
         ) : f.kind === "long" ? (
           <Textarea {...p} rows={2} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
         ) : (
-          <Input {...p} inputMode={f.kind === "text" ? undefined : f.kind === "int" ? "numeric" : "decimal"} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
+          <>
+            <Input {...p} list={f.list} inputMode={f.kind === "text" ? undefined : f.kind === "int" ? "numeric" : "decimal"} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
+            {f.list === "customer-codes" && <CustomerCodeOptions />}
+            {f.list === "end-users" && <EndUserOptions />}
+          </>
         )
       }
     </Field>
   );
   const fieldset = (title: string, label = title) => (
     <fieldset key={title} className="mb-5">
-      <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{label}</legend>
+      <legend className="mb-2 text-[0.9375rem] font-semibold">{label}</legend>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{group(title).fields.map(specField)}</div>
     </fieldset>
   );
 
   return (
     <>
-      <PageHeader title="New product" description="Set up a new label product from artwork to a Master Card ready for production orders. Every record gets the data it needs." crumbs={[{ label: "BOM" }, { label: "Master Card", to: "/bom/master-card" }, { label: "New product" }]} />
+      <PageHeader title="New Master Card" description="Set up a new label in 7 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || running ? undefined : go} locked={(s) => s === "done"} />
       </Card>
 
       {step === "artwork" && (
-        <Card title="1. Artwork (Father Code)">
+        <Card title="1. Artwork (Parent Code)">
           <div className="mb-4 grid gap-2 sm:grid-cols-2">
             {(
               [
-                ["new", "New artwork", "Upload the artwork; a new Father Code is created"],
-                ["existing", "Existing Father Code", "A Father Code that no finished-good part uses yet"],
+                ["new", "New artwork", "Upload the artwork; a new Parent Code is created"],
+                ["existing", "Existing Parent Code", "A Parent Code that no finished-good part uses yet"],
               ] as const
             ).map(([id, label, hint]) => (
-              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-primary bg-primary-soft" : "border-line"}`}>
+              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-edge bg-primary-soft" : "border-line"}`}>
                 <input type="radio" name="art" checked={artMode === id} onChange={() => setArtMode(id)} className="mt-0.5" />
                 <span>
                   <span className="block font-medium">{label}</span>
@@ -301,8 +303,8 @@ export function ProductOnboardingPage() {
       )}
 
       {step === "sons" && (
-        <Card title="2. Son Codes (component materials)">
-          <p className="mb-3 text-sm text-muted">Each material becomes a Son Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the roll data; enter a Manual QPA only to override.</p>
+        <Card title="2. Component Codes (component materials)">
+          <p className="mb-3 text-sm text-muted">Each material becomes a Component Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the roll data; enter a Manual QPA only to override.</p>
           {existingSons.length > 0 && (
             <ul className="mb-4 divide-y divide-line rounded-md border border-line text-sm">
               {existingSons.map((s) => (
@@ -420,7 +422,7 @@ export function ProductOnboardingPage() {
       {step === "process" && (
         <Card title="6. Material spec and process detail">
           <fieldset className="mb-5">
-            <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Die Cut Spec</legend>
+            <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Die Cut Code" className="sm:col-span-2" hint="Feed length and Feed UPS default from the die.">
                 {(p) => (
@@ -443,7 +445,7 @@ export function ProductOnboardingPage() {
             )}
           </fieldset>
           <fieldset>
-            <legend className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">Process Detail</legend>
+            <legend className="mb-2 text-[0.9375rem] font-semibold">Process Detail</legend>
             <Field label="Routing (Routine Code)" hint="The process route new Job Orders use.">
               {(p) => (
                 <Select {...p} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
@@ -458,43 +460,30 @@ export function ProductOnboardingPage() {
             </Field>
             <ul className="mt-3 space-y-3">
               {routeSteps.map((st) => {
-                const r = proc[st.seq] ?? { machineCategoryId: "", defaultMachineId: "", setupMins: "", outputPerPress: "", noOfPrint: "", speed: "", speedUom: "m/min" };
+                const r = proc[st.seq] ?? { machineCategoryId: "", outputPerPress: "", noOfPrint: "", setupWasteM: "", runningWastePct: "" };
                 const setR = (patch: Partial<ProcRow>) => setProc((m) => ({ ...m, [st.seq]: { ...r, ...patch } }));
                 return (
                   <li key={st.seq} className="rounded-md border border-line p-3">
                     <p className="mb-2 text-sm font-medium">
                       {st.seq}. {st.process}
                     </p>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-                      <Field label="Machine category">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <Field className="col-span-2" label="Machine category">
                         {(p) => (
-                          <Select {...p} value={r.machineCategoryId} onChange={(e) => setR({ machineCategoryId: e.target.value, defaultMachineId: "" })}>
-                            <option value="">—</option>
-                            {cats.data?.map((c) => (
+                          <Select {...p} value={r.machineCategoryId} onChange={(e) => setR({ machineCategoryId: e.target.value })}>
+                            <option value="">Any machine</option>
+                            {categoriesFor(cats.data, st.processId, r.machineCategoryId).map((c) => (
                               <option key={c.id} value={c.id}>
-                                {c.code}
+                                {c.code} – {c.name}
                               </option>
                             ))}
                           </Select>
                         )}
                       </Field>
-                      <Field label="Default machine">
-                        {(p) => (
-                          <Select {...p} value={r.defaultMachineId} onChange={(e) => setR({ defaultMachineId: e.target.value })}>
-                            <option value="">—</option>
-                            {machines.data?.filter((m) => m.isActive && (!r.machineCategoryId || m.categoryId === r.machineCategoryId)).map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.code}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
-                      </Field>
-                      <Field label="Setup (min)">{(p) => <Input {...p} inputMode="decimal" value={r.setupMins} onChange={(e) => setR({ setupMins: e.target.value })} />}</Field>
                       <Field label="Output / press">{(p) => <Input {...p} inputMode="decimal" value={r.outputPerPress} onChange={(e) => setR({ outputPerPress: e.target.value })} />}</Field>
                       <Field label="No. of print">{(p) => <Input {...p} inputMode="numeric" value={r.noOfPrint} onChange={(e) => setR({ noOfPrint: e.target.value })} />}</Field>
-                      <Field label="Speed">{(p) => <Input {...p} inputMode="decimal" value={r.speed} onChange={(e) => setR({ speed: e.target.value })} />}</Field>
-                      <Field label="Speed UOM">{(p) => <Input {...p} value={r.speedUom} onChange={(e) => setR({ speedUom: e.target.value })} />}</Field>
+                      <Field label="Setup waste (m)">{(p) => <Input {...p} inputMode="decimal" value={r.setupWasteM} onChange={(e) => setR({ setupWasteM: e.target.value })} />}</Field>
+                      <Field label="Running waste (%)">{(p) => <Input {...p} inputMode="decimal" value={r.runningWastePct} onChange={(e) => setR({ runningWastePct: e.target.value })} />}</Field>
                     </div>
                   </li>
                 );
@@ -508,8 +497,8 @@ export function ProductOnboardingPage() {
         <Card title="7. Review and create">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
             <dt className="text-muted">Artwork</dt>
-            <dd>{artMode === "new" ? `New Father Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
-            <dt className="text-muted">Son Codes</dt>
+            <dd>{artMode === "new" ? `New Parent Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
+            <dt className="text-muted">Component Codes</dt>
             <dd>{[...existingSons.map((s) => s.materialCode), ...newSons.map((s) => `${s.material!.code}${s.quantity ? ` × ${s.quantity}` : ""}${s.manualQpa ? ` (QPA ${s.manualQpa})` : ""}`)].join(", ")}</dd>
             <dt className="text-muted">Part</dt>
             <dd>
@@ -534,7 +523,7 @@ export function ProductOnboardingPage() {
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
           </div>
-          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Father Code, Son Codes, part and Master Card).</p>}
+          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Parent Code, Component Codes, part and Master Card).</p>}
           {running && (
             <p className="mt-4 flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> {running}
@@ -585,7 +574,7 @@ export function ProductOnboardingPage() {
           </Card>
           <NextJourney
             items={[
-              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Son Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
+              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Component Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
               { label: "Part data", detail: "Shipping, UOM conversion and Location Qty in Part Master." },
               { label: "Create a Production Job Order", detail: "Order quantity, Job Orders and MRS in one journey.", action: <Link to="/planning/production-job-order/new" className="text-xs text-primary hover:underline">New PJO</Link> },
             ]}
@@ -594,12 +583,12 @@ export function ProductOnboardingPage() {
       )}
 
       {step !== "done" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="edge sticky bottom-0 z-10 mt-5 flex flex-wrap items-center gap-2 rounded-lg bg-surface px-4 py-3">
           <Button disabled={index === 0 || !!running} onClick={() => go(ORDER[index - 1]!)}>
             Back
           </Button>
           <span className="text-xs text-muted">
-            Step {index + 1} of 7 · {steps[index]!.label}
+            Step {index + 1} of 7
           </span>
           <div className="flex-1" />
           {step === "review" ? (
@@ -617,13 +606,13 @@ export function ProductOnboardingPage() {
   );
 }
 
-/** Active Father Codes that no finished-good part uses yet. */
+/** Active Parent Codes that no finished-good part uses yet. */
 function FatherCodeChooser({ value, onChange, error }: { value: BomRow | null; onChange: (b: BomRow) => void; error?: string }) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["boms", "no-part", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", product: "without", pageSize: 20 })}`) });
   return (
     <div>
-      <SearchInput value={q} onChange={setQ} placeholder="Father Code or label description" />
+      <SearchInput value={q} onChange={setQ} placeholder="Parent Code or label description" />
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {list.data?.data.map((b) => (
@@ -632,12 +621,12 @@ function FatherCodeChooser({ value, onChange, error }: { value: BomRow | null; o
             <span className="min-w-0">
               <span className="block font-medium">{b.fatherCode}</span>
               <span className="line-clamp-2 text-xs text-muted">{b.labelDescription}</span>
-              <span className="text-xs text-muted">{b.sonCount} Son Codes</span>
+              <span className="text-xs text-muted">{b.sonCount} Component Codes</span>
             </span>
           </button>
         ))}
       </div>
-      {list.data && !list.data.data.length && <p className="mt-3 text-sm text-muted">No free Father Code{q ? " matches" : ""}. Choose “New artwork”.</p>}
+      {list.data && !list.data.data.length && <p className="mt-3 text-sm text-muted">No free Parent Code{q ? " matches" : ""}. Choose “New artwork”.</p>}
     </div>
   );
 }

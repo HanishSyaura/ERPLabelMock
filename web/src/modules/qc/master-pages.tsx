@@ -8,7 +8,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { usePartCategories } from "@/modules/master-data/api";
-import { DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type DefectCategory, type DefectCode, type InspectionTemplate, type QcType, type Severity, type TemplateItem } from "./api";
+import { DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type DefectCategory, type DefectCode, type InspectionTemplate, type Severity, type TemplateItem, type TemplateType } from "./api";
 
 function Toggle({ what, code, status, path, onClose }: { what: string; code: string; status: string; path: string; onClose: () => void }) {
   const toast = useToast();
@@ -66,7 +66,7 @@ export function DefectMasterPage() {
     { key: "name", header: "Defect", cell: (d) => d.name },
     { key: "cat", header: "Category", cell: (d) => DEFECT_CATEGORY_LABEL[d.category] },
     { key: "sev", header: "Severity", cell: (d) => <StatusBadge kind="severity" value={d.severity} /> },
-    { key: "for", header: "Used in", hideOnMobile: true, cell: (d) => [d.appliesIqc && "IQC", d.appliesOqc && "OQC"].filter(Boolean).join(" · ") },
+    { key: "for", header: "Used in", hideOnMobile: true, cell: (d) => [d.appliesIqc && "IQC", d.appliesOqc && "OQC", d.appliesProduction && "Production"].filter(Boolean).join(" · ") },
     { key: "found", header: "Findings", hideOnMobile: true, cell: (d) => <span className="tabular-nums">{d.findingCount}</span> },
     { key: "status", header: "Status", cell: (d) => <StatusBadge kind="record" value={d.status} /> },
     ...toggleCol<DefectCode>(manage, setToggling),
@@ -75,7 +75,7 @@ export function DefectMasterPage() {
     <>
       <PageHeader
         title="Defect Master"
-        description="Central defect codes for IQC and OQC. A critical defect always fails the inspection."
+        description="Defects an inspector or operator can choose for IQC, OQC and production waste. A critical defect always fails the lot."
         crumbs={[{ label: "Master Data" }, { label: "Defect Master" }]}
         actions={
           manage && (
@@ -111,6 +111,7 @@ function DefectDialog({ defect, onClose }: { defect: DefectCode | null; onClose:
     severity: defect?.severity ?? ("MAJOR" as Severity),
     appliesIqc: defect?.appliesIqc ?? true,
     appliesOqc: defect?.appliesOqc ?? true,
+    appliesProduction: defect?.appliesProduction ?? true,
     description: defect?.description ?? "",
   });
   const save = useQcMutation(() => {
@@ -164,6 +165,7 @@ function DefectDialog({ defect, onClose }: { defect: DefectCode | null; onClose:
         <div className="flex flex-wrap gap-6 sm:col-span-2">
           <Checkbox label="Used in IQC" checked={form.appliesIqc} onChange={(e) => setForm((f) => ({ ...f, appliesIqc: e.target.checked }))} />
           <Checkbox label="Used in OQC" checked={form.appliesOqc} onChange={(e) => setForm((f) => ({ ...f, appliesOqc: e.target.checked }))} />
+          <Checkbox label="Used in production" description="Operators choose it as the cause of running waste." checked={form.appliesProduction} onChange={(e) => setForm((f) => ({ ...f, appliesProduction: e.target.checked }))} />
         </div>
         {field("appliesIqc") && <p className="text-sm text-danger sm:col-span-2">{field("appliesIqc")}</p>}
         <Field label="Description" error={field("description")} className="sm:col-span-2">
@@ -187,8 +189,8 @@ export function InspectionTemplatePage() {
   const columns: Column<InspectionTemplate>[] = [
     { key: "code", header: "Code", cell: (t) => <span className="font-medium">{t.code}</span> },
     { key: "name", header: "Template", cell: (t) => t.name },
-    { key: "type", header: "Type", cell: (t) => <Badge tone={t.type === "IQC" ? "info" : "primary"}>{t.type}</Badge> },
-    { key: "for", header: "Default for", hideOnMobile: true, cell: (t) => (t.type === "IQC" ? (t.partCategory?.name ?? "—") : "All OQC") },
+    { key: "type", header: "Type", cell: (t) => <Badge tone={t.type === "IQC" ? "info" : "primary"}>{t.type === "SETUP" ? "Set-up" : t.type}</Badge> },
+    { key: "for", header: "Default for", hideOnMobile: true, cell: (t) => (t.type === "IQC" ? (t.partCategory?.name ?? "—") : t.type === "OQC" ? "All OQC" : "—") },
     { key: "items", header: "Checks", cell: (t) => <span className="tabular-nums">{t.items.length}</span> },
     { key: "used", header: "Inspections", hideOnMobile: true, cell: (t) => <span className="tabular-nums">{t.inspectionCount}</span> },
     { key: "status", header: "Status", cell: (t) => <StatusBadge kind="record" value={t.status} /> },
@@ -198,7 +200,7 @@ export function InspectionTemplatePage() {
     <>
       <PageHeader
         title="Inspection Template"
-        description="The checks an IQC or OQC inspection records: pass / fail checks and measurements with limits. An IQC template linked to a part category is used for that category's lots."
+        description="The checks an inspector fills in, and the set-up sheets of a process. A part category can have its own IQC template."
         crumbs={[{ label: "Master Data" }, { label: "Inspection Template" }]}
         actions={
           manage && (
@@ -230,7 +232,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
   const toast = useToast();
   const categories = usePartCategories("ACTIVE");
   const { field, handle } = useFormError();
-  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as QcType), partCategoryId: template?.partCategoryId ?? "" });
+  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as TemplateType), partCategoryId: template?.partCategoryId ?? "" });
   const [items, setItems] = useState<TemplateItem[]>(template?.items.length ? template.items : [blankItem()]);
   const setItem = (i: number, patch: Partial<TemplateItem>) => setItems((list) => list.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const move = (i: number, d: -1 | 1) => setItems((list) => {
@@ -272,9 +274,11 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
           <Field label="Name" required error={field("name")}>{(p) => <Input {...p} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}</Field>
           <Field label="Type" required error={field("type")} hint={template ? "The type can't be changed." : undefined}>
             {(p) => (
-              <Select {...p} value={form.type} disabled={!!template} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as QcType }))}>
+              <Select {...p} value={form.type} disabled={!!template} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as TemplateType }))}>
                 <option value="IQC">IQC – incoming material</option>
                 <option value="OQC">OQC – finished labels</option>
+                <option value="IPQC">IPQC – first article and in-process</option>
+                <option value="SETUP">Set-up sheet – machine settings</option>
               </Select>
             )}
           </Field>
@@ -295,6 +299,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
         </div>
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Checks</legend>
+          {form.type === "SETUP" && <p className="mb-2 text-sm text-muted">Use a measurement for a setting such as speed or tension. Without a min or max it is only recorded. Choose the sheet on the process it belongs to.</p>}
           {field("items") && <p className="mb-2 text-sm text-danger">{field("items")}</p>}
           <ul className="space-y-3">
             {items.map((it, i) => (

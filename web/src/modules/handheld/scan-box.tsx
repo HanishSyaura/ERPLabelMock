@@ -36,7 +36,7 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
 
   return (
     <div>
-      <form onSubmit={submit} className="rounded-2xl border-2 border-dashed border-primary/60 bg-primary-soft/40 p-4">
+      <form onSubmit={submit} className="rounded-md edge lift bg-surface p-4">
         <label className="mb-2 flex items-center gap-2 text-base font-semibold">
           <ScanLine className="size-6 text-primary" /> {label}
         </label>
@@ -51,7 +51,7 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
           spellCheck={false}
           placeholder={placeholder}
           disabled={busy}
-          className="h-14 w-full rounded-xl border border-line bg-surface px-4 text-xl font-semibold tracking-wide focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
+          className="h-14 w-full rounded-md edge bg-surface px-4 text-xl font-semibold tracking-wide focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
         />
         <div className="mt-3 grid grid-cols-3 gap-2">
           <Button

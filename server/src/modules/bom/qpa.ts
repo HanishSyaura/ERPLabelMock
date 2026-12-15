@@ -1,5 +1,5 @@
 /**
- * QPA (quantity per assembly) on the Master Card: how much of each Son Code
+ * QPA (quantity per assembly) on the Master Card: how much of each Component Code
  * part one finished label (1 PCS) uses, in the part's own unit. Calculated
  * where a rule exists, otherwise taken from the BOM quantity; a Manual QPA
  * always wins. Every result carries the formula with the numbers used, so it

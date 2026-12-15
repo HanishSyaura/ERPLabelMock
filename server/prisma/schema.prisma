@@ -348,11 +348,14 @@ model Material {
   uomConversions   PartUomConversion[]
   locations        PartLocation[]
 
-  componentLines BomComponentLine[]
-  inspections    QcInspection[]
-  mrsLines       MrsLine[]
-  materialTxns   MaterialTransaction[]
-  sonCodes       BomSonCode[]
+  componentLines          BomComponentLine[]
+  inspections             QcInspection[]
+  mrsLines                MrsLine[]
+  materialTxns            MaterialTransaction[]
+  sonCodes                BomSonCode[]
+  colourStandardRevisions ColourStandardRevision[]
+  inkComponents           InkBatchComponent[]
+  inkFormulaLines         InkFormulaLine[]
 
   @@index([description])
   @@index([categoryId])
@@ -452,6 +455,67 @@ model DieCut {
   @@map("die_cuts")
 }
 
+/// Colour Standard Master: the agreed colour; its target is in the current revision.
+model ColourStandard {
+  id           String       @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code         String       @unique @db.VarChar(40)
+  name         String       @db.VarChar(120)
+  /// Library or customer reference, e.g. a Pantone number (text only).
+  reference    String?      @db.VarChar(120)
+  customerName String?      @map("customer_name") @db.VarChar(120)
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  currentRevNo Int          @map("current_rev_no")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+
+  revisions   ColourStandardRevision[]
+  inkFormulas InkFormula[]
+
+  @@map("colour_standards")
+}
+
+/// Append-only (triggers): L*a*b* target, the conditions it was measured under and the tolerance.
+model ColourStandardRevision {
+  id                   String   @id @default(uuid()) @db.Char(36)
+  standardId           String   @map("standard_id") @db.Char(36)
+  revisionNo           Int      @map("revision_no")
+  labL                 Decimal  @map("lab_l") @db.Decimal(5, 2)
+  labA                 Decimal  @map("lab_a") @db.Decimal(5, 2)
+  labB                 Decimal  @map("lab_b") @db.Decimal(5, 2)
+  /// Largest accepted CIEDE2000 difference; null = not agreed yet, so no pass / fail.
+  tolerance            Decimal? @db.Decimal(4, 2)
+  illuminant           String   @db.VarChar(10)
+  /// Observer angle in degrees (2 or 10).
+  observer             String   @db.VarChar(2)
+  geometry             String?  @db.VarChar(20)
+  measureMode          String?  @map("measure_mode") @db.VarChar(2)
+  backing              String?  @db.VarChar(10)
+  instrument           String?  @db.VarChar(120)
+  targetSource         String?  @map("target_source") @db.VarChar(160)
+  /// Part Master item the target was measured on, with its code and name at that time.
+  substrateId          String?  @map("substrate_id") @db.Char(36)
+  substrateCode        String?  @map("substrate_code") @db.VarChar(40)
+  substrateDescription String?  @map("substrate_description") @db.VarChar(255)
+  changeNote           String?  @map("change_note") @db.VarChar(500)
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById          String   @map("created_by") @db.Char(36)
+
+  readings   ColourReading[]
+  inkBatches InkBatch[]
+  printTools PrintTool[]
+
+  standard  ColourStandard     @relation(fields: [standardId], references: [id], onDelete: Restrict)
+  substrate Material?          @relation(fields: [substrateId], references: [id], onDelete: Restrict)
+  approvals CustomerApproval[]
+
+  @@unique([standardId, revisionNo])
+  @@map("colour_standard_revisions")
+}
+
 /// Father Code: the artwork parent record.
 model Bom {
   id                    String    @id @default(uuid()) @db.Char(36)
@@ -478,6 +542,7 @@ model Bom {
   productionJobOrders ProductionJobOrder[]
   product             Product?
   finishedPart        Material?              @relation("PartArtwork")
+  printTools          PrintTool[]
 
   @@index([descriptionKey])
   @@index([status, updatedAt])
@@ -501,6 +566,8 @@ model BomArtworkRevision {
   file                   StoredFile           @relation(fields: [fileId], references: [id], onDelete: Restrict)
   productionJobOrders    ProductionJobOrder[]
   masterCards            MasterCardRevision[]
+  printTools             PrintTool[]
+  approvals              CustomerApproval[]
 
   @@unique([bomId, revisionNo])
   @@index([fileId])
@@ -594,22 +661,34 @@ enum MachineStatus {
 }
 
 model Process {
-  id          String       @id @default(uuid()) @db.Char(36)
+  id                  String       @id @default(uuid()) @db.Char(36)
   /// Immutable.
-  code        String       @unique @db.VarChar(30)
-  name        String       @db.VarChar(80)
-  description String?      @db.VarChar(255)
+  code                String       @unique @db.VarChar(30)
+  name                String       @db.VarChar(80)
+  description         String?      @db.VarChar(255)
   /// Typical position in the flow (display order only; routes define the real order).
-  sequence    Int          @default(0)
-  status      RecordStatus @default(ACTIVE)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String?      @map("created_by") @db.Char(36)
-  updatedById String?      @map("updated_by") @db.Char(36)
+  sequence            Int          @default(0)
+  /// The step needs the die of the Master Card: two Job Orders can't use one die at the same time.
+  usesDie             Boolean      @default(false) @map("uses_die")
+  /// Reject % of a route step above which operators are warned (null = no warning).
+  rejectWarnPct       Decimal?     @map("reject_warn_pct") @db.Decimal(5, 2)
+  /// Reject % above which a supervisor must approve before work continues (null = never).
+  rejectApprovalPct   Decimal?     @map("reject_approval_pct") @db.Decimal(5, 2)
+  /// Good output needs a passed first article inspection of this step on this machine.
+  requireFirstArticle Boolean      @default(false) @map("require_first_article")
+  /// Set-up sheet (inspection template of type SETUP) operators fill in on this process.
+  setupTemplateId     String?      @map("setup_template_id") @db.Char(36)
+  status              RecordStatus @default(ACTIVE)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt           DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById         String?      @map("created_by") @db.Char(36)
+  updatedById         String?      @map("updated_by") @db.Char(36)
 
-  categories   MachineCategoryProcess[]
-  routineSteps RoutineStep[]
-  woProcesses  WorkOrderProcess[]
+  categories    MachineCategoryProcess[]
+  routineSteps  RoutineStep[]
+  woProcesses   WorkOrderProcess[]
+  machineRates  MachineProcessRate[]
+  setupTemplate InspectionTemplate?      @relation(fields: [setupTemplateId], references: [id], onDelete: Restrict)
 
   @@map("processes")
 }
@@ -675,13 +754,95 @@ model Machine {
   updatedById     String?         @map("updated_by") @db.Char(36)
   category        MachineCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
-  sessions        ProductionSession[]
-  breakdowns      MachineBreakdown[]
-  devices         HandheldDevice[]
-  scheduleEntries ScheduleEntry[]
+  sessions           ProductionSession[]
+  breakdowns         MachineBreakdown[]
+  devices            HandheldDevice[]
+  scheduleEntries    ScheduleEntry[]
+  processRates       MachineProcessRate[]
+  scheduleOps        ScheduleOperation[]
+  interruptions      QueueInterruption[]  @relation("InterruptedMachine")
+  resumptions        QueueInterruption[]  @relation("ResumeMachine")
+  downtimes          MachineDowntime[]
+  processInspections ProcessInspection[]
+  maintenancePlans   MaintenancePlan[]
+  maintenanceOrders  MaintenanceOrder[]
+  setupRecords       SetupRecord[]
 
   @@index([status])
   @@map("machines")
+}
+
+enum RatePer {
+  MINUTE
+  HOUR
+}
+
+/// Planning capacity: run speed and setup time of one machine for one process
+/// (only processes of the machine's category count). Used by scheduling only.
+model MachineProcessRate {
+  machineId     String   @map("machine_id") @db.Char(36)
+  processId     String   @map("process_id") @db.Char(36)
+  /// Good output per `ratePer` at rated speed, in `rateUom`.
+  rate          Decimal  @db.Decimal(18, 4)
+  rateUom       String   @map("rate_uom") @db.VarChar(10)
+  ratePer       RatePer  @map("rate_per")
+  /// Make-ready / changeover before each job on this machine.
+  setupMinutes  Int      @default(0) @map("setup_minutes")
+  /// Planned efficiency applied to the rate (100 = rated speed).
+  efficiencyPct Int      @default(100) @map("efficiency_pct")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById   String?  @map("updated_by") @db.Char(36)
+  machine       Machine  @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  process       Process  @relation(fields: [processId], references: [id], onDelete: Restrict)
+
+  @@id([machineId, processId])
+  @@index([processId])
+  @@map("machine_process_rates")
+}
+
+/// Plant shift (every machine follows the plant shifts). Plant local time;
+/// an end time before the start time runs past midnight.
+model Shift {
+  id          String          @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code        String          @unique @db.VarChar(30)
+  name        String          @db.VarChar(80)
+  startTime   String          @map("start_time") @db.VarChar(5)
+  endTime     String          @map("end_time") @db.VarChar(5)
+  /// Breaks with clock times inside the shift: [{ name, start, end, machineRuns }].
+  breaks      Json
+  /// ISO weekdays the shift normally runs (1 = Monday ... 7 = Sunday).
+  weekdays    Json
+  status      RecordStatus    @default(ACTIVE)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?         @map("created_by") @db.Char(36)
+  updatedById String?         @map("updated_by") @db.Char(36)
+  handovers   ShiftHandover[]
+
+  @@map("shifts")
+}
+
+enum CalendarDayKind {
+  CLOSED
+  WORKING
+}
+
+/// Exception to the normal shift pattern for one plant day: CLOSED (holiday,
+/// shutdown) or WORKING with the listed shifts (e.g. Saturday overtime).
+model PlantCalendarDay {
+  id          String          @id @default(uuid()) @db.Char(36)
+  day         DateTime        @unique @db.Date
+  kind        CalendarDayKind
+  /// WORKING: ids of the shifts that run that day.
+  shiftIds    Json?           @map("shift_ids")
+  note        String?         @db.VarChar(255)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?         @map("created_by") @db.Char(36)
+  updatedById String?         @map("updated_by") @db.Char(36)
+
+  @@map("plant_calendar_days")
 }
 
 /// Handheld device (id generated on the device). A device may be pinned to a
@@ -762,6 +923,11 @@ enum Priority {
   URGENT
 }
 
+enum PjoKind {
+  PRODUCTION
+  SAMPLE
+}
+
 enum PjoStatus {
   DRAFT
   RELEASED
@@ -803,6 +969,8 @@ model ProductionJobOrder {
   requiredDate         DateTime?             @map("required_date") @db.Date
   priority             Priority              @default(NORMAL)
   status               PjoStatus             @default(DRAFT)
+  /// SAMPLE = made for a sample round (Sample Request), from the card revision frozen for it.
+  kind                 PjoKind               @default(PRODUCTION)
   remarks              String?               @db.VarChar(500)
   releasedAt           DateTime?             @map("released_at") @db.DateTime(3)
   releasedById         String?               @map("released_by") @db.Char(36)
@@ -822,7 +990,8 @@ model ProductionJobOrder {
   product              Product?              @relation(fields: [productId], references: [id], onDelete: Restrict)
   masterCardRevision   MasterCardRevision?   @relation(fields: [masterCardRevisionId], references: [id], onDelete: Restrict)
 
-  workOrders WorkOrder[]
+  workOrders  WorkOrder[]
+  sampleRound SampleRound?
 
   @@index([status, requiredDate])
   @@index([bomId])
@@ -853,11 +1022,19 @@ model WorkOrder {
   updatedById    String             @map("updated_by") @db.Char(36)
   pjo            ProductionJobOrder @relation(fields: [pjoId], references: [id], onDelete: Restrict)
 
-  processes       WorkOrderProcess[]
-  sessions        ProductionSession[]
-  scheduleEntries ScheduleEntry[]
-  requisitions    MaterialRequisition[]
-  inspections     QcInspection[]
+  processes          WorkOrderProcess[]
+  sessions           ProductionSession[]
+  scheduleEntries    ScheduleEntry[]
+  scheduleOps        ScheduleOperation[]
+  requisitions       MaterialRequisition[]
+  inspections        QcInspection[]
+  processInspections ProcessInspection[]
+  ncrs               Ncr[]
+  inkUsages          InkBatchTransaction[]
+  setupRecords       SetupRecord[]
+  rolls              ProductionRoll[]
+  toolUsages         PrintToolUsage[]
+  sampleRound        SampleRound?
 
   @@index([status, plannedDate])
   @@index([pjoId])
@@ -880,6 +1057,8 @@ model WorkOrderProcess {
   extraAllowedQty      Decimal         @default(0) @map("extra_allowed_qty") @db.Decimal(18, 4)
   goodQty              Decimal         @default(0) @map("good_qty") @db.Decimal(18, 4)
   rejectQty            Decimal         @default(0) @map("reject_qty") @db.Decimal(18, 4)
+  /// Highest reject % a supervisor approved (latest row of reject_approvals).
+  approvedRejectPct    Decimal?        @map("approved_reject_pct") @db.Decimal(5, 2)
   startedAt            DateTime?       @map("started_at") @db.DateTime(3)
   completedAt          DateTime?       @map("completed_at") @db.DateTime(3)
   completedById        String?         @map("completed_by") @db.Char(36)
@@ -887,9 +1066,16 @@ model WorkOrderProcess {
   workOrder            WorkOrder       @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
   process              Process         @relation(fields: [processId], references: [id], onDelete: Restrict)
 
-  sessions        ProductionSession[]
-  changes         MachineChange[]
-  scheduleEntries ScheduleEntry[]
+  sessions           ProductionSession[]
+  changes            MachineChange[]
+  scheduleEntries    ScheduleEntry[]
+  rejectApprovals    RejectApproval[]
+  scheduleOps        ScheduleOperation[]
+  interruptions      QueueInterruption[] @relation("InterruptedStep")
+  cutQueueFor        QueueInterruption[] @relation("UrgentStep")
+  processInspections ProcessInspection[]
+  setupRecords       SetupRecord[]
+  rolls              ProductionRoll[]
 
   @@unique([workOrderId, seq])
   @@index([assignedMachineId])
@@ -952,7 +1138,10 @@ model ProductionSession {
   woProcess        WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
   machine          Machine          @relation(fields: [machineId], references: [id], onDelete: Restrict)
 
-  outputs ProductionOutput[]
+  outputs       ProductionOutput[]
+  interruptions QueueInterruption[]
+  downtimes     MachineDowntime[]
+  setupRecords  SetupRecord[]
 
   @@index([machineId, status])
   @@index([woProcessId, status])
@@ -961,7 +1150,8 @@ model ProductionSession {
   @@map("production_sessions")
 }
 
-/// Append-only output entries (interim, at Check Out, at breakdown).
+/// Append-only output entries (interim, at Check Out, at breakdown). A correction adds
+/// a REVERSAL row (negative) and, unless the entry is cancelled, a CORRECTION row.
 model ProductionOutput {
   id           BigInt            @id @default(autoincrement())
   sessionId    String            @map("session_id") @db.Char(36)
@@ -974,11 +1164,95 @@ model ProductionOutput {
   rejectReason String?           @map("reject_reason") @db.VarChar(255)
   recordedAt   DateTime          @map("recorded_at") @db.DateTime(3)
   deviceId     String?           @map("device_id") @db.VarChar(80)
+  /// Set on the rows a correction wrote (REVERSAL, CORRECTION).
+  correctionId BigInt?           @map("correction_id")
   session      ProductionSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  writtenBy   ProductionCorrection? @relation("correctionRows", fields: [correctionId], references: [id], onDelete: Restrict)
+  /// The correction that replaced this entry (null = the entry stands).
+  correctedBy ProductionCorrection? @relation("correctedEntry")
+  waste       ProductionWaste[]
 
   @@index([machineId, recordedAt])
   @@index([woProcessId])
   @@map("production_outputs")
+}
+
+/// A supervisor's correction of one output entry. Append-only; an entry is corrected once
+/// (a wrong correction is corrected through the CORRECTION row it wrote).
+model ProductionCorrection {
+  id            BigInt             @id @default(autoincrement())
+  outputId      BigInt             @unique @map("output_id")
+  reason        String             @db.VarChar(500)
+  correctedById String             @map("corrected_by") @db.Char(36)
+  correctedAt   DateTime           @map("corrected_at") @db.DateTime(3)
+  output        ProductionOutput   @relation("correctedEntry", fields: [outputId], references: [id], onDelete: Restrict)
+  rows          ProductionOutput[] @relation("correctionRows")
+
+  @@index([correctedAt])
+  @@map("production_corrections")
+}
+
+/// Supervisor approval to continue above a process's reject limit. Append-only.
+model RejectApproval {
+  id           BigInt           @id @default(autoincrement())
+  workOrderId  String           @map("work_order_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  /// Figures at the moment of approval.
+  goodQty      Decimal          @map("good_qty") @db.Decimal(18, 4)
+  rejectQty    Decimal          @map("reject_qty") @db.Decimal(18, 4)
+  ratePct      Decimal          @map("rate_pct") @db.Decimal(5, 2)
+  limitPct     Decimal          @map("limit_pct") @db.Decimal(5, 2)
+  /// Approved up to this reject %.
+  maxPct       Decimal          @map("max_pct") @db.Decimal(5, 2)
+  reason       String           @db.VarChar(500)
+  approvedById String           @map("approved_by") @db.Char(36)
+  approvedAt   DateTime         @map("approved_at") @db.DateTime(3)
+  woProcess    WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId])
+  @@index([approvedAt])
+  @@map("reject_approvals")
+}
+
+enum WasteType {
+  SETUP
+  RUNNING
+  SPLICE
+  ROLL_END
+  /// Planned by the die layout: never counted as reject.
+  MATRIX
+  TRIM
+}
+
+/// What an output entry lost, by type and cause. Append-only, like its output entry.
+/// Sum of rejectQty = the output entry's rejectQty (entries before 2026-12-14 have no lines).
+model ProductionWaste {
+  id           BigInt           @id @default(autoincrement())
+  outputId     BigInt           @map("output_id")
+  sessionId    String           @map("session_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  machineId    String           @map("machine_id") @db.Char(36)
+  wasteType    WasteType        @map("waste_type")
+  defectCodeId String?          @map("defect_code_id") @db.Char(36)
+  /// As measured, in its own unit.
+  qty          Decimal          @db.Decimal(18, 4)
+  unit         String           @db.VarChar(10)
+  /// In the Job Order's unit; 0 for planned waste (matrix, trim).
+  rejectQty    Decimal          @map("reject_qty") @db.Decimal(18, 4)
+  /// Working of a converted quantity.
+  formula      String?          @db.VarChar(500)
+  remark       String?          @db.VarChar(255)
+  recordedAt   DateTime         @map("recorded_at") @db.DateTime(3)
+  output       ProductionOutput @relation(fields: [outputId], references: [id], onDelete: Restrict)
+  defectCode   DefectCode?      @relation(fields: [defectCodeId], references: [id], onDelete: Restrict)
+
+  @@index([outputId])
+  @@index([sessionId])
+  @@index([woProcessId])
+  @@index([machineId, recordedAt])
+  @@index([wasteType, recordedAt])
+  @@map("production_waste")
 }
 
 model MachineBreakdown {
@@ -995,6 +1269,8 @@ model MachineBreakdown {
   lastConfirmedGood    Decimal?        @map("last_confirmed_good") @db.Decimal(18, 4)
   status               BreakdownStatus @default(OPEN)
   maintenanceNote      String?         @map("maintenance_note") @db.VarChar(500)
+  /// When maintenance expects the machine back (auto schedule plans on it from then).
+  expectedReadyAt      DateTime?       @map("expected_ready_at") @db.DateTime(3)
   maintenanceStartedAt DateTime?       @map("maintenance_started_at") @db.DateTime(3)
   maintenanceById      String?         @map("maintenance_by") @db.Char(36)
   resolvedAt           DateTime?       @map("resolved_at") @db.DateTime(3)
@@ -1088,6 +1364,130 @@ model ScheduleEntry {
   @@map("schedule_entries")
 }
 
+enum ScheduleRunKind {
+  AUTO
+  URGENT_INSERT
+}
+
+enum ScheduleRunStatus {
+  DRAFT
+  APPLIED
+  SUPERSEDED
+  DISCARDED
+}
+
+/// One calculation of the production schedule. A DRAFT is a preview; applying
+/// it supersedes the previous APPLIED run (only one is applied at a time).
+/// Runs and their operations are never edited after creation, only their status.
+model ScheduleRun {
+  id                String            @id @default(uuid()) @db.Char(36)
+  runNo             String            @unique @map("run_no") @db.VarChar(30)
+  kind              ScheduleRunKind
+  status            ScheduleRunStatus @default(DRAFT)
+  /// Scheduling starts here (the moment the run was calculated).
+  fromAt            DateTime          @map("from_at") @db.DateTime(3)
+  horizonEnd        DateTime          @map("horizon_end") @db.DateTime(3)
+  /// Operations of the applied plan starting before this stay where they are.
+  frozenUntil       DateTime          @map("frozen_until") @db.DateTime(3)
+  urgentWorkOrderId String?           @map("urgent_work_order_id") @db.Char(36)
+  reason            String?           @db.VarChar(500)
+  /// Counts, late Job Orders, unscheduled steps and (urgent) impact.
+  summary           Json
+  createdAt         DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  createdById       String            @map("created_by") @db.Char(36)
+  decidedAt         DateTime?         @map("decided_at") @db.DateTime(3)
+  decidedById       String?           @map("decided_by") @db.Char(36)
+
+  operations    ScheduleOperation[]
+  interruptions QueueInterruption[]
+
+  @@index([status, createdAt])
+  @@map("schedule_runs")
+}
+
+/// One Job Order route step planned on a machine in a run.
+model ScheduleOperation {
+  id           String           @id @default(uuid()) @db.Char(36)
+  runId        String           @map("run_id") @db.Char(36)
+  workOrderId  String           @map("work_order_id") @db.Char(36)
+  woProcessId  String           @map("wo_process_id") @db.Char(36)
+  machineId    String           @map("machine_id") @db.Char(36)
+  /// Order on the machine within the run (1 = first).
+  seq          Int
+  plannedStart DateTime         @map("planned_start") @db.DateTime(3)
+  plannedEnd   DateTime         @map("planned_end") @db.DateTime(3)
+  setupMinutes Int              @map("setup_minutes")
+  runMinutes   Int              @map("run_minutes")
+  /// Remaining quantity planned, in the Job Order unit.
+  qty          Decimal          @db.Decimal(18, 4)
+  uom          String           @db.VarChar(10)
+  /// Kept from the previous plan (running now or inside the frozen window).
+  frozen       Boolean          @default(false)
+  run          ScheduleRun      @relation(fields: [runId], references: [id], onDelete: Restrict)
+  workOrder    WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess    WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  machine      Machine          @relation(fields: [machineId], references: [id], onDelete: Restrict)
+
+  /// A split step has one row per machine.
+  @@unique([runId, woProcessId, machineId])
+  @@index([runId, machineId, seq])
+  @@index([woProcessId])
+  @@map("schedule_operations")
+}
+
+enum InterruptAction {
+  PAUSE
+  MOVE
+}
+
+enum InterruptStatus {
+  REQUESTED
+  WAITING
+  RESUMED
+  CLOSED
+  CANCELLED
+}
+
+/// A cut queue that stops a running Job Order: the operator checks it out
+/// (REQUESTED -> WAITING), the urgent step runs on that machine, and the stopped
+/// step continues on resumeMachine (RESUMED). Sessions are never stopped by the system.
+model QueueInterruption {
+  id                String            @id @default(uuid()) @db.Char(36)
+  runId             String            @map("run_id") @db.Char(36)
+  action            InterruptAction
+  status            InterruptStatus   @default(REQUESTED)
+  /// Machine the urgent step takes over.
+  machineId         String            @map("machine_id") @db.Char(36)
+  /// Machine the stopped step continues on (same machine for PAUSE).
+  resumeMachineId   String            @map("resume_machine_id") @db.Char(36)
+  sessionId         String            @map("session_id") @db.Char(36)
+  woProcessId       String            @map("wo_process_id") @db.Char(36)
+  urgentWoProcessId String            @map("urgent_wo_process_id") @db.Char(36)
+  reason            String?           @db.VarChar(500)
+  /// The person applying it may approve machine changes; otherwise a supervisor decides.
+  moveApproved      Boolean           @default(false) @map("move_approved")
+  requestedAt       DateTime          @map("requested_at") @db.DateTime(3)
+  requestedById     String            @map("requested_by") @db.Char(36)
+  stoppedAt         DateTime?         @map("stopped_at") @db.DateTime(3)
+  resumedAt         DateTime?         @map("resumed_at") @db.DateTime(3)
+  closedAt          DateTime?         @map("closed_at") @db.DateTime(3)
+  run               ScheduleRun       @relation(fields: [runId], references: [id], onDelete: Restrict)
+  machine           Machine           @relation("InterruptedMachine", fields: [machineId], references: [id], onDelete: Restrict)
+  resumeMachine     Machine           @relation("ResumeMachine", fields: [resumeMachineId], references: [id], onDelete: Restrict)
+  session           ProductionSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  woProcess         WorkOrderProcess  @relation("InterruptedStep", fields: [woProcessId], references: [id], onDelete: Restrict)
+  urgentWoProcess   WorkOrderProcess  @relation("UrgentStep", fields: [urgentWoProcessId], references: [id], onDelete: Restrict)
+
+  @@index([status, machineId])
+  @@index([runId])
+  @@index([machineId])
+  @@index([resumeMachineId])
+  @@index([sessionId])
+  @@index([woProcessId])
+  @@index([urgentWoProcessId])
+  @@map("queue_interruptions")
+}
+
 enum MrsStatus {
   OPEN
   PARTIALLY_ISSUED
@@ -1108,6 +1508,8 @@ enum ReasonCategory {
   ADDITIONAL_ISSUE
   REJECT
   SCRAP
+  /// Why a machine stood still while a job was on it (not a breakdown).
+  DOWNTIME
 }
 
 /// Reasons for additional issue, reject and scrap. Maintained by the factory; none are shipped.
@@ -1124,6 +1526,7 @@ model ReasonCode {
   updatedById String         @map("updated_by") @db.Char(36)
 
   transactions MaterialTransaction[]
+  downtimes    MachineDowntime[]
 
   @@unique([category, code])
   @@map("reason_codes")
@@ -1162,6 +1565,10 @@ model MrsLine {
   materialDescription String              @map("material_description") @db.VarChar(255)
   uom                 String              @db.VarChar(10)
   requestedQty        Decimal             @map("requested_qty") @db.Decimal(18, 4)
+  /// Need of the whole Job Order calculated from the frozen Master Card when the MRS was raised (null = no calculation).
+  calcNetQty          Decimal?            @map("calc_net_qty") @db.Decimal(18, 4)
+  calcSetupQty        Decimal?            @map("calc_setup_qty") @db.Decimal(18, 4)
+  calcRunningQty      Decimal?            @map("calc_running_qty") @db.Decimal(18, 4)
   issuedQty           Decimal             @default(0) @map("issued_qty") @db.Decimal(18, 4)
   additionalQty       Decimal             @default(0) @map("additional_qty") @db.Decimal(18, 4)
   returnedQty         Decimal             @default(0) @map("returned_qty") @db.Decimal(18, 4)
@@ -1213,6 +1620,8 @@ model MaterialTransaction {
 
 enum CardStatus {
   DRAFT
+  /// Frozen for a sample: can't change any more, may still be released.
+  SAMPLE
   RELEASED
   SUPERSEDED
 }
@@ -1242,6 +1651,12 @@ model Product {
 
   cards               MasterCardRevision[]
   productionJobOrders ProductionJobOrder[]
+  /// A Master Card may only be released once the customer approved its artwork and colours.
+  requireApproval     Boolean              @default(false) @map("require_approval")
+  approvals           CustomerApproval[]
+  /// A Master Card revision may only be released once a sample of it was approved (golden sample).
+  requireSample       Boolean              @default(false) @map("require_sample")
+  sampleRequests      SampleRequest[]
 
   @@index([status])
   @@map("products")
@@ -1271,6 +1686,7 @@ model MasterCardRevision {
   routine             Routine?              @relation(fields: [routineId], references: [id], onDelete: Restrict)
 
   productionJobOrders ProductionJobOrder[]
+  sampleRounds        SampleRound[]
 
   @@unique([productId, revisionNo])
   @@index([productId, status])
@@ -1304,21 +1720,24 @@ enum DefectSeverity {
 
 /// Defect Master: central defect codes shared by Shopfloor and QC. Code immutable.
 model DefectCode {
-  id          String         @id @default(uuid()) @db.Char(36)
-  code        String         @unique @db.VarChar(20)
-  name        String         @db.VarChar(80)
-  category    DefectCategory
-  severity    DefectSeverity @default(MAJOR)
-  appliesIqc  Boolean        @default(true) @map("applies_iqc")
-  appliesOqc  Boolean        @default(true) @map("applies_oqc")
-  description String?        @db.VarChar(255)
-  status      RecordStatus   @default(ACTIVE)
-  createdAt   DateTime       @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String?        @map("created_by") @db.Char(36)
-  updatedById String?        @map("updated_by") @db.Char(36)
+  id                String         @id @default(uuid()) @db.Char(36)
+  code              String         @unique @db.VarChar(20)
+  name              String         @db.VarChar(80)
+  category          DefectCategory
+  severity          DefectSeverity @default(MAJOR)
+  appliesIqc        Boolean        @default(true) @map("applies_iqc")
+  appliesOqc        Boolean        @default(true) @map("applies_oqc")
+  /// Offered to operators as the cause of running waste.
+  appliesProduction Boolean        @default(true) @map("applies_production")
+  description       String?        @db.VarChar(255)
+  status            RecordStatus   @default(ACTIVE)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById       String?        @map("created_by") @db.Char(36)
+  updatedById       String?        @map("updated_by") @db.Char(36)
 
   findings QcDefect[]
+  waste    ProductionWaste[]
 
   @@map("defect_codes")
 }
@@ -1328,26 +1747,38 @@ enum QcType {
   OQC
 }
 
+/// IPQC = first article and in-process inspections (process_inspections).
+enum InspectionTemplateType {
+  IQC
+  OQC
+  IPQC
+  /// Machine set-up sheet
+  SETUP
+}
+
 /// Inspection Template: the checks an IQC / OQC inspection records. Items are
 /// a JSON list (label, kind PASS_FAIL or MEASURE, target, min, max, unit,
 /// required). Inspections copy them at Check In, so edits never change
 /// past inspections.
 model InspectionTemplate {
-  id             String        @id @default(uuid()) @db.Char(36)
-  code           String        @unique @db.VarChar(20)
-  name           String        @db.VarChar(80)
-  type           QcType
+  id             String                 @id @default(uuid()) @db.Char(36)
+  code           String                 @unique @db.VarChar(20)
+  name           String                 @db.VarChar(80)
+  type           InspectionTemplateType
   /// IQC: default template for parts of this category.
-  partCategoryId String?       @map("part_category_id") @db.Char(36)
+  partCategoryId String?                @map("part_category_id") @db.Char(36)
   items          Json
-  status         RecordStatus  @default(ACTIVE)
-  createdAt      DateTime      @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime      @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById    String?       @map("created_by") @db.Char(36)
-  updatedById    String?       @map("updated_by") @db.Char(36)
-  partCategory   PartCategory? @relation(fields: [partCategoryId], references: [id], onDelete: Restrict)
+  status         RecordStatus           @default(ACTIVE)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById    String?                @map("created_by") @db.Char(36)
+  updatedById    String?                @map("updated_by") @db.Char(36)
+  partCategory   PartCategory?          @relation(fields: [partCategoryId], references: [id], onDelete: Restrict)
 
-  inspections QcInspection[]
+  inspections        QcInspection[]
+  processInspections ProcessInspection[]
+  setupProcesses     Process[]
+  setupRecords       SetupRecord[]
 
   @@map("inspection_templates")
 }
@@ -1419,6 +1850,7 @@ model QcInspection {
 
   defects QcDefect[]
   labels  ShippingLabel[]
+  ncrs    Ncr[]
 
   @@index([type, status])
   @@index([materialId, lotRef])
@@ -1442,6 +1874,15 @@ model QcDefect {
 enum BarcodeKind {
   CODE128
   QR
+  NONE
+}
+
+/// What a label template prints on (modules/qc/label-fields.ts).
+enum LabelType {
+  SHIPPING
+  MACHINE
+  JOB_ORDER
+  ROLL
 }
 
 /// Shipping label template: size, the fields printed and the barcode.
@@ -1451,11 +1892,16 @@ model LabelTemplate {
   name         String       @db.VarChar(80)
   widthMm      Int          @map("width_mm")
   heightMm     Int          @map("height_mm")
-  /// Ordered list of field keys (LABEL_FIELDS in the label routes).
+  type         LabelType    @default(SHIPPING)
+  /// Ordered list of field keys (LABEL_FIELDS of its type, label-fields.ts).
   fields       Json
   barcode      BarcodeKind  @default(CODE128)
   /// Field whose value goes into the barcode.
   barcodeField String       @default("labelNo") @map("barcode_field") @db.VarChar(30)
+  /// Look: company name / logo, title, bottom line, caption and size per field (labelOptionsSchema).
+  options      Json?
+  /// The template used when nobody chooses one (one per type).
+  isDefault    Boolean      @default(false) @map("is_default")
   status       RecordStatus @default(ACTIVE)
   createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
@@ -1464,6 +1910,7 @@ model LabelTemplate {
 
   labels ShippingLabel[]
 
+  @@index([type, status])
   @@map("label_templates")
 }
 
@@ -1542,3 +1989,859 @@ model DocumentSetting {
 
   @@map("document_settings")
 }
+
+// ---------------------------------------------------------------------------
+// Printing floor control: downtime, in-process QC, NCR, ink, plates, maintenance
+// ---------------------------------------------------------------------------
+
+/// A stop of a machine while its session keeps running (waiting for ink, plate
+/// change, web break ...). Breakdowns stay in machine_breakdowns. One open row per machine.
+model MachineDowntime {
+  id              String            @id @default(uuid()) @db.Char(36)
+  machineId       String            @map("machine_id") @db.Char(36)
+  sessionId       String            @map("session_id") @db.Char(36)
+  workOrderId     String            @map("work_order_id") @db.Char(36)
+  woProcessId     String            @map("wo_process_id") @db.Char(36)
+  reasonCodeId    String            @map("reason_code_id") @db.Char(36)
+  remarks         String?           @db.VarChar(500)
+  startedAt       DateTime          @map("started_at") @db.DateTime(3)
+  startedById     String            @map("started_by") @db.Char(36)
+  endedAt         DateTime?         @map("ended_at") @db.DateTime(3)
+  endedById       String?           @map("ended_by") @db.Char(36)
+  /// Ended by the Check Out or breakdown, not by Resume.
+  endedByCheckOut Boolean           @default(false) @map("ended_by_check_out")
+  machine         Machine           @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  session         ProductionSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  reasonCode      ReasonCode        @relation(fields: [reasonCodeId], references: [id], onDelete: Restrict)
+
+  @@index([machineId, startedAt])
+  @@index([startedAt])
+  @@index([workOrderId])
+  @@map("machine_downtimes")
+}
+
+enum ProcessInspectionKind {
+  FIRST_ARTICLE
+  IN_PROCESS
+}
+
+/// First article / in-process inspection of one route step on one machine. Append-only (triggers):
+/// a failed one is answered by a new inspection.
+model ProcessInspection {
+  id            String                @id @default(uuid()) @db.Char(36)
+  inspNo        String                @unique @map("insp_no") @db.VarChar(30)
+  kind          ProcessInspectionKind
+  workOrderId   String                @map("work_order_id") @db.Char(36)
+  woProcessId   String                @map("wo_process_id") @db.Char(36)
+  machineId     String                @map("machine_id") @db.Char(36)
+  sessionId     String?               @map("session_id") @db.Char(36)
+  templateId    String?               @map("template_id") @db.Char(36)
+  /// Template checks as they were, with their results.
+  checks        Json
+  result        QcResult
+  remarks       String?               @db.VarChar(500)
+  inspectedAt   DateTime              @map("inspected_at") @db.DateTime(3)
+  inspectedById String                @map("inspected_by") @db.Char(36)
+  workOrder     WorkOrder             @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess     WorkOrderProcess      @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  machine       Machine               @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  template      InspectionTemplate?   @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  readings ColourReading[]
+  ncrs     Ncr[]
+
+  @@index([woProcessId, machineId, kind, inspectedAt])
+  @@index([inspectedAt])
+  @@map("process_inspections")
+}
+
+/// Spectrophotometer reading against one colour standard revision. Append-only (triggers).
+model ColourReading {
+  id                  BigInt                 @id @default(autoincrement())
+  processInspectionId String?                @map("process_inspection_id") @db.Char(36)
+  inkBatchId          String?                @map("ink_batch_id") @db.Char(36)
+  standardRevisionId  String                 @map("standard_revision_id") @db.Char(36)
+  labL                Decimal                @map("lab_l") @db.Decimal(5, 2)
+  labA                Decimal                @map("lab_a") @db.Decimal(5, 2)
+  labB                Decimal                @map("lab_b") @db.Decimal(5, 2)
+  deltaE              Decimal                @map("delta_e") @db.Decimal(6, 2)
+  /// Tolerance of the revision at that time; null = none agreed, so pass is null.
+  tolerance           Decimal?               @db.Decimal(4, 2)
+  pass                Boolean?
+  readAt              DateTime               @map("read_at") @db.DateTime(3)
+  readById            String                 @map("read_by") @db.Char(36)
+  processInspection   ProcessInspection?     @relation(fields: [processInspectionId], references: [id], onDelete: Restrict)
+  inkBatch            InkBatch?              @relation(fields: [inkBatchId], references: [id], onDelete: Restrict)
+  standardRevision    ColourStandardRevision @relation(fields: [standardRevisionId], references: [id], onDelete: Restrict)
+
+  @@index([readAt])
+  @@map("colour_readings")
+}
+
+enum NcrSource {
+  INCOMING
+  IN_PROCESS
+  FINAL
+  CUSTOMER
+  OTHER
+}
+
+/// OPEN (finding recorded) -> ACTION (root cause known, actions running) -> CLOSED (verified) / CANCELLED.
+enum NcrStatus {
+  OPEN
+  ACTION
+  CLOSED
+  CANCELLED
+}
+
+enum NcrActionKind {
+  CORRECTIVE
+  PREVENTIVE
+}
+
+/// Non-conformance report with its corrective / preventive actions (CAPA).
+model Ncr {
+  id                  String             @id @default(uuid()) @db.Char(36)
+  ncrNo               String             @unique @map("ncr_no") @db.VarChar(30)
+  source              NcrSource
+  status              NcrStatus          @default(OPEN)
+  severity            DefectSeverity     @default(MAJOR)
+  title               String             @db.VarChar(160)
+  description         String             @db.VarChar(2000)
+  qty                 Decimal?           @db.Decimal(18, 4)
+  uom                 String?            @db.VarChar(10)
+  customerName        String?            @map("customer_name") @db.VarChar(200)
+  customerRef         String?            @map("customer_ref") @db.VarChar(120)
+  workOrderId         String?            @map("work_order_id") @db.Char(36)
+  qcInspectionId      String?            @map("qc_inspection_id") @db.Char(36)
+  processInspectionId String?            @map("process_inspection_id") @db.Char(36)
+  containment         String?            @db.VarChar(1000)
+  rootCause           String?            @map("root_cause") @db.VarChar(2000)
+  raisedAt            DateTime           @map("raised_at") @db.DateTime(3)
+  raisedById          String             @map("raised_by") @db.Char(36)
+  closedAt            DateTime?          @map("closed_at") @db.DateTime(3)
+  closedById          String?            @map("closed_by") @db.Char(36)
+  /// How it was checked that the actions worked, or why it was cancelled.
+  closureNote         String?            @map("closure_note") @db.VarChar(1000)
+  workOrder           WorkOrder?         @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  qcInspection        QcInspection?      @relation(fields: [qcInspectionId], references: [id], onDelete: Restrict)
+  processInspection   ProcessInspection? @relation(fields: [processInspectionId], references: [id], onDelete: Restrict)
+
+  actions NcrAction[]
+
+  @@index([status, raisedAt])
+  @@map("ncrs")
+}
+
+model NcrAction {
+  id             String        @id @default(uuid()) @db.Char(36)
+  ncrId          String        @map("ncr_id") @db.Char(36)
+  kind           NcrActionKind
+  description    String        @db.VarChar(1000)
+  ownerId        String        @map("owner_id") @db.Char(36)
+  dueDate        DateTime      @map("due_date") @db.Date
+  completedAt    DateTime?     @map("completed_at") @db.DateTime(3)
+  completedById  String?       @map("completed_by") @db.Char(36)
+  completionNote String?       @map("completion_note") @db.VarChar(1000)
+  createdAt      DateTime      @map("created_at") @db.DateTime(3)
+  createdById    String        @map("created_by") @db.Char(36)
+  ncr            Ncr           @relation(fields: [ncrId], references: [id], onDelete: Restrict)
+
+  @@index([ncrId])
+  @@index([completedAt, dueDate])
+  @@map("ncr_actions")
+}
+
+enum PrintToolType {
+  PLATE
+  CYLINDER
+  SCREEN
+  ANILOX
+}
+
+/// Print Tooling Master: plates, cylinders and screens (made for one artwork revision and colour) and anilox rollers.
+model PrintTool {
+  id                String                  @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code              String                  @unique @db.VarChar(40)
+  toolType          PrintToolType           @map("tool_type")
+  description       String                  @db.VarChar(255)
+  bomId             String?                 @map("bom_id") @db.Char(36)
+  artworkRevisionId String?                 @map("artwork_revision_id") @db.Char(36)
+  /// Colour / station it prints, e.g. Cyan.
+  colourName        String?                 @map("colour_name") @db.VarChar(60)
+  colourRevisionId  String?                 @map("colour_revision_id") @db.Char(36)
+  /// Screen ruling (lines per inch) of a plate, or cell count of an anilox.
+  lineCount         Int?                    @map("line_count")
+  /// Anilox cell volume.
+  cellVolume        Decimal?                @map("cell_volume") @db.Decimal(6, 2)
+  repeatMm          Decimal?                @map("repeat_mm") @db.Decimal(8, 3)
+  thicknessMm       Decimal?                @map("thickness_mm") @db.Decimal(6, 3)
+  condition         DieCondition            @default(GOOD)
+  location          String?                 @db.VarChar(60)
+  supplierName      String?                 @map("supplier_name") @db.VarChar(120)
+  /// Pre-press check against the artwork; a change of artwork revision clears it.
+  verifiedAt        DateTime?               @map("verified_at") @db.DateTime(3)
+  verifiedById      String?                 @map("verified_by") @db.Char(36)
+  verificationNote  String?                 @map("verification_note") @db.VarChar(500)
+  remarks           String?                 @db.VarChar(500)
+  status            RecordStatus            @default(ACTIVE)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime                @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById       String?                 @map("created_by") @db.Char(36)
+  updatedById       String?                 @map("updated_by") @db.Char(36)
+  bom               Bom?                    @relation(fields: [bomId], references: [id], onDelete: Restrict)
+  artworkRevision   BomArtworkRevision?     @relation(fields: [artworkRevisionId], references: [id], onDelete: Restrict)
+  colourRevision    ColourStandardRevision? @relation(fields: [colourRevisionId], references: [id], onDelete: Restrict)
+  /// Impressions it is expected to last; null = no limit set.
+  maxImpressions    Int?                    @map("max_impressions")
+  /// Sum of print_tool_usages.
+  usedImpressions   Int                     @default(0) @map("used_impressions")
+  usages            PrintToolUsage[]
+
+  @@index([toolType, status])
+  @@map("print_tools")
+}
+
+/// A mixed ink batch: what went in, its colour check and where it was used. Balance = sum of its transactions.
+model InkBatch {
+  id               String                  @id @default(uuid()) @db.Char(36)
+  batchNo          String                  @unique @map("batch_no") @db.VarChar(30)
+  name             String                  @db.VarChar(120)
+  colourRevisionId String?                 @map("colour_revision_id") @db.Char(36)
+  uom              String                  @db.VarChar(10)
+  mixedQty         Decimal                 @map("mixed_qty") @db.Decimal(18, 4)
+  balanceQty       Decimal                 @map("balance_qty") @db.Decimal(18, 4)
+  mixedAt          DateTime                @map("mixed_at") @db.DateTime(3)
+  mixedById        String                  @map("mixed_by") @db.Char(36)
+  expiryDate       DateTime?               @map("expiry_date") @db.Date
+  location         String?                 @db.VarChar(60)
+  remarks          String?                 @db.VarChar(500)
+  colourRevision   ColourStandardRevision? @relation(fields: [colourRevisionId], references: [id], onDelete: Restrict)
+
+  components   InkBatchComponent[]
+  transactions InkBatchTransaction[]
+  readings     ColourReading[]
+  /// Formula it was started from (the real components are on the batch).
+  formulaId    String?               @map("formula_id") @db.Char(36)
+  formula      InkFormula?           @relation(fields: [formulaId], references: [id], onDelete: Restrict)
+
+  @@index([mixedAt])
+  @@map("ink_batches")
+}
+
+/// Append-only (triggers).
+model InkBatchComponent {
+  id                  BigInt   @id @default(autoincrement())
+  batchId             String   @map("batch_id") @db.Char(36)
+  lineNo              Int      @map("line_no")
+  materialId          String   @map("material_id") @db.Char(36)
+  materialCode        String   @map("material_code") @db.VarChar(40)
+  materialDescription String   @map("material_description") @db.VarChar(255)
+  lotRef              String?  @map("lot_ref") @db.VarChar(80)
+  qty                 Decimal  @db.Decimal(18, 4)
+  batch               InkBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  material            Material @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@unique([batchId, lineNo])
+  @@index([lotRef])
+  @@map("ink_batch_components")
+}
+
+enum InkTxnType {
+  ISSUE
+  RETURN
+  SCRAP
+}
+
+/// Append-only (triggers): ink to and from a Job Order, and scrapped ink.
+model InkBatchTransaction {
+  id          BigInt     @id @default(autoincrement())
+  batchId     String     @map("batch_id") @db.Char(36)
+  type        InkTxnType
+  qty         Decimal    @db.Decimal(18, 4)
+  workOrderId String?    @map("work_order_id") @db.Char(36)
+  remarks     String?    @db.VarChar(500)
+  createdAt   DateTime   @map("created_at") @db.DateTime(3)
+  createdById String     @map("created_by") @db.Char(36)
+  batch       InkBatch   @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  workOrder   WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@index([workOrderId])
+  @@index([createdAt])
+  @@map("ink_batch_transactions")
+}
+
+/// Preventive maintenance repeated every N days on one machine.
+model MaintenancePlan {
+  id           String       @id @default(uuid()) @db.Char(36)
+  machineId    String       @map("machine_id") @db.Char(36)
+  title        String       @db.VarChar(160)
+  intervalDays Int          @map("interval_days")
+  /// Checklist: [string].
+  checklist    Json
+  nextDueDate  DateTime     @map("next_due_date") @db.Date
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String       @map("created_by") @db.Char(36)
+  updatedById  String       @map("updated_by") @db.Char(36)
+  machine      Machine      @relation(fields: [machineId], references: [id], onDelete: Restrict)
+
+  orders        MaintenanceOrder[]
+  /// Also due after this many running hours (whichever comes first).
+  intervalHours Int?               @map("interval_hours")
+  /// Running hours count from here (plan start, then the last finished service).
+  hoursFrom     DateTime?          @map("hours_from") @db.DateTime(3)
+
+  @@index([status, nextDueDate])
+  @@map("maintenance_plans")
+}
+
+enum MaintenanceKind {
+  PREVENTIVE
+  CORRECTIVE
+}
+
+enum MaintenanceStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+/// Maintenance work order. Breakdown repairs stay in machine_breakdowns.
+model MaintenanceOrder {
+  id           String            @id @default(uuid()) @db.Char(36)
+  orderNo      String            @unique @map("order_no") @db.VarChar(30)
+  kind         MaintenanceKind
+  status       MaintenanceStatus @default(OPEN)
+  machineId    String            @map("machine_id") @db.Char(36)
+  planId       String?           @map("plan_id") @db.Char(36)
+  title        String            @db.VarChar(160)
+  description  String?           @db.VarChar(1000)
+  dueDate      DateTime          @map("due_date") @db.Date
+  assigneeId   String?           @map("assignee_id") @db.Char(36)
+  /// [{ label, done, note }], copied from the plan.
+  checklist    Json
+  /// Starting it took the machine out of production (finishing it puts it back).
+  stopsMachine Boolean           @default(false) @map("stops_machine")
+  startedAt    DateTime?         @map("started_at") @db.DateTime(3)
+  startedById  String?           @map("started_by") @db.Char(36)
+  finishedAt   DateTime?         @map("finished_at") @db.DateTime(3)
+  finishedById String?           @map("finished_by") @db.Char(36)
+  workDone     String?           @map("work_done") @db.VarChar(1000)
+  /// Free text: there is no spare parts stock in this system.
+  partsUsed    String?           @map("parts_used") @db.VarChar(1000)
+  createdAt    DateTime          @map("created_at") @db.DateTime(3)
+  createdById  String            @map("created_by") @db.Char(36)
+  machine      Machine           @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  plan         MaintenancePlan?  @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@index([status, dueDate])
+  @@index([machineId])
+  @@map("maintenance_orders")
+}
+
+// ---------------------------------------------------------------------------
+// Customer approval, set-up sheets, shift handover, rolls, tool life, ink formulas (2026-12-14)
+// ---------------------------------------------------------------------------
+
+enum ApprovalKind {
+  DIGITAL_PROOF
+  PHYSICAL_PROOF
+  COLOUR
+}
+
+enum ApprovalStatus {
+  WAITING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// What was sent to the customer and the answer. Decided once; a new answer = a new row.
+model CustomerApproval {
+  id                String                  @id @default(uuid()) @db.Char(36)
+  approvalNo        String                  @unique @map("approval_no") @db.VarChar(30)
+  kind              ApprovalKind
+  status            ApprovalStatus          @default(WAITING)
+  productId         String                  @map("product_id") @db.Char(36)
+  /// Proofs: the artwork revision shown to the customer.
+  artworkRevisionId String?                 @map("artwork_revision_id") @db.Char(36)
+  /// Colours: the colour standard revision shown to the customer.
+  colourRevisionId  String?                 @map("colour_revision_id") @db.Char(36)
+  customerName      String                  @map("customer_name") @db.VarChar(200)
+  sentAt            DateTime                @map("sent_at") @db.DateTime(3)
+  sentById          String                  @map("sent_by") @db.Char(36)
+  sentNote          String?                 @map("sent_note") @db.VarChar(500)
+  /// Person at the customer and the day they answered.
+  decidedBy         String?                 @map("decided_by") @db.VarChar(120)
+  decidedOn         DateTime?               @map("decided_on") @db.Date
+  /// E-mail, PO or signed sample reference.
+  reference         String?                 @db.VarChar(120)
+  decisionNote      String?                 @map("decision_note") @db.VarChar(1000)
+  recordedAt        DateTime?               @map("recorded_at") @db.DateTime(3)
+  recordedById      String?                 @map("recorded_by") @db.Char(36)
+  product           Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
+  artworkRevision   BomArtworkRevision?     @relation(fields: [artworkRevisionId], references: [id], onDelete: Restrict)
+  colourRevision    ColourStandardRevision? @relation(fields: [colourRevisionId], references: [id], onDelete: Restrict)
+
+  @@index([productId, status])
+  @@index([status, sentAt])
+  @@map("customer_approvals")
+}
+
+/// Settings and checks of one set-up on a machine. Append-only.
+model SetupRecord {
+  id           BigInt             @id @default(autoincrement())
+  sessionId    String             @map("session_id") @db.Char(36)
+  workOrderId  String             @map("work_order_id") @db.Char(36)
+  woProcessId  String             @map("wo_process_id") @db.Char(36)
+  machineId    String             @map("machine_id") @db.Char(36)
+  templateId   String             @map("template_id") @db.Char(36)
+  /// Checks as they were with the answers: [{ label, kind, min, max, unit, required, pass, value, note }].
+  checks       Json
+  /// Every judged answer is within its limits.
+  ok           Boolean
+  remarks      String?            @db.VarChar(500)
+  recordedAt   DateTime           @map("recorded_at") @db.DateTime(3)
+  recordedById String             @map("recorded_by") @db.Char(36)
+  session      ProductionSession  @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  workOrder    WorkOrder          @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess    WorkOrderProcess   @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  machine      Machine            @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  template     InspectionTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@index([machineId, recordedAt])
+  @@map("setup_records")
+}
+
+/// What one shift leaves to the next, with the floor as it was at that moment.
+model ShiftHandover {
+  id           String    @id @default(uuid()) @db.Char(36)
+  day          DateTime  @db.Date
+  shiftId      String    @map("shift_id") @db.Char(36)
+  /// Machines or area it is about; null = the whole floor.
+  area         String?   @db.VarChar(80)
+  notes        String    @db.VarChar(2000)
+  /// Running jobs, stops and breakdowns when it was written.
+  floor        Json
+  givenAt      DateTime  @map("given_at") @db.DateTime(3)
+  givenById    String    @map("given_by") @db.Char(36)
+  receivedAt   DateTime? @map("received_at") @db.DateTime(3)
+  receivedById String?   @map("received_by") @db.Char(36)
+  receivedNote String?   @map("received_note") @db.VarChar(500)
+  shift        Shift     @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([day])
+  @@index([receivedAt])
+  @@map("shift_handovers")
+}
+
+enum RollStatus {
+  OPEN
+  HOLD
+  SPLIT
+  MERGED
+  USED
+}
+
+enum RollEventType {
+  CREATED
+  MOVED
+  HELD
+  RELEASED
+  SPLIT
+  MERGED
+  USED
+}
+
+/// A roll a process made. Identity and place only: output quantities stay on production_outputs.
+model ProductionRoll {
+  id          String           @id @default(uuid()) @db.Char(36)
+  rollNo      String           @unique @map("roll_no") @db.VarChar(30)
+  workOrderId String           @map("work_order_id") @db.Char(36)
+  /// Process that made it (a split or merged roll keeps its parent's).
+  woProcessId String           @map("wo_process_id") @db.Char(36)
+  qty         Decimal          @db.Decimal(18, 4)
+  uom         String           @db.VarChar(10)
+  location    String?          @db.VarChar(60)
+  status      RollStatus       @default(OPEN)
+  remarks     String?          @db.VarChar(500)
+  createdAt   DateTime         @map("created_at") @db.DateTime(3)
+  createdById String           @map("created_by") @db.Char(36)
+  workOrder   WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess   WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+
+  events   RollEvent[]
+  parents  RollLink[]  @relation("RollChild")
+  children RollLink[]  @relation("RollParent")
+
+  @@index([status, location])
+  @@index([workOrderId])
+  @@map("production_rolls")
+}
+
+/// Parent -> child of a split or merge. Append-only.
+model RollLink {
+  parentId String         @map("parent_id") @db.Char(36)
+  childId  String         @map("child_id") @db.Char(36)
+  parent   ProductionRoll @relation("RollParent", fields: [parentId], references: [id], onDelete: Restrict)
+  child    ProductionRoll @relation("RollChild", fields: [childId], references: [id], onDelete: Restrict)
+
+  @@id([parentId, childId])
+  @@map("roll_links")
+}
+
+/// Everything that happened to a roll. Append-only.
+model RollEvent {
+  id          BigInt         @id @default(autoincrement())
+  rollId      String         @map("roll_id") @db.Char(36)
+  type        RollEventType
+  location    String?        @db.VarChar(60)
+  note        String?        @db.VarChar(500)
+  createdAt   DateTime       @map("created_at") @db.DateTime(3)
+  createdById String         @map("created_by") @db.Char(36)
+  roll        ProductionRoll @relation(fields: [rollId], references: [id], onDelete: Restrict)
+
+  @@index([rollId])
+  @@map("roll_events")
+}
+
+/// Impressions a tool ran on a Job Order. Append-only (a correction is a negative row).
+model PrintToolUsage {
+  id          BigInt     @id @default(autoincrement())
+  toolId      String     @map("tool_id") @db.Char(36)
+  workOrderId String?    @map("work_order_id") @db.Char(36)
+  impressions Int
+  note        String?    @db.VarChar(255)
+  createdAt   DateTime   @map("created_at") @db.DateTime(3)
+  createdById String     @map("created_by") @db.Char(36)
+  tool        PrintTool  @relation(fields: [toolId], references: [id], onDelete: Restrict)
+  workOrder   WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@index([toolId])
+  @@map("print_tool_usages")
+}
+
+/// Standard recipe of an ink. Batches copy it and keep what was really weighed.
+model InkFormula {
+  id               String          @id @default(uuid()) @db.Char(36)
+  /// Immutable.
+  code             String          @unique @db.VarChar(40)
+  name             String          @db.VarChar(120)
+  colourStandardId String?         @map("colour_standard_id") @db.Char(36)
+  remarks          String?         @db.VarChar(500)
+  status           RecordStatus    @default(ACTIVE)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById      String          @map("created_by") @db.Char(36)
+  updatedById      String          @map("updated_by") @db.Char(36)
+  colourStandard   ColourStandard? @relation(fields: [colourStandardId], references: [id], onDelete: Restrict)
+
+  lines   InkFormulaLine[]
+  batches InkBatch[]
+
+  @@map("ink_formulas")
+}
+
+model InkFormulaLine {
+  formulaId  String     @map("formula_id") @db.Char(36)
+  lineNo     Int        @map("line_no")
+  materialId String     @map("material_id") @db.Char(36)
+  /// Share of the batch; the lines of a formula add up to 100.
+  sharePct   Decimal    @map("share_pct") @db.Decimal(7, 4)
+  formula    InkFormula @relation(fields: [formulaId], references: [id], onDelete: Cascade)
+  material   Material   @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@id([formulaId, lineNo])
+  @@map("ink_formula_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Sample management (2026-12-15): request -> rounds (one frozen card revision,
+// one sample Job Order each) -> internal approval -> customer -> golden sample
+// ---------------------------------------------------------------------------
+
+enum SampleSource {
+  CUSTOMER
+  INTERNAL
+}
+
+enum SampleReason {
+  NEW_PRODUCT
+  ARTWORK_REVISION
+  COLOUR_MATCHING
+  MATERIAL_CHANGE
+  RFID
+  OTHER
+}
+
+enum SampleType {
+  ARTWORK
+  COLOUR_PROOF
+  MATERIAL
+  PRINTING
+  FINISHING
+  DIE_CUT
+  ADHESIVE
+  PRE_PRODUCTION
+  RFID_FUNCTION
+  RFID_ENCODING
+}
+
+enum SampleRequestStatus {
+  REQUESTED
+  ACCEPTED
+  DECLINED
+  APPROVED
+  CANCELLED
+}
+
+enum SampleRoundStatus {
+  IN_PRODUCTION
+  INTERNAL_PASSED
+  INTERNAL_FAILED
+  SENT
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// What somebody asked a sample for. Accepted or declined once; closed by an approved round or cancelled.
+model SampleRequest {
+  id           String              @id @default(uuid()) @db.Char(36)
+  requestNo    String              @unique @map("request_no") @db.VarChar(30)
+  source       SampleSource
+  reason       SampleReason
+  sampleType   SampleType          @map("sample_type")
+  /// The label (finished-good part with a Master Card); may be set later for a new product.
+  productId    String?             @map("product_id") @db.Char(36)
+  description  String              @db.VarChar(300)
+  customerName String?             @map("customer_name") @db.VarChar(200)
+  customerRef  String?             @map("customer_ref") @db.VarChar(120)
+  quantity     Decimal             @db.Decimal(18, 4)
+  uom          String              @db.VarChar(10)
+  requiredDate DateTime?           @map("required_date") @db.Date
+  priority     Priority            @default(NORMAL)
+  requirements String?             @db.VarChar(2000)
+  status       SampleRequestStatus @default(REQUESTED)
+  decidedAt    DateTime?           @map("decided_at") @db.DateTime(3)
+  decidedById  String?             @map("decided_by") @db.Char(36)
+  decisionNote String?             @map("decision_note") @db.VarChar(1000)
+  closedAt     DateTime?           @map("closed_at") @db.DateTime(3)
+  closedById   String?             @map("closed_by") @db.Char(36)
+  closeReason  String?             @map("close_reason") @db.VarChar(1000)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String              @map("created_by") @db.Char(36)
+  updatedById  String              @map("updated_by") @db.Char(36)
+  product      Product?            @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  rounds SampleRound[]
+
+  @@index([status, requiredDate])
+  @@index([productId])
+  @@map("sample_requests")
+}
+
+/// One attempt: a frozen Master Card revision made into a sample Job Order, judged
+/// inside, sent to the customer and answered. Each step is recorded once.
+model SampleRound {
+  id             String             @id @default(uuid()) @db.Char(36)
+  requestId      String             @map("request_id") @db.Char(36)
+  roundNo        Int                @map("round_no")
+  cardRevisionId String             @map("card_revision_id") @db.Char(36)
+  pjoId          String             @unique @map("pjo_id") @db.Char(36)
+  workOrderId    String             @unique @map("work_order_id") @db.Char(36)
+  quantity       Decimal            @db.Decimal(18, 4)
+  uom            String             @db.VarChar(10)
+  status         SampleRoundStatus  @default(IN_PRODUCTION)
+  note           String?            @db.VarChar(1000)
+  startedAt      DateTime           @map("started_at") @db.DateTime(3)
+  startedById    String             @map("started_by") @db.Char(36)
+  /// Internal approval (quality of the sample before it leaves).
+  internalAt     DateTime?          @map("internal_at") @db.DateTime(3)
+  internalById   String?            @map("internal_by") @db.Char(36)
+  internalNote   String?            @map("internal_note") @db.VarChar(1000)
+  /// Dispatch to the customer and their receipt.
+  sentAt         DateTime?          @map("sent_at") @db.DateTime(3)
+  sentById       String?            @map("sent_by") @db.Char(36)
+  sentQty        Decimal?           @map("sent_qty") @db.Decimal(18, 4)
+  sentVia        String?            @map("sent_via") @db.VarChar(120)
+  trackingNo     String?            @map("tracking_no") @db.VarChar(120)
+  sentNote       String?            @map("sent_note") @db.VarChar(500)
+  receivedOn     DateTime?          @map("received_on") @db.Date
+  receivedBy     String?            @map("received_by") @db.VarChar(120)
+  /// The customer's answer, typed in by us.
+  decidedBy      String?            @map("decided_by") @db.VarChar(120)
+  decidedOn      DateTime?          @map("decided_on") @db.Date
+  reference      String?            @db.VarChar(120)
+  feedback       String?            @db.VarChar(2000)
+  /// [{ aspect, ok, comment }]: artwork, colour, material, printing, die cut, finishing, adhesive, RFID.
+  evaluation     Json?
+  recordedAt     DateTime?          @map("recorded_at") @db.DateTime(3)
+  recordedById   String?            @map("recorded_by") @db.Char(36)
+  /// Approved sample = the reference for production of this card revision.
+  golden         Boolean            @default(false)
+  cancelledAt    DateTime?          @map("cancelled_at") @db.DateTime(3)
+  cancelReason   String?            @map("cancel_reason") @db.VarChar(500)
+  request        SampleRequest      @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  cardRevision   MasterCardRevision @relation(fields: [cardRevisionId], references: [id], onDelete: Restrict)
+  pjo            ProductionJobOrder @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+  workOrder      WorkOrder          @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, roundNo])
+  @@index([cardRevisionId, status])
+  @@index([status])
+  @@map("sample_rounds")
+}
+
+// ---------------------------------------------------------------------------
+// Supporting references (2026-12-15): the lists the process picks from instead
+// of free text. Codes are immutable; rows are deactivated, never deleted.
+// Existing records keep their stored text (customer / supplier / warehouse
+// values are copied, not linked), so history never changes.
+// ---------------------------------------------------------------------------
+
+enum UomKind {
+  COUNT
+  LENGTH
+  AREA
+  WEIGHT
+  VOLUME
+  PACK
+}
+
+/// Unit of Measure master. Parts, Son Codes, orders and conversions use these codes.
+model UnitOfMeasure {
+  id          String       @id @default(uuid()) @db.Char(36)
+  code        String       @unique @db.VarChar(10)
+  name        String       @db.VarChar(60)
+  kind        UomKind      @default(COUNT)
+  /// Decimals shown / accepted for quantities in this unit.
+  decimals    Int          @default(0)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?      @map("created_by") @db.Char(36)
+  updatedById String?      @map("updated_by") @db.Char(36)
+
+  @@map("units_of_measure")
+}
+
+/// Customer Master: Master Card header (customer code, end user), products, shipping labels.
+model Customer {
+  id            String       @id @default(uuid()) @db.Char(36)
+  code          String       @unique @db.VarChar(20)
+  name          String       @db.VarChar(200)
+  shortName     String?      @map("short_name") @db.VarChar(60)
+  address       String?      @db.VarChar(500)
+  country       String?      @db.VarChar(60)
+  contactName   String?      @map("contact_name") @db.VarChar(120)
+  phone         String?      @db.VarChar(40)
+  email         String?      @db.VarChar(120)
+  /// Free text as agreed with the customer, e.g. "30 days".
+  paymentTerms  String?      @map("payment_terms") @db.VarChar(60)
+  /// Packing / labelling requirements shown to planners and QC.
+  packingNote   String?      @map("packing_note") @db.VarChar(500)
+  remarks       String?      @db.VarChar(500)
+  status        RecordStatus @default(ACTIVE)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById   String?      @map("created_by") @db.Char(36)
+  updatedById   String?      @map("updated_by") @db.Char(36)
+  endUsers      EndUser[]
+
+  @@index([name])
+  @@map("customers")
+}
+
+/// End User Master: who finally uses the labelled product (Master Card header
+/// "End user"), optionally under one customer.
+model EndUser {
+  id          String       @id @default(uuid()) @db.Char(36)
+  code        String       @unique @db.VarChar(20)
+  name        String       @db.VarChar(120)
+  customerId  String?      @map("customer_id") @db.Char(36)
+  /// e.g. Food & beverage, Pharmaceutical, Logistics.
+  industry    String?      @db.VarChar(60)
+  /// Requirements that follow the end user (regulations, label rules).
+  requirements String?     @db.VarChar(500)
+  remarks     String?      @db.VarChar(500)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?      @map("created_by") @db.Char(36)
+  updatedById String?      @map("updated_by") @db.Char(36)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([customerId])
+  @@map("end_users")
+}
+
+/// Supplier Master: part suppliers, die / plate makers, IQC lots and returns to supplier.
+model Supplier {
+  id           String       @id @default(uuid()) @db.Char(36)
+  code         String       @unique @db.VarChar(20)
+  name         String       @db.VarChar(200)
+  /// What they supply, e.g. "Label stock, film" or "Dies and plates".
+  supplies     String?      @db.VarChar(120)
+  address      String?      @db.VarChar(500)
+  country      String?      @db.VarChar(60)
+  contactName  String?      @map("contact_name") @db.VarChar(120)
+  phone        String?      @db.VarChar(40)
+  email        String?      @db.VarChar(120)
+  leadTimeDays Int?         @map("lead_time_days")
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+
+  @@index([name])
+  @@map("suppliers")
+}
+
+enum WarehouseKind {
+  RAW_MATERIAL
+  WIP
+  FINISHED_GOODS
+  QUARANTINE
+  OTHER
+}
+
+/// Warehouse Master with its storage locations (Location Qty, IQC store, MRS issue).
+model Warehouse {
+  id          String            @id @default(uuid()) @db.Char(36)
+  code        String            @unique @db.VarChar(20)
+  name        String            @db.VarChar(80)
+  kind        WarehouseKind     @default(RAW_MATERIAL)
+  description String?           @db.VarChar(255)
+  status      RecordStatus      @default(ACTIVE)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?           @map("created_by") @db.Char(36)
+  updatedById String?           @map("updated_by") @db.Char(36)
+  locations   StorageLocation[]
+
+  @@map("warehouses")
+}
+
+model StorageLocation {
+  id          String       @id @default(uuid()) @db.Char(36)
+  warehouseId String       @map("warehouse_id") @db.Char(36)
+  code        String       @db.VarChar(30)
+  description String?      @db.VarChar(120)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@unique([warehouseId, code])
+  @@map("storage_locations")
+}
+

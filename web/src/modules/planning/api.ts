@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "@/modules/bom/api";
+import type { RejectLimit } from "@/modules/shopfloor/reject";
 
 export type RecordStatus = "ACTIVE" | "INACTIVE";
 export type MachineStatus = "AVAILABLE" | "RUNNING" | "IDLE" | "BREAKDOWN" | "MAINTENANCE" | "OFFLINE";
@@ -18,7 +19,14 @@ export interface ProcessRef {
 export interface Process extends ProcessRef {
   description: string | null;
   sequence: number;
+  usesDie: boolean;
+  requireFirstArticle: boolean;
+  /** Set-up sheet the operator is offered while this process runs. */
+  setupTemplateId: string | null;
   status: RecordStatus;
+  /** Reject % that warns / needs a supervisor's approval; null = no limit. */
+  rejectWarnPct: string | null;
+  rejectApprovalPct: string | null;
   categoryCount: number;
 }
 export interface MachineCategory {
@@ -36,7 +44,7 @@ export interface Machine {
   code: string;
   name: string;
   categoryId: string;
-  category: { id: string; code: string; name: string };
+  category: { id: string; code: string; name: string; processes?: string[] };
   description: string | null;
   location: string | null;
   remarks: string | null;
@@ -44,6 +52,9 @@ export interface Machine {
   status: MachineStatus;
   statusChangedAt: string;
   devices: { id: string; name: string | null }[];
+  /** Processes of the category / of them with a speed set (scheduling). */
+  processCount: number;
+  rateCount: number;
 }
 export interface Device {
   id: string;
@@ -64,9 +75,17 @@ export interface Routine {
 }
 
 export type PjoStage = "planned" | "in_progress" | "completed";
+/** A sample's order or Job Order points back to its Sample Request. */
+export interface SampleLink {
+  requestId: string;
+  requestNo: string;
+  roundNo: number;
+}
 export interface PjoRow {
   id: string;
   pjoNo: string;
+  kind: "PRODUCTION" | "SAMPLE";
+  sample: SampleLink | null;
   status: PjoStatus;
   stage: PjoStage;
   fatherCode: string;
@@ -86,6 +105,8 @@ export interface PjoRow {
 export interface PjoDetail {
   id: string;
   pjoNo: string;
+  kind: "PRODUCTION" | "SAMPLE";
+  sample: SampleLink | null;
   status: PjoStatus;
   customerRef: string | null;
   productRef: string | null;
@@ -117,6 +138,7 @@ export interface WoRow {
   woNo: string;
   status: WoStatus;
   pjoNo: string;
+  sample: boolean;
   fatherCode: string;
   labelDescription: string;
   artworkFile: FileInfo;
@@ -146,6 +168,8 @@ export interface WoProcess {
   process: { id: string; code: string; name: string };
   status: "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED";
   assignedMachine: { id: string; code: string; name: string; status: MachineStatus } | null;
+  /** Machine in the applied plan (only while no machine is assigned). */
+  plannedMachine: { id: string; code: string; name: string; status: MachineStatus } | null;
   allowPartialTransfer: boolean;
   allowSplit: boolean;
   extraAllowedQty: string;
@@ -153,7 +177,10 @@ export interface WoProcess {
   completedAt: string | null;
   completionNote: string | null;
   pendingMachineChange: { id: string; toMachineId: string } | null;
+  /** Stopped (or to be stopped) for this urgent Job Order. */
+  cutQueue: { urgentWoNo: string; status: "REQUESTED" | "WAITING" } | null;
   quantities: Quantities;
+  rejectLimit: RejectLimit;
 }
 export interface WoView {
   id: string;
@@ -171,6 +198,8 @@ export interface WoView {
   pjo: {
     id: string;
     pjoNo: string;
+    kind: "PRODUCTION" | "SAMPLE";
+    sample: SampleLink | null;
     status: PjoStatus;
     customerRef: string | null;
     fatherCode: string;
@@ -182,6 +211,27 @@ export interface WoView {
   };
   currentSeq: number | null;
   processes: WoProcess[];
+}
+interface WasteRow {
+  id: string;
+  type: string;
+  qty: string;
+  unit: string;
+  rejectQty: string;
+  formula: string | null;
+  defect: { id: string; code: string; name: string } | null;
+  remark: string | null;
+}
+/** One recorded output entry; `correction` = it was replaced by these figures. */
+export interface OutputEntry {
+  id: string;
+  kind: "INTERIM" | "CHECKOUT" | "BREAKDOWN" | "CORRECTION";
+  recordedAt: string;
+  goodQty: string;
+  rejectQty: string;
+  waste: WasteRow[];
+  unexplainedReject: string;
+  correction: { reason: string; by: string | null; at: string; goodQty: string; rejectQty: string } | null;
 }
 export interface Journey {
   sessions: {
@@ -196,6 +246,9 @@ export interface Journey {
     checkOutType: string | null;
     goodQty: string;
     rejectQty: string;
+    entries: OutputEntry[];
+    waste: WasteRow[];
+    unexplainedReject: string;
     remarks: string | null;
   }[];
   machineChanges: {
@@ -214,16 +267,20 @@ export interface Journey {
     decidedAt: string | null;
   }[];
   breakdowns: { id: string; breakdownNo: string; woProcessId: string | null; machine: { code: string; name: string }; reason: string; remarks: string | null; status: string; reportedAt: string; reportedBy: string | null; resolvedAt: string | null }[];
+  rejectApprovals: { id: string; woProcessId: string; goodQty: string; rejectQty: string; pct: string; limitPct: string; maxPct: string; reason: string; by: string | null; at: string }[];
 }
 
 export const useProcesses = (status?: RecordStatus) =>
   useQuery({ queryKey: ["planning", "processes", status], queryFn: () => api.get<Process[]>(`/planning/processes${qs({ status })}`) });
 export const useMachineCategories = () => useQuery({ queryKey: ["planning", "categories"], queryFn: () => api.get<MachineCategory[]>("/planning/machine-categories") });
+/** Categories in use that can do a process (plus the one already chosen). */
+export const categoriesFor = (list: MachineCategory[] | undefined, processId: string | undefined, chosen: string) =>
+  (list ?? []).filter((c) => c.id === chosen || (c.status === "ACTIVE" && c.processes.some((p) => p.id === processId)));
 export const useMachines = (p: { q?: string; status?: string; categoryId?: string } = {}) =>
   useQuery({ queryKey: ["planning", "machines", p], queryFn: () => api.get<Machine[]>(`/planning/machines${qs(p)}`) });
 export const useDevices = (enabled = true) => useQuery({ queryKey: ["planning", "devices"], queryFn: () => api.get<Device[]>("/planning/handheld-devices"), enabled });
 export const useRoutines = () => useQuery({ queryKey: ["shopfloor", "routines"], queryFn: () => api.get<Routine[]>("/shopfloor/routines") });
-export const usePjos = (p: { page: number; q?: string; status?: string; stage?: PjoStage }) =>
+export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage }) =>
   useQuery({ queryKey: ["planning", "pjos", p], queryFn: () => api.list<PjoRow>(`/planning/production-job-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const usePjo = (id: string) => useQuery({ queryKey: ["planning", "pjos", "detail", id], queryFn: () => api.get<PjoDetail>(`/planning/production-job-orders/${id}`) });
 export const useWorkOrders = (p: { page: number; q?: string; status?: string; pjoId?: string; due?: string; completedFrom?: string }) =>

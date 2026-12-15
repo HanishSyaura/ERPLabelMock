@@ -24,7 +24,6 @@ const bom = () => import("@/modules/bom/bom-page");
 const bomDetail = () => import("@/modules/bom/bom-detail-page");
 const masters = () => import("@/modules/planning/masters-pages");
 const orders = () => import("@/modules/planning/order-pages");
-const daily = () => import("@/modules/planning/daily-page");
 const material = () => import("@/modules/planning/material-pages");
 const completion = () => import("@/modules/planning/completion-pages");
 const monitor = () => import("@/modules/shopfloor/monitor-pages");
@@ -34,30 +33,31 @@ const audit = () => import("@/modules/system/audit-page");
 const roles = () => import("@/modules/system/roles-pages");
 const users = () => import("@/modules/system/users-page");
 
-const BomPage = lazyNamed(bom, "BomPage");
+const MasterCardHomePage = lazyNamed(bom, "MasterCardHomePage");
 const BomDetailPage = lazyNamed(bomDetail, "BomDetailPage");
 const ProductDetailPage = lazyNamed(() => import("@/modules/bom/product-detail-page"), "ProductDetailPage");
-const MasterCardListPage = lazyNamed(() => import("@/modules/bom/master-card-pages"), "MasterCardListPage");
 const MasterCardPage = lazyNamed(() => import("@/modules/bom/master-card-pages"), "MasterCardPage");
 const ProductOnboardingPage = lazyNamed(() => import("@/modules/bom/onboarding-journey"), "ProductOnboardingPage");
 const MachinePage = lazyNamed(masters, "MachinePage");
 const MachineCategoryPage = lazyNamed(masters, "MachineCategoryPage");
 const ProcessPage = lazyNamed(masters, "ProcessPage");
+const ShiftCalendarPage = lazyNamed(() => import("@/modules/planning/capacity-pages"), "ShiftCalendarPage");
 const PjoListPage = lazyNamed(orders, "PjoListPage");
 const PjoDetailPage = lazyNamed(orders, "PjoDetailPage");
 const FinishOrderJourney = lazyNamed(() => import("@/modules/planning/finish-journey"), "FinishOrderJourney");
 const IssueMaterialJourney = lazyNamed(() => import("@/modules/planning/issue-journey"), "IssueMaterialJourney");
 const IqcReceivingJourney = lazyNamed(() => import("@/modules/qc/iqc-journey"), "IqcReceivingJourney");
 const NewPjoJourneyPage = lazyNamed(() => import("@/modules/planning/new-pjo-journey"), "NewPjoJourneyPage");
+const MachineSchedulePage = lazyNamed(() => import("@/modules/planning/schedule-page"), "MachineSchedulePage");
+const HandheldDevicePage = lazyNamed(masters, "HandheldDevicePage");
+const LabelTemplatesPage = lazyNamed(() => import("@/modules/labels/templates-page"), "LabelTemplatesPage");
 const JobOrderListPage = lazyNamed(orders, "JobOrderListPage");
 const JobOrderDetailPage = lazyNamed(orders, "JobOrderDetailPage");
-const DailyJobInformationPage = lazyNamed(daily, "DailyJobInformationPage");
 const MrsListPage = lazyNamed(material, "MrsListPage");
 const MrsDetailPage = lazyNamed(material, "MrsDetailPage");
 const MaterialMovementPage = lazyNamed(material, "MaterialMovementPage");
 const CompletionDetailPage = lazyNamed(completion, "CompletionDetailPage");
 const MachineOutputControlPage = lazyNamed(monitor, "MachineOutputControlPage");
-const CheckInOutHistoryPage = lazyNamed(monitor, "CheckInOutHistoryPage");
 const RoutineMasterPage = lazyNamed(routines, "RoutineMasterPage");
 const HandheldShell = lazyNamed(handheld, "HandheldShell");
 const HandheldHome = lazyNamed(() => import("@/modules/handheld/handheld-home"), "HandheldHome");
@@ -67,6 +67,7 @@ const HandheldOqc = lazyNamed(() => import("@/modules/handheld/handheld-quality"
 const HandheldMachine = lazyNamed(handheld, "HandheldMachine");
 const HandheldWorkOrder = lazyNamed(handheld, "HandheldWorkOrder");
 const HandheldChangeMachine = lazyNamed(handheld, "HandheldChangeMachine");
+const HandheldChanges = lazyNamed(() => import("@/modules/handheld/handheld-changes"), "HandheldChanges");
 const HandheldMaterial = lazyNamed(() => import("@/modules/handheld/handheld-material"), "HandheldMaterial");
 const AuditPage = lazyNamed(audit, "AuditPage");
 const DocumentTemplatesPage = lazyNamed(() => import("@/modules/documents/templates-page"), "DocumentTemplatesPage");
@@ -89,36 +90,82 @@ const DefectMasterPage = lazyNamed(qcMasters, "DefectMasterPage");
 const InspectionTemplatePage = lazyNamed(qcMasters, "InspectionTemplatePage");
 const ShippingLabelPage = lazyNamed(() => import("@/modules/qc/label-pages"), "ShippingLabelPage");
 const DieCutPage = lazyNamed(() => import("@/modules/master-data/die-cut-page"), "DieCutPage");
+const PrintToolPage = lazyNamed(() => import("@/modules/master-data/print-tool-page"), "PrintToolPage");
+const inkPages = () => import("@/modules/planning/ink-pages");
+const InkBatchPage = lazyNamed(inkPages, "InkBatchPage");
+const InkBatchDetailPage = lazyNamed(inkPages, "InkBatchDetailPage");
+const CustomerApprovalPage = lazyNamed(() => import("@/modules/bom/approval-page"), "CustomerApprovalPage");
+const SampleRequestPage = lazyNamed(() => import("@/modules/sample/sample-page"), "SampleRequestPage");
+const SampleDetailPage = lazyNamed(() => import("@/modules/sample/sample-page"), "SampleDetailPage");
+const ShiftHandoverPage = lazyNamed(() => import("@/modules/shopfloor/handover-page"), "ShiftHandoverPage");
+const RollPage = lazyNamed(() => import("@/modules/shopfloor/roll-page"), "RollPage");
+const MaintenancePage = lazyNamed(() => import("@/modules/shopfloor/maintenance-page"), "MaintenancePage");
+const ipqcPages = () => import("@/modules/qc/process-inspection-pages");
+const ProcessInspectionPage = lazyNamed(ipqcPages, "ProcessInspectionPage");
+const ProcessInspectionDetailPage = lazyNamed(ipqcPages, "ProcessInspectionDetailPage");
+const ncrPages = () => import("@/modules/qc/ncr-pages");
+const NcrListPage = lazyNamed(ncrPages, "NcrListPage");
+const NcrDetailPage = lazyNamed(ncrPages, "NcrDetailPage");
+const reportPages = () => import("@/modules/reports/report-pages");
+const ReportsPage = lazyNamed(reportPages, "ReportsPage");
+const TraceabilityPage = lazyNamed(reportPages, "TraceabilityPage");
+const colourPages = () => import("@/modules/master-data/colour-standard-pages");
+const ColourStandardListPage = lazyNamed(colourPages, "ColourStandardListPage");
+const ColourStandardDetailPage = lazyNamed(colourPages, "ColourStandardDetailPage");
 const ReasonCodePage = lazyNamed(() => import("@/modules/master-data/master-data-pages"), "ReasonCodePage");
+const refPages = () => import("@/modules/master-data/reference-pages");
+const UnitOfMeasurePage = lazyNamed(refPages, "UnitOfMeasurePage");
+const CustomerMasterPage = lazyNamed(refPages, "CustomerMasterPage");
+const SupplierMasterPage = lazyNamed(refPages, "SupplierMasterPage");
+const EndUserMasterPage = lazyNamed(refPages, "EndUserMasterPage");
+const WarehouseMasterPage = lazyNamed(refPages, "WarehouseMasterPage");
 
 /**
  * Page id -> component for built menu pages. Every other menu page renders
  * NotBuiltPage until its phase is delivered.
  */
-const PAGE_REGISTRY: Record<string, ComponentType> = {
-  bom: BomPage,
-  "master-card": MasterCardListPage,
+export const PAGE_REGISTRY: Record<string, ComponentType> = {
+  "master-card": MasterCardHomePage,
   "production-job-order": PjoListPage,
   "job-order": JobOrderListPage,
-  "daily-job-information": DailyJobInformationPage,
+  "machine-schedule": MachineSchedulePage,
+  "handheld-device": HandheldDevicePage,
+  "label-templates": LabelTemplatesPage,
   "material-requisition-sheet": MrsListPage,
   "material-movement": MaterialMovementPage,
   "part-master": PartMasterPage,
   "part-group-master": PartGroupPage,
   "part-category-master": PartCategoryPage,
   "die-cut-master": DieCutPage,
+  "colour-standard-master": ColourStandardListPage,
   "defect-master": DefectMasterPage,
   "inspection-template": InspectionTemplatePage,
   "iqc-check-in-out": IqcPage,
   "oqc-check-in-out": OqcPage,
   "shipping-label": ShippingLabelPage,
   "reason-code": ReasonCodePage,
+  "unit-of-measure": UnitOfMeasurePage,
+  "customer-master": CustomerMasterPage,
+  "supplier-master": SupplierMasterPage,
+  "end-user-master": EndUserMasterPage,
+  "warehouse-master": WarehouseMasterPage,
   machine: MachinePage,
+  "shift-calendar": ShiftCalendarPage,
   "machine-category": MachineCategoryPage,
   process: ProcessPage,
   "routine-master": RoutineMasterPage,
   "machine-output-control": MachineOutputControlPage,
-  "wip-check-in-out": CheckInOutHistoryPage,
+  "print-tool-master": PrintToolPage,
+  "ink-batch": InkBatchPage,
+  "machine-maintenance": MaintenancePage,
+  "customer-approval": CustomerApprovalPage,
+  "sample-request": SampleRequestPage,
+  "shift-handover": ShiftHandoverPage,
+  "roll-tracking": RollPage,
+  "in-process-inspection": ProcessInspectionPage,
+  ncr: NcrListPage,
+  reports: ReportsPage,
+  traceability: TraceabilityPage,
   users: UsersPage,
   roles: RolesPage,
   audit: AuditPage,
@@ -126,13 +173,18 @@ const PAGE_REGISTRY: Record<string, ComponentType> = {
 };
 
 /** Non-menu routes (detail, create, edit): [path, required permission, component]. */
+const FlowsPage = lazyNamed(() => import("@/pages/flows-page"), "FlowsPage");
+const FlowPage = lazyNamed(() => import("@/modules/flows/flow-page"), "FlowPage");
+
 const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/:id", "bom.view", BomDetailPage],
   ["/bom/products/:id", "bom.view", ProductDetailPage],
   ["/bom/master-card/:id", "bom.view", MasterCardPage],
+  ["/sample/sample-request/:id", "sample.view", SampleDetailPage],
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
   ["/master-data/part-master/new", "bom.material.manage", NewPartJourney],
   ["/master-data/part-master/:id", "bom.view", PartDetailPage],
+  ["/master-data/colour-standard-master/:id", "qc.colour.view", ColourStandardDetailPage],
   ["/planning/production-job-order/new", "planning.pjo.create", NewPjoJourneyPage],
   ["/planning/production-job-order/:id/finish", "planning.pjo.view", FinishOrderJourney],
   ["/planning/material-requisition-sheet/issue", "planning.mrs.issue", IssueMaterialJourney],
@@ -143,8 +195,19 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/planning/production-order-complete-utility/:id", "planning.pjo.view", CompletionDetailPage],
   ["/qc/iqc-check-in-out/:id", "qc.iqc.view", IqcDetailPage],
   ["/qc/oqc-check-in-out/:id", "qc.oqc.view", OqcDetailPage],
+  ["/qc/in-process-inspection/:id", "qc.ipqc.view", ProcessInspectionDetailPage],
+  ["/qc/ncr/:id", "qc.ncr.view", NcrDetailPage],
+  ["/planning/ink-batch/:id", "planning.ink.view", InkBatchDetailPage],
   ["/system/roles/:id", "system.roles.view", RoleDetailPage],
 ];
+
+/** Old Daily Job Information URL → Job Order › Daily jobs, or Machine Schedule. */
+function DailyJobInformationRedirect() {
+  const next = new URLSearchParams(useLocation().search);
+  if (next.get("tab") === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
+  next.set("tab", "daily");
+  return <Navigate to={`/planning/job-order?${next.toString()}`} replace />;
+}
 
 function RequireAuth() {
   const { session, loading } = useAuth();
@@ -182,6 +245,7 @@ export const router = createBrowserRouter([
       { path: "module/:moduleId", element: <HandheldModule /> },
       { path: "qc/iqc", element: <HandheldIqc /> },
       { path: "qc/oqc", element: <HandheldOqc /> },
+      { path: "changes", element: <HandheldChanges /> },
       { path: "m/:machineId", element: <HandheldMachine /> },
       { path: "m/:machineId/wo/:woNo", element: <HandheldWorkOrder /> },
       { path: "m/:machineId/change/:woProcessId", element: <HandheldChangeMachine /> },
@@ -196,6 +260,9 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <DashboardPage /> },
           { path: "/account/password", element: <ChangePasswordPage /> },
+          // User journeys: a guide over the real pages, open to every signed-in user.
+          { path: "/flows", element: <FlowsPage /> },
+          { path: "/flows/:id", element: <FlowPage /> },
           ...menuRoutes,
           ...MODULE_ROUTES.map(([path, permission, Page]) => ({
             path,
@@ -214,14 +281,19 @@ export const router = createBrowserRouter([
             ["/shopfloor/production-routine-master", "/master-data/routine-master"],
             ["/master-data/production-routine-master", "/master-data/routine-master"],
             ["/qc/defect-master", "/master-data/defect-master"],
+            // Bill of Material + Master Card list became one Master Card page.
+            ["/bom/master-card", "/bom"],
             ["/master-data/material", "/master-data/part-master"],
-            ["/planning/pre-plan", "/planning/daily-job-information"],
+            ["/planning/pre-plan", "/planning/job-order?tab=daily"],
             ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
             ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
             ["/shopfloor/mrs-reject", "/planning/material-movement?type=REJECT"],
             ["/shopfloor/scrap-bad-material", "/planning/material-movement?type=SCRAP"],
             ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=in_progress"],
+            ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
           ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
+          // Daily Job Information became tabs of Job Order (keeps date and section).
+          { path: "/planning/daily-job-information", element: <DailyJobInformationRedirect /> },
           { path: "*", element: <NotFoundPage /> },
         ],
       },

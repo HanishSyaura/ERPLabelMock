@@ -7,6 +7,9 @@ import { createPasswordHasher } from "../lib/crypto";
 import { createFileStore } from "../lib/file-store";
 import { createLogger } from "../lib/logger";
 import { createPrisma } from "../lib/prisma";
+import { loadBreakdown } from "./seed-demo-breakdown";
+import { loadCutQueue } from "./seed-demo-cut-queue";
+import { loadVolume } from "./seed-demo-volume";
 
 /**
  * DEVELOPMENT ONLY: demo data for the whole system (master data, BOM,
@@ -28,13 +31,15 @@ if (!config.DEV_ACCOUNT_PASSWORD) {
 }
 
 const db = createPrisma(config.DATABASE_URL, 4);
+/** The volume history replays past shifts: the API clock is set to each event's time. */
+let clock: Date | null = null;
 const app = createApp({
   config,
   db,
   logger: createLogger("warn", false),
   hasher: createPasswordHasher(config.PASSWORD_PEPPER),
   files: createFileStore(config.UPLOAD_DIR),
-  now: () => new Date(),
+  now: () => clock ?? new Date(),
 });
 
 let cookie: string[] = [];
@@ -51,7 +56,30 @@ const get = <T = Body>(p: string) => call<T>("get", p);
 const post = <T = Body>(p: string, b: object = {}) => call<T>("post", p, b);
 const patch = <T = Body>(p: string, b: object) => call<T>("patch", p, b);
 const txn = () => randomUUID();
+
+/** Standard speeds: [process, metres per minute, make-ready minutes, efficiency %]. */
+const SPEEDS: Record<string, [string, number, number, number][]> = {
+  "FP-01": [["PRINT", 80, 60, 75], ["LAMI", 80, 15, 80], ["FOIL", 35, 45, 70]], // Nilpeter FA-17, 8 colour
+  "FP-02": [["PRINT", 70, 50, 75], ["LAMI", 70, 15, 80], ["FOIL", 30, 45, 70]], // Mark Andy P5, 6 colour
+  "FX-01": [["PRINT", 60, 60, 70], ["LAMI", 60, 15, 75], ["DIECUT", 60, 30, 75]],
+  "FX-02": [["PRINT", 60, 60, 70], ["LAMI", 60, 15, 75], ["DIECUT", 60, 30, 75]],
+  "DC-01": [["DIECUT", 100, 30, 80]],
+  "DC-02": [["DIECUT", 90, 30, 80]],
+  "SR-01": [["SLIT", 180, 20, 70]],
+  "SR-02": [["SLIT", 150, 20, 70]],
+  "SL-01": [["SLIT", 120, 20, 70]],
+};
+const speedOf = (machine: string, process: string) => SPEEDS[machine]?.find(([p]) => p === process);
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+/** Demo customers: [code, name, short name, packing note]. Master Cards use the code. */
+const CUSTOMERS: [string, string, string, string][] = [
+  ["C-FV", "Fresh Valley Sdn Bhd", "Fresh Valley", "12 rolls per carton, cartons shrink-wrapped"],
+  ["C-BP", "Borneo Pharma Sdn Bhd", "Borneo Pharma", "Batch / expiry area left clear for overprint"],
+  ["C-KLC", "KL Cosmetics Sdn Bhd", "KL Cosmetics", ""],
+  ["C-MLG", "MyLogistics Sdn Bhd", "MyLogistics", "24 rolls per carton"],
+];
+const customerCode = (name: string) => CUSTOMERS.find((c) => c[1] === name)?.[0] ?? name;
 
 /** Find by code in a list endpoint, or create. */
 async function ensure<T extends { id: string; code?: string }>(list: T[], code: string, create: () => Promise<{ id: string }>): Promise<string> {
@@ -84,6 +112,21 @@ try {
   cookie = ([] as string[]).concat(login.headers["set-cookie"] ?? []);
   csrf = login.body.data.csrfToken;
   console.log("Signed in as dev.admin");
+
+  const story = { db, get, post, put: <T>(p: string, b: object) => call<T>("put", p, b), patch, setClock: (d: Date | null) => void (clock = d) };
+  const cutQueue = () => loadCutQueue(story);
+  // db:seed:breakdown: a machine that breaks down in the middle of a job, ready to walk through.
+  if (process.argv.includes("--breakdown")) {
+    await loadBreakdown(story);
+    await db.$disconnect();
+    process.exit(0);
+  }
+  // db:seed:cut-queue: only today's cut queue story for the Machine Schedule.
+  if (process.argv.includes("--cut-queue")) {
+    await cutQueue();
+    await db.$disconnect();
+    process.exit(0);
+  }
 
   // ===== Master data ==========================================================
   console.log("Master data…");
@@ -150,8 +193,9 @@ try {
     ["DIECUT", "Die Cutting", 30],
     ["SLIT", "Slitting & Rewinding", 40],
   ] as const) {
-    proc[code] = await ensure(procs, code, () => post("/planning/processes", { code, name, sequence }));
+    proc[code] = await ensure(procs, code, () => post("/planning/processes", { code, name, sequence, usesDie: code === "DIECUT" }));
   }
+  const procCode = new Map(Object.entries(proc).map(([c, id]) => [id, c]));
   const mcats = await get<{ id: string; code: string }[]>("/planning/machine-categories");
   const mcat: Record<string, string> = {};
   for (const [code, name, processes] of [
@@ -174,6 +218,37 @@ try {
     mach[code] = await ensure(machines, code, () => post("/planning/machines", { code, name, categoryId: mcat[c] }));
   }
 
+  // Scheduling capacity: a typical narrow-web label plant on two 12-hour shifts
+  // (day Mon–Sat, night Mon–Fri). Lunch / supper 1 hour and two 15-minute tea
+  // breaks per shift; presses stop for every break.
+  const shifts = await get<{ id: string; code: string; breaks: { start: string }[] }[]>("/planning/shifts");
+  const OLD_BREAKS = ["10:00,13:00", "00:00,04:00"]; // first demo version, replaced by the standard breaks
+  for (const [code, name, startTime, endTime, weekdays, breaks] of [
+    ["DAY", "Day shift", "08:00", "20:00", [1, 2, 3, 4, 5, 6], [{ name: "Tea break", start: "10:00", end: "10:15" }, { name: "Lunch", start: "12:30", end: "13:30" }, { name: "Tea break", start: "16:00", end: "16:15" }]],
+    ["NIGHT", "Night shift", "20:00", "08:00", [1, 2, 3, 4, 5], [{ name: "Tea break", start: "22:00", end: "22:15" }, { name: "Supper", start: "00:30", end: "01:30" }, { name: "Tea break", start: "04:00", end: "04:15" }]],
+  ] as const) {
+    const id = await ensure(shifts, code, () => post("/planning/shifts", { code, name, startTime, endTime, breaks, weekdays }));
+    const have = shifts.find((s) => s.id === id)?.breaks;
+    if (have && (have.length === 0 || OLD_BREAKS.includes(have.map((b) => b.start).join(",")))) await patch(`/planning/shifts/${id}`, { breaks });
+  }
+  // Machine speeds (metres of web per minute), make-ready and efficiency as in
+  // narrow-web UV flexo: press make-ready 50–60 min (plates, anilox, colour
+  // match), inline lamination 15 min, foil 45 min, rotary die change 30 min,
+  // slitter set-up 20 min; running speeds well under the press maximum.
+  const machineRows = await get<{ id: string; code: string }[]>("/planning/machines");
+  for (const m of machineRows) mach[m.code] ??= m.id;
+  for (const [code, list] of Object.entries(SPEEDS)) {
+    if (!mach[code]) continue;
+    const current = await get<{ processes: { process: { code: string }; rate: { rate: string; setupMinutes: number; efficiencyPct: number } | null }[] }>(`/planning/machines/${mach[code]}/rates`);
+    const set = current.processes.filter((p) => p.rate);
+    // Keep speeds someone entered; replace none / the first demo values (all at 85 %).
+    if (set.length && !set.every((p) => p.rate!.efficiencyPct === 85)) continue;
+    const allowed = new Set(current.processes.map((p) => p.process.code));
+    await call("put", `/planning/machines/${mach[code]}/rates`, {
+      rates: list.filter(([p]) => allowed.has(p) && proc[p]).map(([p, rate, setupMinutes, efficiencyPct]) => ({ processId: proc[p], rate, rateUom: "M", ratePer: "MINUTE", setupMinutes, efficiencyPct })),
+    });
+  }
+
   const routines = await get<{ id: string; code: string }[]>("/shopfloor/routines");
   const routine: Record<string, string> = {};
   for (const [code, name, steps] of [
@@ -184,6 +259,44 @@ try {
     routine[code] = await ensure(routines, code, () => post("/shopfloor/routines", { code, name, processIds: steps.map((s) => proc[s]) }));
   }
 
+  // Customers, suppliers, warehouses and locations (units come from db:seed).
+  const customers = await get<{ id: string; code: string }[]>("/master-data/customers");
+  for (const [code, name, shortName, packingNote] of CUSTOMERS) {
+    await ensure(customers, code, () => post("/master-data/customers", { code, name, shortName, country: "Malaysia", packingNote }));
+  }
+  const customerIds = await get<{ id: string; code: string }[]>("/master-data/customers");
+  const endUsers = await get<{ id: string; code: string }[]>("/master-data/end-users");
+  for (const [code, name, customer, industry] of [
+    ["FV-RETAIL", "Fresh Valley retail", "C-FV", "Food & beverage"],
+    ["HOSP", "Hospitals and clinics", "C-BP", "Pharmaceutical"],
+    ["KLC-CONS", "KL Cosmetics consumers", "C-KLC", "Cosmetics"],
+    ["ECOM-COURIER", "E-commerce couriers", "C-MLG", "Logistics"],
+  ] as [string, string, string, string][]) {
+    await ensure(endUsers, code, () => post("/master-data/end-users", { code, name, industry, customerId: customerIds.find((c) => c.code === customer)?.id ?? null }));
+  }
+  const suppliers = await get<{ id: string; code: string }[]>("/master-data/suppliers");
+  for (const [code, name, supplies, leadTimeDays] of [
+    ["AD", "Avery Dennison", "Label stock", 21],
+    ["UPM", "UPM Raflatac", "Label stock", 14],
+    ["RICOH", "Ricoh", "Thermal label stock", 14],
+    ["FLINT", "Flint Group", "UV flexo inks", 7],
+    ["ROTO", "Rotometrics", "Rotary dies", 10],
+    ["KB", "Kocher+Beck", "Flexible dies", 10],
+  ] as [string, string, string, number][]) {
+    await ensure(suppliers, code, () => post("/master-data/suppliers", { code, name, supplies, leadTimeDays }));
+  }
+  const warehouses = await get<{ id: string; code: string; locations: { code: string }[] }[]>("/master-data/warehouses");
+  for (const [code, name, kind, locs] of [
+    ["WH1", "Raw material store", "RAW_MATERIAL", ["A-01-01", "A-01-02", "A-02-01"]],
+    ["WH2", "Ink room", "RAW_MATERIAL", ["INK-01", "INK-02"]],
+    ["QA", "QC hold area", "QUARANTINE", ["HOLD-01"]],
+    ["FG", "Finished goods", "FINISHED_GOODS", ["FG-01", "FG-02"]],
+  ] as [string, string, string, string[]][]) {
+    const found = warehouses.find((w) => w.code === code);
+    const id = found?.id ?? (await post<{ id: string }>("/master-data/warehouses", { code, name, kind })).id;
+    for (const loc of locs) if (!found?.locations.some((l) => l.code === loc)) await post(`/master-data/warehouses/${id}/locations`, { code: loc });
+  }
+
   const dies = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   for (const d of [
     { code: "D-1001", description: "80 × 120 rounded, 3 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 80, labelHeightMm: 120, cornerRadiusMm: 3, across: 3, around: 2, gapAcrossMm: 3, gapAroundMm: 3.175, gearTeeth: 80, location: "Rack A-1", supplierName: "Rotometrics" },
@@ -191,6 +304,9 @@ try {
     { code: "D-1003", description: "Ø 60 round, 4 across", dieType: "ROTARY_SOLID", shape: "CIRCLE", labelWidthMm: 60, labelHeightMm: 60, across: 4, around: 4, gapAcrossMm: 3, gapAroundMm: 3, gearTeeth: 80, location: "Rack A-2" },
     { code: "D-1004", description: "50 × 200 tube wrap, 2 across", dieType: "FLEXIBLE", shape: "RECTANGLE", labelWidthMm: 200, labelHeightMm: 50, across: 1, around: 5, gapAroundMm: 3.5, gearTeeth: 88, location: "Magnetic rack M-1", condition: "WORN" },
     { code: "D-0907", description: "70 × 40 rounded (old pharma)", dieType: "FLATBED", shape: "ROUNDED_RECTANGLE", labelWidthMm: 70, labelHeightMm: 40, cornerRadiusMm: 2, across: 4, around: 6, location: "Store B" },
+    { code: "D-1005", description: "50 × 30 rounded, 6 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 50, labelHeightMm: 30, cornerRadiusMm: 2, across: 6, around: 8, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "Rack A-3", supplierName: "Rotometrics" },
+    { code: "D-1006", description: "100 × 50 rectangle, 3 across", dieType: "ROTARY_SOLID", shape: "RECTANGLE", labelWidthMm: 100, labelHeightMm: 50, across: 3, around: 5, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "Rack A-4", supplierName: "Rotometrics" },
+    { code: "D-1007", description: "Ø 40 round, 7 across", dieType: "FLEXIBLE", shape: "CIRCLE", labelWidthMm: 40, labelHeightMm: 40, across: 7, around: 6, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 82, location: "Magnetic rack M-3", supplierName: "Kocher+Beck" },
   ]) {
     if (!dies.find((x) => x.code === d.code)) await post("/die-cuts", d);
   }
@@ -223,8 +339,20 @@ try {
     ["AD-01", "Adhesive ooze", "ADHESIVE", "MAJOR", true, true],
     ["PK-01", "Carton damaged / wrong count", "PACKAGING", "MINOR", false, true],
   ] as const) {
-    defect[code] = await ensure(defects, code, () => post("/qc/defects", { code, name, category, severity, appliesIqc: iqc, appliesOqc: oqc }));
+    defect[code] = await ensure(defects, code, () => post("/qc/defects", { code, name, category, severity, appliesIqc: iqc, appliesOqc: oqc, appliesProduction: oqc }));
   }
+  // Demo colours only: figures for trying the screens, not a factory or customer standard.
+  const colours = await get<{ id: string; code: string }[]>("/colour-standards?pageSize=100");
+  for (const [code, name, labL, labA, labB, tolerance] of [
+    ["DEMO-CYAN", "Demo process cyan", 55, -37, -50, 2],
+    ["DEMO-MAGENTA", "Demo process magenta", 48, 74, -3, 2],
+    ["DEMO-RED", "Demo brand red", 45.5, 62.1, 38, null],
+  ] as const) {
+    await ensure(colours, code, () =>
+      post("/colour-standards", { code, name, labL, labA, labB, tolerance, illuminant: "D50", observer: "2", measureMode: "M1", substrateId: part["PPWG80-330"], targetSource: "Demo data", remarks: "Demo values. Replace with measured targets." }),
+    );
+  }
+
   const tpls = await get<{ id: string; code: string }[]>("/qc/inspection-templates");
   await ensure(tpls, "IQC-LS", () =>
     post("/qc/inspection-templates", {
@@ -271,8 +399,13 @@ try {
   if (await db.product.findUnique({ where: { productCode: "BP-PCM500" } })) {
     console.log("Order scenarios already loaded – masters checked, nothing else to do.");
   } else {
-    console.log("Father Codes, products and Master Cards…");
+    console.log("Parent Codes, products and Master Cards…");
     const SPEC = { winding: "3", coreMm: 76, maxRollDiameterMm: 300, rollsPerCarton: 12, printMethod: "UV flexo" };
+    // The die (or feed length / UPS for the flatbed pharma die) is on the first card, so the
+    // first orders can be scheduled (web metres per label).
+    const firstDies = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
+    const dieRef = (code: string) => ({ dieCutId: firstDies.find((x) => x.code === code)?.id });
+    const FIRST_DIE: Record<string, Body> = { mango: dieRef("D-1001"), mangoBack: dieRef("D-1001"), pharma: { ...dieRef("D-0907"), feedLengthMm: 258, feedUps: 24 }, aloe: dieRef("D-1004"), ship: dieRef("D-1002") };
     const fathers = [
       { key: "mango", desc: "Mango Juice 1L – front label", art: ["MANGO JUICE", "1 Litre · Front", "#f59e0b"], lines: [["PPWG80-330", 14], ["INK-UV-C", 0.15], ["INK-UV-M", 0.15], ["INK-UV-Y", 0.3], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10501", "Mango Juice 1L front label", "Fresh Valley Sdn Bhd", "FV-MJ1L-F"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 120, shape: "Rounded rectangle", cornerRadiusMm: 3, across: 3, gapAcrossMm: 3, gapAroundMm: 3.175, labelsPerRoll: 2000, colours: "CMYK", varnish: "None" } },
       { key: "mangoBack", desc: "Mango Juice 1L – back label", art: ["MANGO JUICE", "1 Litre · Back", "#b45309"], lines: [["PPWG80-330", 12], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10502", "Mango Juice 1L back label", "Fresh Valley Sdn Bhd", "FV-MJ1L-B"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 100, shape: "Rounded rectangle", cornerRadiusMm: 3, across: 3, gapAcrossMm: 3, gapAroundMm: 3, labelsPerRoll: 2000, colours: "Black" } },
@@ -287,11 +420,11 @@ try {
       bom[f.key] = created.id;
       await post(`/boms/${created.id}/son-codes`, { lines: f.lines.map(([code, qty]) => ({ materialId: part[code as string], quantity: qty })) });
       const [productCode, name, customerName, customerPartNo] = f.product;
-      // The finished label is a Part Master item; its Artwork No. (Father Code) gets the Master Card.
+      // The finished label is a Part Master item; its Artwork No. (Parent Code) gets the Master Card.
       const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
       const p = { id: fgPart.product.id };
       const card = await post<{ id: string }>(`/products/${p.id}/cards`);
-      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, customerCode: customerName, customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
+      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerCode(customerName ?? ""), customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
       // The aloe tube card stays a draft (waiting for customer approval).
       if (f.key !== "aloe") await post(`/products/${p.id}/cards/${card.id}/release`);
       console.log(`  ${productCode} · ${f.desc}${f.key === "aloe" ? " (Master Card draft)" : ""}`);
@@ -308,10 +441,17 @@ try {
       if (release) await post(`/planning/work-orders/${r.id}/release`);
       return r;
     };
+    /** Demo causes: half setup, the rest a defect typical for the machine. */
+    const wasteFor = (machine: string, reject: number) => {
+      if (!reject) return [];
+      const setup = Math.floor(reject / 2);
+      const code = machine.startsWith("FP") ? "CL-01" : machine.startsWith("DC") ? "DC-01" : "WD-01";
+      return [...(setup ? [{ type: "SETUP", qty: setup, unit: "PCS" }] : []), { type: "RUNNING", qty: reject - setup, unit: "PCS", defectCodeId: defect[code] }];
+    };
     /** Run one route step on a machine: check in, check out. */
     const run = async (woId: string, machine: string, good: number, reject = 0, remarks = "Step done", type = "COMPLETED") => {
       const s = await post<{ sessionId: string }>("/shopfloor/check-in", { machineId: mach[machine], workOrderId: woId, clientTxnId: txn() });
-      await post(`/shopfloor/sessions/${s.sessionId}/check-out`, { type, totalGood: good, totalReject: reject, remarks, clientTxnId: txn() });
+      await post(`/shopfloor/sessions/${s.sessionId}/check-out`, { type, totalGood: good, waste: wasteFor(machine, reject), remarks, clientTxnId: txn() });
     };
     const mrsFor = async (woId: string, factor: number) => {
       const tpl = await get<{ lines: { sonCodeId: string; bomQty: string | null }[] }>(`/material/work-orders/${woId}/mrs-template`);
@@ -397,12 +537,12 @@ try {
   console.log("Part Master data and Master Card sections…");
   const dieList = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   const dieId = (code: string) => dieList.find((d) => d.code === code)?.id;
-  const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][]; speed: number }> = {
-    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 60 },
-    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]], speed: 70 },
-    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", printingDirection: "Foot first", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 50 },
-    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", printingDirection: "Wound out", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]], speed: 80 },
-    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]], speed: 40 },
+  const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][] }> = {
+    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", printingDirection: "Foot first", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", printingDirection: "Wound out", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
   };
   for (const [code, e] of Object.entries(ENRICH)) {
     const part = await db.material.findUnique({ where: { code }, include: { product: true } });
@@ -410,13 +550,13 @@ try {
     if (!part.nmiNo) await patch(`/materials/${part.id}`, { nmiNo: e.nmi, specification: `${part.description}. Customer artwork per Master Card.`, pcsPerRoll: 2000, packQty: 12, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const detail = await get<{ released: { spec: Body; revisionNo: number } | null; draft: { id: string; spec: Body } | null }>(`/products/${part.product.id}`);
     const base = detail.draft?.spec ?? detail.released?.spec;
-    if (!base || base.dieCutId) continue;
+    if (!base || base.processDetail) continue;
     const pr = await db.product.findUniqueOrThrow({ where: { id: part.product.id }, include: { cards: { where: { status: { in: ["RELEASED", "DRAFT"] } }, include: { routine: { include: { steps: { orderBy: { seq: "asc" } } } } } } } });
     const card = pr.cards.find((c) => c.status === "DRAFT") ?? pr.cards.find((c) => c.status === "RELEASED");
     const steps = card?.routine?.steps ?? [];
     const spec = {
       ...base,
-      customerCode: base.customerCode ?? pr.customerName ?? undefined,
+      customerCode: base.customerCode ?? (pr.customerName ? customerCode(pr.customerName) : undefined),
       customerPartCode: base.customerPartCode ?? pr.customerPartNo ?? undefined,
       endUser: e.endUser,
       ...e.afrf,
@@ -424,10 +564,9 @@ try {
       dieCutId: dieId(e.die),
       sampleCount: 2,
       processDetail: steps.map((st, i) => {
-        const [c, m] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
-        return { seq: st.seq, machineCategoryId: mcat[c], defaultMachineId: mach[m], setupMins: i === 0 ? 45 : 20, outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null, speed: e.speed, speedUom: "m/min" };
+        const [c] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
+        return { seq: st.seq, machineCategoryId: mcat[c], outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null };
       }),
-      printingMachines: [{ machineCategoryId: mcat.PRESS, machineId: mach["FP-01"], noOfPrint: 8, setupMins: 45, outputPerPress: 6, speed: 60 }, { machineCategoryId: mcat.PRESS, machineId: mach["FP-02"], noOfPrint: 6, setupMins: 40, outputPerPress: 6, speed: 55 }],
     };
     const draftId = detail.draft?.id ?? (await post<{ id: string }>(`/products/${part.product.id}/cards`)).id;
     await patch(`/products/${part.product.id}/cards/${draftId}`, { spec, changeNote: "TBS sections: header, AFRF-CS, die cut spec, process detail" });
@@ -448,6 +587,13 @@ try {
     if (!part.locations.length) for (const [warehouseCode, locationCode, shelfLocation, lotNo, qty, doHoldQty] of locs) await post(`/materials/${part.id}/locations`, { warehouseCode, locationCode, shelfLocation, lotNo, qty, doHoldQty });
     await call("put", `/materials/${part.id}/uom-conversions`, { items: code.startsWith("INK") ? [{ uom: "BOX", factor: 5, remark: "5 kg tin" }] : [{ uom: "ROLL", factor: Number(part.widthMm ?? 330) / 1000 * Number(part.lengthM ?? 1000), remark: "Full roll" }] });
   }
+
+  // ===== Volume (run once): ten more products and 12 days of plant history ======
+  const allParts = await get<{ id: string; code: string }[]>("/materials?pageSize=100");
+  for (const x of allParts) part[x.code] ??= x.id;
+  await loadVolume({ db, get, post, patch, setClock: (d) => (clock = d), artwork, speedOf, part, mcat, mach, proc, routine, defect, ctnLabel });
+
+  await cutQueue();
 
   const counts = {
     parts: await db.material.count(),

@@ -14,7 +14,7 @@ export default defineConfig({
   server: {
     port: 5173,
     host: "127.0.0.1",
-    // Same-origin API in development: cookies and CSRF work without CORS.
-    proxy: { "/api": { target: "http://127.0.0.1:3000", changeOrigin: false } },
+    // Same-origin API in development: cookies and CSRF work without CORS. API_PORT: a second checkout next to the first.
+    proxy: { "/api": { target: `http://127.0.0.1:${process.env.API_PORT ?? 3000}`, changeOrigin: false } },
   },
 });

@@ -2,6 +2,7 @@ import { statusLabel } from "@/components/status";
 import { api } from "@/lib/api";
 import { formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { fileUrl, thumbUrl, type FileInfo } from "@/modules/bom/api";
+import { groupQty, needParts } from "@/modules/bom/material-need";
 import type { ProductDetail } from "@/modules/bom/product-api";
 import type { PjoDetail, WoView } from "@/modules/planning/api";
 import type { MrsDetail } from "@/modules/planning/ops-api";
@@ -57,10 +58,10 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Released", formatDateTime(p.releasedAt)],
           ]),
           product: fields([
-            ["Father Code", p.bom.fatherCode],
+            ["Parent Code", p.bom.fatherCode],
             ["Label description", p.bom.labelDescription],
             ["Artwork", rev(p.bom.artworkRevision)],
-            ["Son Codes", rev(p.bom.componentRevision)],
+            ["Component Codes", rev(p.bom.componentRevision)],
             ["Product", p.product ? `${p.product.productCode} – ${p.product.name}` : "—"],
           ]),
           artwork: art(p.bom.artworkFile, `${p.bom.fatherCode} · Artwork ${rev(p.bom.artworkRevision)}`),
@@ -88,10 +89,10 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Released", formatDateTime(w.releasedAt)],
           ]),
           product: fields([
-            ["Father Code", w.pjo.fatherCode],
+            ["Parent Code", w.pjo.fatherCode],
             ["Label description", w.pjo.labelDescription],
             ["Artwork", rev(w.pjo.artworkRevision)],
-            ["Son Codes", rev(w.pjo.componentRevision)],
+            ["Component Codes", rev(w.pjo.componentRevision)],
           ]),
           artwork: art(w.pjo.artworkFile, `${w.pjo.fatherCode} · Artwork ${rev(w.pjo.artworkRevision)}`),
           route: {
@@ -124,7 +125,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Status", statusLabel("mrs", m.status)],
             ["Job Order", `${m.workOrder.woNo} (${n(m.workOrder.quantity, m.workOrder.uom)})`],
             ["Production Job Order", m.pjo.pjoNo],
-            ["Father Code", m.pjo.fatherCode],
+            ["Parent Code", m.pjo.fatherCode],
             ["Label description", m.pjo.labelDescription],
             ["Raised", `${formatDateTime(m.createdAt)}${m.createdBy ? ` by ${m.createdBy}` : ""}`],
             ["Route", m.workOrder.processes.map((p) => p.name).join(" → ") || "—"],
@@ -138,6 +139,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
               description: l.materialDescription,
               uom: l.uom,
               requested: n(l.requested),
+              calculated: l.calculated ? needParts(l.calculated) || `${groupQty(l.calculated.total)} net` : "—",
               issued: n(l.issued),
               additional: Number(l.additional) ? n(l.additional) : "",
               returned: Number(l.returned) ? n(l.returned) : "",
@@ -168,7 +170,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Customer code", t(s.customerCode)],
             ["Customer part code", t(s.customerPartCode)],
             ["End user", t(s.endUser)],
-            ["Father Code", `${p.fatherCode.fatherCode} · Artwork ${rev(c?.artwork.revisionNo)}`],
+            ["Parent Code", `${p.fatherCode.fatherCode} · Artwork ${rev(c?.artwork.revisionNo)}`],
             ["Card", c ? `${rev(c.revisionNo)} · ${statusLabel("card", c.status)}` : "No card yet"],
             ["Prepared", c ? `${t(c.createdBy)} · ${formatDate(c.createdAt)}` : "—"],
             ["Approved", c?.releasedAt ? `${t(c.releasedBy)} · ${formatDate(c.releasedAt)}` : "Not released"],
@@ -214,7 +216,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             kind: "table",
             rows: (c?.routine?.stepDetail ?? []).map((st) => {
               const d = s.processDetail?.find((x) => x.seq === st.seq);
-              return { seq: String(st.seq), process: st.process, setup: n(d?.setupMins), output: n(d?.outputPerPress), prints: n(d?.noOfPrint), speed: d?.speed != null ? `${d.speed} ${d.speedUom ?? ""}` : "—" };
+              return { seq: String(st.seq), process: st.process, output: n(d?.outputPerPress), prints: n(d?.noOfPrint), setupWaste: n(d?.setupWasteM), runningWaste: d?.runningWastePct != null ? `${d.runningWastePct}%` : "—" };
             }),
           },
           requirements: text(s.customerRequirements),
@@ -243,7 +245,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
                 ] as [string, string][])
               : ([
                   ["Job Order", i.workOrder ? `${i.workOrder.woNo} (${i.workOrder.pjoNo})` : "—"],
-                  ["Father Code", i.workOrder ? `${i.workOrder.fatherCode} – ${i.workOrder.labelDescription}` : "—"],
+                  ["Parent Code", i.workOrder ? `${i.workOrder.fatherCode} – ${i.workOrder.labelDescription}` : "—"],
                   ["Customer ref.", t(i.workOrder?.customerRef)],
                 ] as [string, string][])),
             ["Lot quantity", n(i.qty, i.uom)],
@@ -285,13 +287,13 @@ export function sampleDocument(type: DocType): DocData {
   const remarks: Block = { kind: "text", text: "Sample remarks text from the record." };
   switch (type) {
     case "PJO":
-      return { ...base, docNo: "PJO-SAMPLE", blocks: { order: f(["PJO No.", "Status", "Customer ref.", "Order quantity", "Required date", "Priority"]), product: f(["Father Code", "Label description", "Artwork", "Son Codes"]), artwork: img, components: { kind: "table", rows: rows(4, (i) => ({ sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", quantity: "1", uom: "M2" })) }, jobOrders: { kind: "table", rows: rows(3, (i) => ({ woNo: `WO-00${i + 1}`, status: "Released", quantity: "10,000 PCS", plannedDate: base.docDate, priority: "Normal" })) }, remarks } };
+      return { ...base, docNo: "PJO-SAMPLE", blocks: { order: f(["PJO No.", "Status", "Customer ref.", "Order quantity", "Required date", "Priority"]), product: f(["Parent Code", "Label description", "Artwork", "Component Codes"]), artwork: img, components: { kind: "table", rows: rows(4, (i) => ({ sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", quantity: "1", uom: "M2" })) }, jobOrders: { kind: "table", rows: rows(3, (i) => ({ woNo: `WO-00${i + 1}`, status: "Released", quantity: "10,000 PCS", plannedDate: base.docDate, priority: "Normal" })) }, remarks } };
     case "JOB_ORDER":
-      return { ...base, docNo: "WO-SAMPLE", blocks: { job: f(["Job Order", "Status", "Quantity", "Planned date", "Production Job Order"]), product: f(["Father Code", "Label description", "Artwork"]), artwork: img, route: { kind: "table", rows: ["Printing", "Lamination", "Die cutting", "Slitting", "Packing"].map((p, i) => ({ seq: String(i + 1), process: p, machine: `M-0${i + 1}`, target: "10,000", good: "", reject: "", status: "Pending", operator: "", date: "" })) }, remarks } };
+      return { ...base, docNo: "WO-SAMPLE", blocks: { job: f(["Job Order", "Status", "Quantity", "Planned date", "Production Job Order"]), product: f(["Parent Code", "Label description", "Artwork"]), artwork: img, route: { kind: "table", rows: ["Printing", "Lamination", "Die cutting", "Slitting", "Packing"].map((p, i) => ({ seq: String(i + 1), process: p, machine: `M-0${i + 1}`, target: "10,000", good: "", reject: "", status: "Pending", operator: "", date: "" })) }, remarks } };
     case "MRS":
-      return { ...base, docNo: "MRS-SAMPLE", blocks: { details: f(["MRS No.", "Status", "Job Order", "Production Job Order", "Father Code"]), lines: { kind: "table", rows: rows(5, (i) => ({ lineNo: String(i + 1), sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", requested: "120", issued: "100", additional: "", returned: "", rejected: "", remaining: "20", lot: "" })) }, movements: { kind: "table", rows: rows(3, (i) => ({ txnNo: `TX-${i + 1}`, type: "Issue", material: `MAT-${100 + i}`, qty: "50 M2", lot: `LOT-${i + 1}`, by: "Store", at: base.docDate })) }, remarks } };
+      return { ...base, docNo: "MRS-SAMPLE", blocks: { details: f(["MRS No.", "Status", "Job Order", "Production Job Order", "Parent Code"]), lines: { kind: "table", rows: rows(5, (i) => ({ lineNo: String(i + 1), sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", requested: "120", issued: "100", additional: "", returned: "", rejected: "", remaining: "20", lot: "" })) }, movements: { kind: "table", rows: rows(3, (i) => ({ txnNo: `TX-${i + 1}`, type: "Issue", material: `MAT-${100 + i}`, qty: "50 M2", lot: `LOT-${i + 1}`, by: "Store", at: base.docDate })) }, remarks } };
     case "MASTER_CARD":
-      return { ...base, docNo: "FG-SAMPLE Rev 01", blocks: { header: f(["Product code", "Description", "Part code", "NMI No.", "Customer code", "End user", "Card"]), artwork: img, afrf: f(["Material", "Color", "Form", "Printing direction", "Packing instruction"]), spec: f(["Label size (W × H)", "Shape", "Across", "Core", "Labels per roll", "Print method", "Colours"]), die: f(["Die cut code", "Feed length", "Feed UPS", "Actual UPS"]), materials: { kind: "table", rows: rows(3, (i) => ({ sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", qpa: "0.0140", source: "Calculated", formula: "width × feed ÷ UPS ÷ 1e6" })) }, process: { kind: "table", rows: rows(3, (i) => ({ seq: String(i + 1), process: ["Printing", "Die cutting", "Slitting"][i]!, setup: "30", output: "6", prints: "4", speed: "60 m/min" })) }, requirements: remarks } };
+      return { ...base, docNo: "FG-SAMPLE Rev 01", blocks: { header: f(["Product code", "Description", "Part code", "NMI No.", "Customer code", "End user", "Card"]), artwork: img, afrf: f(["Material", "Color", "Form", "Printing direction", "Packing instruction"]), spec: f(["Label size (W × H)", "Shape", "Across", "Core", "Labels per roll", "Print method", "Colours"]), die: f(["Die cut code", "Feed length", "Feed UPS", "Actual UPS"]), materials: { kind: "table", rows: rows(3, (i) => ({ sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", qpa: "0.0140", source: "Calculated", formula: "width × feed ÷ UPS ÷ 1e6" })) }, process: { kind: "table", rows: rows(3, (i) => ({ seq: String(i + 1), process: ["Printing", "Die cutting", "Slitting"][i]!, output: "6", prints: "4" })) }, requirements: remarks } };
     default:
       return { ...base, docNo: "QC-SAMPLE", blocks: { details: f(["Inspection No.", "Status", "Result", "Lot quantity", "Sample size", "Good / reject", "Checked in"]), checks: { kind: "table", rows: rows(4, (i) => ({ no: String(i + 1), check: `Sample check ${i + 1}`, spec: "min 1 · max 2 mm", result: i === 2 ? "Fail" : "Pass", note: "" })) }, defects: { kind: "table", rows: [{ code: "PR-01", name: "Ink smear", category: "Print", severity: "Minor", qty: "3", remark: "" }] }, disposition: f(["Disposition", "Reason", "Decided"]), remarks } };
   }

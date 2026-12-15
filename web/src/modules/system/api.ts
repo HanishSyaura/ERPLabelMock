@@ -66,7 +66,7 @@ export interface UserListParams {
 }
 
 export const useUsers = (p: UserListParams) =>
-  useQuery({ queryKey: ["users", p], queryFn: () => api.list<UserRow>(`/users${qs({ ...p, pageSize: 25 })}`), placeholderData: (prev) => prev });
+  useQuery({ queryKey: ["users", p], queryFn: () => api.list<UserRow>(`/users${qs({ ...p })}`), placeholderData: (prev) => prev });
 
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => api.get<RoleRow[]>("/roles") });
 export const useRole = (id: string) => useQuery({ queryKey: ["roles", id], queryFn: () => api.get<RoleDetail>(`/roles/${id}`) });

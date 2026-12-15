@@ -1,3 +1,4 @@
+import { formatQty } from "@/lib/utils";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -30,8 +31,8 @@ export function IssueMaterialJourney() {
   const [step, setStep] = useState<StepId>(params.get("mrs") ? "issue" : "mrs");
   const [q, setQ] = useState("");
   const [mrsId, setMrsId] = useState<string | null>(params.get("mrs"));
-  const open = useMrsList({ page: 1, q, status: "OPEN" });
-  const partly = useMrsList({ page: 1, q, status: "PARTIALLY_ISSUED" });
+  const open = useMrsList({ page: 1, pageSize: 25, q, status: "OPEN" });
+  const partly = useMrsList({ page: 1, pageSize: 25, q, status: "PARTIALLY_ISSUED" });
   const mrs = useMrs(mrsId);
   const lines = useMemo(() => (mrs.data?.lines ?? []).filter((l) => Number(l.remainingToIssue) > 0), [mrs.data]);
   const [form, setForm] = useState<Record<string, { qty: string; lot: string }>>({});
@@ -72,14 +73,14 @@ export function IssueMaterialJourney() {
 
   return (
     <>
-      <PageHeader title="Issue material" description="Hand material to production against a Material Requisition Sheet, line by line, by lot." crumbs={[{ label: "Planning" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: "Issue" }]} />
+      <PageHeader title="Issue material" description="Hand material to production against a Material Requisition Sheet, line by line, by lot." crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet", to: "/planning/material-requisition-sheet" }, { label: "Issue" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" ? undefined : (s) => (s === "mrs" || mrsId) && setStep(s)} />
       </Card>
 
       {step === "mrs" && (
         <Card title="1. Which MRS?">
-          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Father Code" />
+          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Parent Code" />
           <ul className="mt-3 divide-y divide-line">
             {rows.map((r) => (
               <li key={r.id}>
@@ -121,7 +122,7 @@ export function IssueMaterialJourney() {
                         <span className="font-medium">{l.materialCode}</span>
                         <span className="min-w-0 flex-1 truncate text-muted">{l.materialDescription}</span>
                         <span className="text-xs">
-                          requested {l.requested} · issued {l.issued} · <span className="font-medium">to issue {l.remainingToIssue} {l.uom}</span>
+                          requested {formatQty(l.requested)} · issued {formatQty(l.issued)} · <span className="font-medium">to issue {formatQty(l.remainingToIssue)} {l.uom}</span>
                         </span>
                         {p?.requireIqc && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">Require IQC</span>}
                       </div>
@@ -169,7 +170,7 @@ export function IssueMaterialJourney() {
           </Card>
           <NextJourney
             items={[
-              { label: "Run the Job Order", detail: "Operators Check In on the handheld by scanning the Job Order barcode.", action: <Link to="/planning/daily-job-information" className="text-xs text-primary hover:underline">Daily Job Info</Link> },
+              { label: "Run the Job Order", detail: "Operators Check In on the handheld by scanning the Job Order barcode.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "Returns, rejects and scrap", detail: "Unused, damaged or scrapped material goes back through Material Movement.", action: <Link to="/planning/material-movement" className="text-xs text-primary hover:underline">Material Movement</Link> },
             ]}
           />
@@ -177,7 +178,7 @@ export function IssueMaterialJourney() {
       )}
 
       {step === "issue" && (
-        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button onClick={() => setStep("mrs")}>Back</Button>
           <div className="flex-1" />
           <Button variant="primary" loading={busy} disabled={!lines.length || !can("planning.mrs.issue")} onClick={() => void issue()}>

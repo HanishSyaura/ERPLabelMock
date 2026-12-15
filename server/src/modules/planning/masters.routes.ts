@@ -1,8 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { Deps } from "../../deps";
+import type { Process } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, query } from "../../lib/http";
+import { body, idParam, ok, params, pctIn, query } from "../../lib/http";
+import type { Tx } from "../../lib/prisma";
+import { q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
@@ -37,39 +40,57 @@ export function planningMasterRoutes(deps: Deps) {
   const MANAGE = requirePermission("planning.master.manage");
 
   // ----- Process ---------------------------------------------------------
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0) });
+  const limit = pctIn.nullable().optional();
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional(), setupTemplateId: z.uuid().nullable().optional() });
+  const checkSetup = async (tx: Tx, id: string | null | undefined) => {
+    if (id && !(await tx.inspectionTemplate.count({ where: { id, type: "SETUP", status: "ACTIVE" } }))) throw errors.validation([{ path: "setupTemplateId", message: "Choose an active set-up sheet" }]);
+  };
+  const pct = (v: Process["rejectWarnPct"]) => (v === null ? null : q(v));
+  const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct) });
+  /** The warning must come before the approval. */
+  const checkLimits = (p: { rejectWarnPct?: string | null; rejectApprovalPct?: string | null }) => {
+    if (p.rejectWarnPct != null && p.rejectApprovalPct != null && Number(p.rejectWarnPct) >= Number(p.rejectApprovalPct))
+      throw errors.validation([{ path: "rejectWarnPct", message: "The warning must be below the approval limit" }]);
+  };
   r.get("/processes", VIEW, async (req, res) => {
-    const q = query(req, listSchema);
+    const f = query(req, listSchema);
     const rows = await db.process.findMany({
-      where: { ...(q.status ? { status: q.status } : {}), ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }] } : {}) },
+      where: { ...(f.status ? { status: f.status } : {}), ...(f.q ? { OR: [{ code: { contains: f.q } }, { name: { contains: f.q } }] } : {}) },
       orderBy: [{ sequence: "asc" }, { code: "asc" }],
       include: { _count: { select: { categories: true } } },
     });
-    res.json(ok(rows.map(({ _count, ...p }) => ({ ...p, categoryCount: _count.categories }))));
+    res.json(ok(rows.map(({ _count, ...p }) => ({ ...processView(p), categoryCount: _count.categories }))));
   });
   r.post("/processes", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const input = body(req, processSchema);
+    checkLimits(input);
     const row = await db.$transaction(async (tx) => {
       if (await tx.process.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This process code already exists" }]);
+      await checkSetup(tx, input.setupTemplateId);
       const p = await tx.process.create({ data: { ...input, createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_CREATED", entityType: "process", entityId: p.id, recordRef: p.code, next: input });
-      return p;
+      return processView(p);
     });
     res.status(201).json(ok(row));
   });
   r.patch("/processes/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, processSchema.omit({ code: true }).partial());
+    const parsed = body(req, processSchema.omit({ code: true }).partial());
+    // Only what was sent: schema defaults would reset the sequence and description.
+    const input = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in req.body)) as typeof parsed;
     const row = await db.$transaction(async (tx) => {
-      const before = await tx.process.findUnique({ where: { id } });
-      if (!before) throw errors.notFound("Process");
+      const found = await tx.process.findUnique({ where: { id } });
+      if (!found) throw errors.notFound("Process");
+      const before = processView(found);
+      checkLimits({ rejectWarnPct: input.rejectWarnPct === undefined ? before.rejectWarnPct : input.rejectWarnPct, rejectApprovalPct: input.rejectApprovalPct === undefined ? before.rejectApprovalPct : input.rejectApprovalPct });
       const change = diff(before, input);
       if (!change.changed) return before;
+      if (input.setupTemplateId !== before.setupTemplateId) await checkSetup(tx, input.setupTemplateId);
       const p = await tx.process.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_UPDATED", entityType: "process", entityId: id, recordRef: p.code, previous: change.previous, next: change.next });
-      return p;
+      return processView(p);
     });
     res.json(ok(row));
   });
@@ -193,9 +214,21 @@ export function planningMasterRoutes(deps: Deps) {
         ...(q.q ? { OR: [{ code: { contains: q.q } }, { name: { contains: q.q } }, { location: { contains: q.q } }] } : {}),
       },
       orderBy: { code: "asc" },
-      include: { category: { select: { id: true, code: true, name: true } }, devices: { select: { id: true, name: true } } },
+      include: {
+        category: { select: { id: true, code: true, name: true, processes: { select: { processId: true, process: { select: { name: true, sequence: true } } } } } },
+        devices: { select: { id: true, name: true } },
+        processRates: { select: { processId: true } },
+      },
     });
-    res.json(ok(rows));
+    res.json(
+      ok(
+        rows.map(({ processRates, category: { processes, ...category }, ...m }) => {
+          const ids = new Set(processes.map((p) => p.processId));
+          const names = [...processes].sort((a, b) => a.process.sequence - b.process.sequence).map((p) => p.process.name);
+          return { ...m, category: { ...category, processes: names }, processCount: ids.size, rateCount: processRates.filter((x) => ids.has(x.processId)).length };
+        }),
+      ),
+    );
   });
   r.post("/machines", MANAGE, async (req, res) => {
     const user = requireUser(req);
@@ -222,6 +255,9 @@ export function planningMasterRoutes(deps: Deps) {
         await activeCategory(tx, input.categoryId);
         const running = await tx.productionSession.count({ where: { machineId: id, status: "RUNNING" } });
         if (running) throw errors.rule("MACHINE_BUSY", "Check out the running session before changing the machine category.");
+        // Speeds of processes the new category doesn't do no longer apply.
+        const keep = (await tx.machineCategoryProcess.findMany({ where: { categoryId: input.categoryId } })).map((p) => p.processId);
+        await tx.machineProcessRate.deleteMany({ where: { machineId: id, processId: { notIn: keep } } });
       }
       const m = await tx.machine.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "MACHINE_UPDATED", entityType: "machine", entityId: id, recordRef: m.code, previous: change.previous, next: change.next });

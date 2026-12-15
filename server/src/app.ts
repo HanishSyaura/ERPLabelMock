@@ -9,16 +9,33 @@ import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import { auditRoutes } from "./modules/audit/audit.routes";
 import { authRoutes } from "./modules/auth/auth.routes";
 import { bomRoutes } from "./modules/bom/bom.routes";
+import { approvalRoutes } from "./modules/bom/approval.routes";
 import { productRoutes } from "./modules/bom/product.routes";
 import { bomFileRoutes } from "./modules/bom/files.routes";
 import { materialRoutes } from "./modules/bom/materials.routes";
+import { colourStandardRoutes } from "./modules/masterdata/colour-standards.routes";
+import { printToolRoutes } from "./modules/masterdata/print-tools.routes";
+import { inkFormulaRoutes } from "./modules/planning/ink-formula.routes";
+import { inkRoutes } from "./modules/planning/ink.routes";
+import { ncrRoutes } from "./modules/qc/ncr.routes";
+import { processInspectionRoutes } from "./modules/qc/process-inspection.routes";
+import { reportRoutes } from "./modules/reports/reports.routes";
+import { downtimeRoutes } from "./modules/shopfloor/downtime.routes";
+import { handoverRoutes } from "./modules/shopfloor/handover.routes";
+import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
+import { rollRoutes } from "./modules/shopfloor/rolls.routes";
+import { sampleRoutes } from "./modules/sample/sample.routes";
+import { setupRoutes } from "./modules/shopfloor/setup.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
 import { partTaxonomyRoutes } from "./modules/masterdata/parts.routes";
+import { referenceRoutes } from "./modules/masterdata/references.routes";
 import { qcMasterRoutes } from "./modules/qc/masters.routes";
 import { qcRoutes } from "./modules/qc/qc.routes";
 import { dashboardRoutes } from "./modules/documents/dashboard.routes";
 import { documentRoutes } from "./modules/documents/documents.routes";
+import { capacityRoutes } from "./modules/planning/capacity.routes";
 import { planningMasterRoutes } from "./modules/planning/masters.routes";
+import { scheduleRoutes } from "./modules/planning/schedule.routes";
 import { materialMovementRoutes, planningOpsRoutes } from "./modules/planning/material.routes";
 import { orderRoutes } from "./modules/planning/orders.routes";
 import { routineRoutes } from "./modules/shopfloor/routines.routes";
@@ -87,17 +104,34 @@ export function createApp(deps: Deps) {
     ["/materials", materialRoutes(deps)],
     ["/parts", partTaxonomyRoutes(deps)],
     ["/die-cuts", dieCutRoutes(deps)],
+    ["/print-tools", printToolRoutes(deps)],
+    ["/colour-standards", colourStandardRoutes(deps)],
+    ["/master-data", referenceRoutes(deps)],
     ["/products", productRoutes(deps)],
+    ["/approvals", approvalRoutes(deps)],
     ["/planning", planningMasterRoutes(deps)],
+    ["/planning", capacityRoutes(deps)],
+    ["/planning", scheduleRoutes(deps)],
     ["/planning", orderRoutes(deps)],
     ["/planning", planningOpsRoutes(deps)],
     ["/material", materialMovementRoutes(deps)],
     ["/shopfloor", routineRoutes(deps)],
     ["/shopfloor", shopfloorRoutes(deps)],
+    ["/shopfloor", downtimeRoutes(deps)],
+    ["/shopfloor", setupRoutes(deps)],
+    ["/shopfloor/handovers", handoverRoutes(deps)],
+    ["/rolls", rollRoutes(deps)],
+    ["/samples", sampleRoutes(deps)],
+    ["/maintenance", maintenanceRoutes(deps)],
+    ["/ink/formulas", inkFormulaRoutes(deps)],
+    ["/ink", inkRoutes(deps)],
+    ["/qc/process-inspections", processInspectionRoutes(deps)],
+    ["/qc/ncrs", ncrRoutes(deps)],
     ["/qc", qcMasterRoutes(deps)],
     ["/qc", qcRoutes(deps)],
     ["/documents", documentRoutes(deps)],
     ["/dashboard", dashboardRoutes(deps)],
+    ["/reports", reportRoutes(deps)],
   ];
   for (const [path, router] of FEATURE_ROUTES) api.use(path, router);
 
