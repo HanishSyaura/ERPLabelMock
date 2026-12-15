@@ -6,6 +6,7 @@ import { Button, Spinner } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
+import { StorageFields } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCandidates, type Disposition, type InspectionDetail, type QcType } from "@/modules/qc/api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
@@ -246,8 +247,7 @@ function StoreScreen({ inspId, part, lotRef, onSkip, onStored }: { inspId: strin
         </p>
         <p className="text-sm text-muted">Lot {lotRef}</p>
       </div>
-      <TextInput label="Warehouse code *" value={loc.warehouseCode} onChange={(v) => setLoc((l) => ({ ...l, warehouseCode: v }))} />
-      <TextInput label="Location code *" value={loc.locationCode} onChange={(v) => setLoc((l) => ({ ...l, locationCode: v }))} />
+      <StorageFields large value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
       <TextInput label="Shelf" value={loc.shelfLocation} onChange={(v) => setLoc((l) => ({ ...l, shelfLocation: v }))} />
       {error && <Alert tone="danger">{error}</Alert>}
       <BigButton variant="primary" loading={busy} disabled={!loc.warehouseCode.trim() || !loc.locationCode.trim()} onClick={() => void save()}>

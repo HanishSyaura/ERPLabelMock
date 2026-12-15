@@ -25,6 +25,7 @@ import { useToast } from "@/stores/toast";
 import { useDieCuts } from "@/modules/master-data/api";
 import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
 import { rev } from "./api";
+import { CustomerCodeOptions } from "@/modules/master-data/reference-pickers";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { WindingIcon, WindingPicker } from "./winding";
 import {
@@ -442,8 +443,11 @@ function DraftEditor({ p, draft }: { p: ProductDetail; draft: CardView }) {
                         disabled={!manage}
                       />
                     ) : (
+                      <>
+                      {f.list === "customer-codes" && <CustomerCodeOptions />}
                       <Input
                         {...props}
+                        list={f.list}
                         inputMode={
                           f.kind === "text"
                             ? undefined
@@ -457,6 +461,7 @@ function DraftEditor({ p, draft }: { p: ProductDetail; draft: CardView }) {
                         }
                         disabled={!manage}
                       />
+                      </>
                     )
                   }
                 </Field>

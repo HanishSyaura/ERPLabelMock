@@ -282,6 +282,8 @@ export interface SpecField {
   required?: boolean;
   /** Which record owns the attribute. */
   owner: string;
+  /** Suggestions: id of a <datalist> rendered by the form (e.g. the Customer Master codes). */
+  list?: "customer-codes";
 }
 export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
@@ -410,7 +412,7 @@ SPEC_GROUPS.push(
   {
     title: "Header",
     fields: [
-      { key: "customerCode", label: "Customer code", kind: "text", owner: "Master Card" },
+      { key: "customerCode", label: "Customer code", kind: "text", owner: "Master Card", list: "customer-codes" },
       { key: "customerPartCode", label: "Customer part code", kind: "text", owner: "Master Card" },
       { key: "endUser", label: "End user", kind: "text", owner: "Master Card" },
     ],

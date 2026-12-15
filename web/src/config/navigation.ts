@@ -100,6 +100,10 @@ export const NAV_MODULES: NavModule[] = [
       { id: "reason-code", label: "Reason Code", path: "/master-data/reason-code", permission: "planning.mrs.view", phase: 3, built: true, summary: "Reasons for additional issue, material reject and scrap." },
       { id: "defect-master", label: "Defect Master", path: "/master-data/defect-master", permission: "qc.defect.view", phase: 5, built: true, summary: "Central defect codes shared by Shopfloor and QC." },
       { id: "inspection-template", label: "Inspection Template", path: "/master-data/inspection-template", permission: "qc.iqc.view", phase: 5, built: true, summary: "IQC / OQC checks: pass / fail and measurements with limits; IQC defaults per part category." },
+      { id: "unit-of-measure", label: "Unit of Measure", path: "/master-data/unit-of-measure", permission: "bom.view", phase: 2, built: true, summary: "Units used by parts, Son Codes, conversions and orders (pieces, rolls, m², kg…)." },
+      { id: "customer-master", label: "Customer Master", path: "/master-data/customer-master", permission: "bom.view", phase: 2, built: true, summary: "Customers: the Master Card customer code, the name on parts and shipping labels, packing requirements." },
+      { id: "supplier-master", label: "Supplier Master", path: "/master-data/supplier-master", permission: "bom.view", phase: 2, built: true, summary: "Suppliers of label stock, inks and tooling, picked by Part Master, Die Cut Master and IQC receiving." },
+      { id: "warehouse-master", label: "Warehouse Master", path: "/master-data/warehouse-master", permission: "bom.view", phase: 3, built: true, summary: "Warehouses and storage locations used by Location Qty and the IQC store step." },
     ],
   },
   {

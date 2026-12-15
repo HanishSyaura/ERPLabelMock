@@ -46,7 +46,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("bom", "Son Code", "bom.revision.manage", "Manage BOM component revisions (restore a previous component list)"),
   p("bom", "Product", "bom.product.manage", "Create and edit products and Master Card drafts"),
   p("bom", "Product", "bom.mastercard.release", "Release Master Card revisions (production uses them)"),
-  p("bom", "Material", "bom.material.manage", "Maintain the material reference list used by Son Codes"),
+  p("bom", "Material", "bom.material.manage", "Maintain Part Master and its references: units of measure, customers, suppliers, warehouses and locations"),
 
   // B. Planning
   p("planning", "Production Job Order", "planning.pjo.view", "View Production Job Orders"),

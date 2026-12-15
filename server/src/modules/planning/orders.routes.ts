@@ -10,7 +10,8 @@ import { D, isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { fileView } from "../bom/files.routes";
-import { UOM_CODES } from "../bom/uom";
+import { uomCode } from "../bom/uom";
+import { checkUoms } from "../masterdata/references.routes";
 import { processQuantities, qtyView } from "../shopfloor/state";
 import * as svc from "./orders.service";
 
@@ -30,7 +31,7 @@ const reasonSchema = z.object({ reason: text(500) });
 const pjoSchema = z.object({
   bomId: z.uuid({ message: "Choose a Father Code" }),
   orderQty: qty,
-  uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
+  uom: uomCode,
   requiredDate: date,
   priority: priority.optional(),
   customerRef: text(120),
@@ -270,12 +271,14 @@ export function orderRoutes(deps: Deps) {
 
   r.post("/production-job-orders", requirePermission("planning.pjo.create"), async (req, res) => {
     const input = body(req, pjoSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const pjo = await db.$transaction((tx) => svc.createPjo(tx, actor(req), input, deps.now()));
     res.status(201).json(ok({ id: pjo.id, pjoNo: pjo.pjoNo }));
   });
   r.patch("/production-job-orders/:id", requirePermission("planning.pjo.create"), async (req, res) => {
     const { id } = params(req, idParam);
     const input = body(req, pjoSchema.partial());
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction((tx) => svc.updatePjo(tx, actor(req), id, input));
     res.json(ok({ saved: true }));
   });

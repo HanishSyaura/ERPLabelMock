@@ -1542,3 +1542,126 @@ model DocumentSetting {
 
   @@map("document_settings")
 }
+
+// ---------------------------------------------------------------------------
+// Supporting references (2026-12-15): the lists the process picks from instead
+// of free text. Codes are immutable; rows are deactivated, never deleted.
+// Existing records keep their stored text (customer / supplier / warehouse
+// values are copied, not linked), so history never changes.
+// ---------------------------------------------------------------------------
+
+enum UomKind {
+  COUNT
+  LENGTH
+  AREA
+  WEIGHT
+  VOLUME
+  PACK
+}
+
+/// Unit of Measure master. Parts, Son Codes, orders and conversions use these codes.
+model UnitOfMeasure {
+  id          String       @id @default(uuid()) @db.Char(36)
+  code        String       @unique @db.VarChar(10)
+  name        String       @db.VarChar(60)
+  kind        UomKind      @default(COUNT)
+  /// Decimals shown / accepted for quantities in this unit.
+  decimals    Int          @default(0)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?      @map("created_by") @db.Char(36)
+  updatedById String?      @map("updated_by") @db.Char(36)
+
+  @@map("units_of_measure")
+}
+
+/// Customer Master: Master Card header (customer code, end user), products, shipping labels.
+model Customer {
+  id            String       @id @default(uuid()) @db.Char(36)
+  code          String       @unique @db.VarChar(20)
+  name          String       @db.VarChar(200)
+  shortName     String?      @map("short_name") @db.VarChar(60)
+  address       String?      @db.VarChar(500)
+  country       String?      @db.VarChar(60)
+  contactName   String?      @map("contact_name") @db.VarChar(120)
+  phone         String?      @db.VarChar(40)
+  email         String?      @db.VarChar(120)
+  /// Free text as agreed with the customer, e.g. "30 days".
+  paymentTerms  String?      @map("payment_terms") @db.VarChar(60)
+  /// Packing / labelling requirements shown to planners and QC.
+  packingNote   String?      @map("packing_note") @db.VarChar(500)
+  remarks       String?      @db.VarChar(500)
+  status        RecordStatus @default(ACTIVE)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById   String?      @map("created_by") @db.Char(36)
+  updatedById   String?      @map("updated_by") @db.Char(36)
+
+  @@index([name])
+  @@map("customers")
+}
+
+/// Supplier Master: part suppliers, die / plate makers, IQC lots and returns to supplier.
+model Supplier {
+  id           String       @id @default(uuid()) @db.Char(36)
+  code         String       @unique @db.VarChar(20)
+  name         String       @db.VarChar(200)
+  /// What they supply, e.g. "Label stock, film" or "Dies and plates".
+  supplies     String?      @db.VarChar(120)
+  address      String?      @db.VarChar(500)
+  country      String?      @db.VarChar(60)
+  contactName  String?      @map("contact_name") @db.VarChar(120)
+  phone        String?      @db.VarChar(40)
+  email        String?      @db.VarChar(120)
+  leadTimeDays Int?         @map("lead_time_days")
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+
+  @@index([name])
+  @@map("suppliers")
+}
+
+enum WarehouseKind {
+  RAW_MATERIAL
+  WIP
+  FINISHED_GOODS
+  QUARANTINE
+  OTHER
+}
+
+/// Warehouse Master with its storage locations (Location Qty, IQC store, MRS issue).
+model Warehouse {
+  id          String            @id @default(uuid()) @db.Char(36)
+  code        String            @unique @db.VarChar(20)
+  name        String            @db.VarChar(80)
+  kind        WarehouseKind     @default(RAW_MATERIAL)
+  description String?           @db.VarChar(255)
+  status      RecordStatus      @default(ACTIVE)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?           @map("created_by") @db.Char(36)
+  updatedById String?           @map("updated_by") @db.Char(36)
+  locations   StorageLocation[]
+
+  @@map("warehouses")
+}
+
+model StorageLocation {
+  id          String       @id @default(uuid()) @db.Char(36)
+  warehouseId String       @map("warehouse_id") @db.Char(36)
+  code        String       @db.VarChar(30)
+  description String?      @db.VarChar(120)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@unique([warehouseId, code])
+  @@map("storage_locations")
+}
+

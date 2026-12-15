@@ -32,7 +32,14 @@ Run typecheck, test and build before declaring work done.
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
   Part Master, Part Group Master, Part Category Master, Die Cut Master,
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
-  Master. Part Master is the `materials` table (Son Codes / MRS use it);
+  Master, Inspection Template, Unit of Measure, Customer Master, Supplier
+  Master, Warehouse Master (2026-12-15, `masterdata/references.routes.ts`,
+  mounted at `/master-data`). Units are validated against the master with
+  `checkUoms()` (defaults seeded by `db:seed`); Location Qty must name an
+  active warehouse + location (`checkStorage()`); customer / supplier fields
+  keep their text and suggest from the masters (`reference-pickers.tsx`); a
+  Master Card customer code found in the Customer Master gives the product
+  the customer's name on release. Part Master is the `materials` table (Son Codes / MRS use it);
   a part's category kind decides its spec fields (`PART_KIND_FIELDS`,
   web/src/modules/master-data/api.ts). Die rules (repeat from 1/8" CP gear
   teeth, labels around fit the repeat) live in `die-cuts.routes.ts`. Old paths redirect in the router.

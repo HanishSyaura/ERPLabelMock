@@ -8,7 +8,6 @@ import { requireUser } from "../../middleware/context";
 import type { Actor } from "./bom.service";
 import { fileView } from "./files.routes";
 import * as svc from "./product.service";
-import { UOM_CODES } from "./uom";
 
 const text = (max: number) =>
   z

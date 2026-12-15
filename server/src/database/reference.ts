@@ -1,6 +1,7 @@
 import type { Db } from "../lib/prisma";
 import { NUMBER_SEQUENCES } from "../lib/numbering";
 import { ADMIN_ROLE_CODE, PERMISSIONS, ROLE_TEMPLATES } from "../modules/access/catalog";
+import { DEFAULT_UOMS } from "../modules/bom/uom";
 
 /**
  * Idempotent reference data, safe in every environment:
@@ -9,9 +10,10 @@ import { ADMIN_ROLE_CODE, PERMISSIONS, ROLE_TEMPLATES } from "../modules/access/
  *   creation; afterwards administrators own them). Brand-new catalog keys are
  *   granted to existing system roles whose template lists them.
  * - document number sequences inserted when missing.
+ * - default units of measure inserted when missing (never changed afterwards).
  */
 export async function syncReferenceData(db: Db) {
-  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0 };
+  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0, uoms: 0 };
   await db.$transaction(async (tx) => {
     const existing = new Set((await tx.permission.findMany({ select: { key: true } })).map((p) => p.key));
     const newKeys = new Set<string>();
@@ -54,6 +56,13 @@ export async function syncReferenceData(db: Db) {
         await tx.numberSequence.create({ data: { key: s.key, prefix: s.prefix, padding: s.padding, yearly: s.yearly } });
         summary.sequences++;
       }
+    }
+
+    const uoms = new Set((await tx.unitOfMeasure.findMany({ select: { code: true } })).map((u) => u.code));
+    const missing = DEFAULT_UOMS.filter((u) => !uoms.has(u.code));
+    if (missing.length) {
+      await tx.unitOfMeasure.createMany({ data: missing.map((u) => ({ ...u })) });
+      summary.uoms += missing.length;
     }
   });
   return summary;
