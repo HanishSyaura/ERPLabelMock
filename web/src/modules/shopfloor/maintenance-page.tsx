@@ -6,7 +6,7 @@ import { FormDialog, useUrlFilters } from "@/components/forms";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useMachines, type MachineStatus } from "@/modules/planning/api";
 
@@ -23,6 +23,9 @@ interface Plan {
   machine: MachineRef;
   title: string;
   intervalDays: number;
+  /** Also due after this many running hours; runHours = since the last service. */
+  intervalHours: number | null;
+  runHours: number | null;
   checklist: string[];
   status: "ACTIVE" | "INACTIVE";
   nextDueDate: string;
@@ -143,12 +146,17 @@ function Plans({ manage, onOrder }: { manage: boolean; onOrder: (id: string) => 
         <div>
           <p>{p.title}</p>
           <p className="text-xs text-muted">
-            Every {p.intervalDays} days, {p.checklist.length} check{p.checklist.length === 1 ? "" : "s"}
+            Every {p.intervalDays} days{p.intervalHours && ` or ${formatQty(p.intervalHours)} running hours`}, {p.checklist.length} check{p.checklist.length === 1 ? "" : "s"}
           </p>
         </div>
       ),
     },
-    { key: "due", header: "Next", cell: (p) => <span className="whitespace-nowrap">{formatDate(p.nextDueDate)} {p.due && <Badge tone="danger">Due</Badge>}</span> },
+    { key: "due", header: "Next", cell: (p) => (
+        <div className="whitespace-nowrap">
+          {formatDate(p.nextDueDate)} {p.due && <Badge tone="danger">Due</Badge>}
+          {p.intervalHours && <p className="text-xs text-muted">{formatQty(p.runHours ?? 0)} of {formatQty(p.intervalHours)} h run</p>}
+        </div>
+      ) },
     {
       key: "order",
       header: "Open work order",
@@ -245,7 +253,7 @@ function MachineField({ value, onChange, error, disabled }: { value: string; onC
 }
 
 function PlanDialog({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
-  const [form, setForm] = useState({ machineId: plan?.machine.id ?? "", title: plan?.title ?? "", intervalDays: plan ? String(plan.intervalDays) : "", nextDueDate: plan?.nextDueDate ?? "", checklist: plan?.checklist.join("\n") ?? "" });
+  const [form, setForm] = useState({ machineId: plan?.machine.id ?? "", title: plan?.title ?? "", intervalDays: plan ? String(plan.intervalDays) : "", intervalHours: plan?.intervalHours ? String(plan.intervalHours) : "", nextDueDate: plan?.nextDueDate ?? "", checklist: plan?.checklist.join("\n") ?? "" });
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   return (
     <FormDialog
@@ -255,7 +263,7 @@ function PlanDialog({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
       onClose={onClose}
       onSave={() => {
         const { machineId, ...rest } = form;
-        const payload = { ...rest, intervalDays: Number(form.intervalDays) || 0, checklist: lines(form.checklist) };
+        const payload = { ...rest, intervalDays: Number(form.intervalDays) || 0, intervalHours: form.intervalHours.trim() ? Number(form.intervalHours) : null, checklist: lines(form.checklist) };
         return plan ? api.patch(`/maintenance/plans/${plan.id}`, payload) : api.post("/maintenance/plans", { ...payload, machineId });
       }}
     >
@@ -267,6 +275,9 @@ function PlanDialog({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
           </Field>
           <Field label="Every (days)" required error={field("intervalDays")} hint="Counted from the day it was finished">
             {(p) => <Input {...p} inputMode="numeric" value={form.intervalDays} onChange={set("intervalDays")} />}
+          </Field>
+          <Field label="Or every (running hours)" error={field("intervalHours")} hint={plan?.intervalHours ? `${formatQty(plan.runHours ?? 0)} h since the last service` : "Whichever comes first. Hours of Check In to Check Out."}>
+            {(p) => <Input {...p} inputMode="numeric" value={form.intervalHours} onChange={set("intervalHours")} />}
           </Field>
           <Field label="Next due" required error={field("nextDueDate")}>
             {(p) => <Input {...p} type="date" value={form.nextDueDate} onChange={set("nextDueDate")} />}

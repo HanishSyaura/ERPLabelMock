@@ -4,6 +4,7 @@ import type { Deps } from "../../deps";
 import type { Process } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import { body, idParam, ok, params, pctIn, query } from "../../lib/http";
+import type { Tx } from "../../lib/prisma";
 import { q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -40,7 +41,10 @@ export function planningMasterRoutes(deps: Deps) {
 
   // ----- Process ---------------------------------------------------------
   const limit = pctIn.nullable().optional();
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional() });
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional(), setupTemplateId: z.uuid().nullable().optional() });
+  const checkSetup = async (tx: Tx, id: string | null | undefined) => {
+    if (id && !(await tx.inspectionTemplate.count({ where: { id, type: "SETUP", status: "ACTIVE" } }))) throw errors.validation([{ path: "setupTemplateId", message: "Choose an active set-up sheet" }]);
+  };
   const pct = (v: Process["rejectWarnPct"]) => (v === null ? null : q(v));
   const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct) });
   /** The warning must come before the approval. */
@@ -63,6 +67,7 @@ export function planningMasterRoutes(deps: Deps) {
     checkLimits(input);
     const row = await db.$transaction(async (tx) => {
       if (await tx.process.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This process code already exists" }]);
+      await checkSetup(tx, input.setupTemplateId);
       const p = await tx.process.create({ data: { ...input, createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_CREATED", entityType: "process", entityId: p.id, recordRef: p.code, next: input });
       return processView(p);
@@ -82,6 +87,7 @@ export function planningMasterRoutes(deps: Deps) {
       checkLimits({ rejectWarnPct: input.rejectWarnPct === undefined ? before.rejectWarnPct : input.rejectWarnPct, rejectApprovalPct: input.rejectApprovalPct === undefined ? before.rejectApprovalPct : input.rejectApprovalPct });
       const change = diff(before, input);
       if (!change.changed) return before;
+      if (input.setupTemplateId !== before.setupTemplateId) await checkSetup(tx, input.setupTemplateId);
       const p = await tx.process.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_UPDATED", entityType: "process", entityId: id, recordRef: p.code, previous: change.previous, next: change.next });
       return processView(p);

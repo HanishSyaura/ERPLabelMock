@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { DataTable, PageHeader, SearchInput, type Column } from "@/components/common";
-import { ColourField, FormDialog, LookupField, useUrlFilters, type Picked } from "@/components/forms";
+import { ColourField, FormDialog, JobOrderField, LookupField, useUrlFilters, type Picked } from "@/components/forms";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Field, Input, Select, Textarea, type Tone } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDate, formatQty } from "@/lib/utils";
+import { newTxnId } from "@/lib/use-form-error";
+import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { DIE_CONDITION_LABEL, type DieCondition } from "./api";
 
@@ -30,12 +31,27 @@ interface PrintTool {
   condition: DieCondition;
   location: string | null;
   supplierName: string | null;
+  /** Expected life and what was recorded; a tool over its life is only pointed out. */
+  maxImpressions: number | null;
+  usedImpressions: number;
+  lifePct: number | null;
   verifiedAt: string | null;
   verifiedBy: string | null;
   verificationNote: string | null;
   remarks: string | null;
   status: "ACTIVE" | "INACTIVE";
 }
+const Life = ({ tool: t }: { tool: PrintTool }) => {
+  if (!t.maxImpressions && !t.usedImpressions) return <>—</>;
+  const pct = t.lifePct ?? 0;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-sm tabular-nums">
+      {formatQty(t.usedImpressions)}
+      {t.maxImpressions && ` of ${formatQty(t.maxImpressions)}`}
+      {pct >= 100 ? <Badge tone="danger">Life used up</Badge> : pct >= 90 ? <Badge tone="warning">{formatQty(pct)}% used</Badge> : null}
+    </span>
+  );
+};
 const rev = (n: number) => `Rev ${String(n).padStart(2, "0")}`;
 
 export function PrintToolPage() {
@@ -44,7 +60,7 @@ export function PrintToolPage() {
   const { get, set, page } = useUrlFilters();
   const p = { page, q: get("q"), type: get("type"), status: get("status") };
   const list = useQuery({ queryKey: ["print-tools", p], queryFn: () => api.list<PrintTool>(`/print-tools${qs(p)}`), placeholderData: (prev) => prev });
-  const [dialog, setDialog] = useState<{ kind: "edit" | "verify" | "status"; tool: PrintTool } | { kind: "new" } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "edit" | "verify" | "status" | "use"; tool: PrintTool } | { kind: "new" } | null>(null);
   const columns: Column<PrintTool>[] = [
     {
       key: "code",
@@ -75,6 +91,7 @@ export function PrintToolPage() {
     },
     { key: "spec", header: "Specification", hideOnMobile: true, cell: (t) => <span className="text-sm">{[t.lineCount && `${t.lineCount} lines`, t.cellVolume && `${formatQty(t.cellVolume)} cm³/m²`, t.repeatMm && `repeat ${formatQty(t.repeatMm)} mm`, t.thicknessMm && `${formatQty(t.thicknessMm)} mm thick`].filter(Boolean).join(", ") || "—"}</span> },
     { key: "loc", header: "Location", hideOnMobile: true, cell: (t) => t.location ?? "—" },
+    { key: "life", header: "Impressions", hideOnMobile: true, cell: (t) => <Life tool={t} /> },
     { key: "check", header: "Pre-press check", cell: (t) => (t.verifiedAt ? <span className="text-sm">{formatDate(t.verifiedAt)}, {t.verifiedBy}</span> : <Badge tone="warning">Not checked</Badge>) },
     { key: "status", header: "Condition", cell: (t) => (t.status === "ACTIVE" ? <Badge tone={t.condition === "GOOD" ? "success" : t.condition === "WORN" ? "warning" : "danger"}>{DIE_CONDITION_LABEL[t.condition]}</Badge> : <StatusBadge kind="record" value={t.status} />) },
     ...(manage
@@ -88,6 +105,11 @@ export function PrintToolPage() {
                 {t.status === "ACTIVE" && !t.verifiedAt && (
                   <Button size="sm" onClick={() => setDialog({ kind: "verify", tool: t })}>
                     Check
+                  </Button>
+                )}{" "}
+                {t.status === "ACTIVE" && (
+                  <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "use", tool: t })}>
+                    Record use
                   </Button>
                 )}{" "}
                 <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "status", tool: t })}>
@@ -149,12 +171,13 @@ export function PrintToolPage() {
       {dialog?.kind === "new" && <ToolDialog onClose={close} />}
       {dialog?.kind === "edit" && <ToolDialog tool={dialog.tool} onClose={close} />}
       {dialog?.kind === "verify" && <VerifyDialog tool={dialog.tool} onClose={close} />}
+      {dialog?.kind === "use" && <UseDialog tool={dialog.tool} onClose={close} />}
       {dialog?.kind === "status" && <StatusDialog tool={dialog.tool} onClose={close} />}
     </>
   );
 }
 
-const KEYS = ["description", "colourName", "lineCount", "cellVolume", "repeatMm", "thicknessMm", "location", "supplierName", "remarks"] as const;
+const KEYS = ["description", "colourName", "lineCount", "cellVolume", "repeatMm", "thicknessMm", "location", "supplierName", "maxImpressions", "remarks"] as const;
 
 function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }) {
   const [code, setCode] = useState(tool?.code ?? "");
@@ -251,6 +274,7 @@ function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }
           </Field>
           {text("location", "Location", field)}
           {text("supplierName", "Supplier", field)}
+          {text("maxImpressions", "Expected life (impressions)", field, { decimal: true, hint: "Warns at 90%. Empty means no limit." })}
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={2} value={form.remarks} onChange={(e) => setForm((f) => ({ ...f, remarks: e.target.value }))} />}
           </Field>
@@ -258,6 +282,58 @@ function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }
       )}
     </FormDialog>
   );
+}
+
+/** Impressions are typed in: the press counter isn't connected. */
+function UseDialog({ tool, workOrderId, onClose }: { tool: PrintTool; workOrderId?: string; onClose: () => void }) {
+  const [wo, setWo] = useState<Picked | null>(null);
+  const [impressions, setImpressions] = useState("");
+  const [note, setNote] = useState("");
+  const [txn] = useState(newTxnId);
+  const log = useQuery({ queryKey: ["print-tools", "usages", tool.id], queryFn: () => api.get<Usage[]>(`/print-tools/${tool.id}/usages`) });
+  return (
+    <FormDialog
+      title={`Record use of ${tool.code}`}
+      description={`${formatQty(tool.usedImpressions)}${tool.maxImpressions ? ` of ${formatQty(tool.maxImpressions)}` : ""} impressions so far`}
+      done={`Use of ${tool.code} recorded.`}
+      refresh={["print-tools"]}
+      onClose={onClose}
+      onSave={() => api.post(`/print-tools/${tool.id}/usages`, { workOrderId: workOrderId ?? wo?.id ?? null, impressions: Number(impressions) || 0, note, clientTxnId: txn })}
+    >
+      {(field) => (
+        <>
+          <Field label="Impressions" required error={field("impressions")} hint="Use a minus to correct a mistake">
+            {(p) => <Input {...p} value={impressions} onChange={(e) => setImpressions(e.target.value)} />}
+          </Field>
+          {!workOrderId && <JobOrderField value={wo} onChange={setWo} error={field("workOrderId")} />}
+          <Field label="Note" error={field("note")} className="sm:col-span-2">
+            {(p) => <Input {...p} value={note} onChange={(e) => setNote(e.target.value)} />}
+          </Field>
+          {!!log.data?.length && (
+            <section className="sm:col-span-2">
+              <h3 className="mb-1 text-sm font-semibold">Latest entries</h3>
+              <ul className="divide-y divide-line text-sm">
+                {log.data.slice(0, 5).map((u) => (
+                  <li key={u.id} className="flex justify-between gap-3 py-1.5">
+                    <span>{[formatDateTime(u.createdAt), u.workOrder?.woNo, u.createdBy, u.note].filter(Boolean).join(", ")}</span>
+                    <span className="tabular-nums">{formatQty(u.impressions)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </FormDialog>
+  );
+}
+interface Usage {
+  id: string;
+  impressions: number;
+  note: string | null;
+  workOrder: { id: string; woNo: string } | null;
+  createdAt: string;
+  createdBy: string | null;
 }
 
 function VerifyDialog({ tool, onClose }: { tool: PrintTool; onClose: () => void }) {
@@ -310,6 +386,8 @@ const STATE: Record<ToolState, [string, Tone]> = { READY: ["Ready", "success"], 
 /** Job Order page: plates, cylinders and screens of its Father Code against the artwork frozen on the order. */
 export function WorkOrderToolsCard({ workOrderId, artworkRevision }: { workOrderId: string; artworkRevision: number }) {
   const tools = useQuery({ queryKey: ["print-tools", "wo", workOrderId], queryFn: () => api.get<(PrintTool & { state: ToolState })[]>(`/print-tools/for-work-order/${workOrderId}`) });
+  const { can } = useAuth();
+  const [using, setUsing] = useState<PrintTool | null>(null);
   if (!tools.data?.length) return null;
   return (
     <Card title="Print tooling" className="mb-4">
@@ -321,10 +399,19 @@ export function WorkOrderToolsCard({ workOrderId, artworkRevision }: { workOrder
               <span className="font-medium">{t.code}</span> {TYPE_LABEL[t.toolType]}, {t.colourName}, {t.artworkRevision && rev(t.artworkRevision.revisionNo)}
               {t.location && <span className="text-muted">, {t.location}</span>}
             </span>
-            <Badge tone={STATE[t.state][1]}>{STATE[t.state][0]}</Badge>
+            <span className="flex flex-wrap items-center gap-2">
+              {(t.maxImpressions || t.usedImpressions > 0) && <Life tool={t} />}
+              <Badge tone={STATE[t.state][1]}>{STATE[t.state][0]}</Badge>
+              {(can("planning.master.manage") || can("shopfloor.output.record")) && (
+                <Button size="sm" variant="ghost" onClick={() => setUsing(t)}>
+                  Record use
+                </Button>
+              )}
+            </span>
           </li>
         ))}
       </ul>
+      {using && <UseDialog tool={using} workOrderId={workOrderId} onClose={() => setUsing(null)} />}
     </Card>
   );
 }

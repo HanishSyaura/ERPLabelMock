@@ -1,13 +1,14 @@
 /**
- * Printed labels (shipping, machine, Job Order): what each type can print and
+ * Printed labels (shipping, machine, Job Order, roll): what each type can print and
  * the layout a template without its own settings gets. The server keeps the
  * same field lists (`server/src/modules/qc/label-fields.ts`).
  */
-export type LabelType = "SHIPPING" | "MACHINE" | "JOB_ORDER";
+export type LabelType = "SHIPPING" | "MACHINE" | "JOB_ORDER" | "ROLL";
 export const LABEL_TYPES: { id: LabelType; label: string; hint: string }[] = [
   { id: "SHIPPING", label: "Shipping", hint: "On every carton of a released lot" },
   { id: "MACHINE", label: "Machine", hint: "On the machine; the handheld scans it" },
   { id: "JOB_ORDER", label: "Job Order", hint: "Travels with the job; the handheld scans it" },
+  { id: "ROLL", label: "Roll", hint: "On a printed or slit roll between processes" },
 ];
 
 export type LabelSize = "half" | "full" | "halfLarge" | "fullLarge";
@@ -74,12 +75,23 @@ export const LABEL_FIELDS: Record<LabelType, FieldDef[]> = {
     ["priority", "Priority", "High"],
     ["route", "Processes", "1\u00a0Printing, 2\u00a0Die Cutting, 3\u00a0Slitting", "full"],
   ],
+  ROLL: [
+    ["rollNo", "Roll", "ROL-2026-0000012", "fullLarge"],
+    ["woNo", "Job Order", "JO-2026-00045"],
+    ["process", "Made by", "Printing"],
+    ["qty", "Quantity", "2500 PCS", "halfLarge"],
+    ["labelDescription", "Label description", "Mango juice 1L front", "full"],
+    ["fatherCode", "Father Code", "BOM-000012"],
+    ["location", "Location", "WIP rack A1"],
+    ["createdAt", "Registered", "09 Dec 2026, 10:15"],
+    ["remarks", "Remarks", "Splice at 400 m", "full"],
+  ],
 };
 
 export const fieldDef = (type: LabelType, key: string) => LABEL_FIELDS[type].find(([k]) => k === key);
 export const labelFieldName = (type: LabelType, key: string) => fieldDef(type, key)?.[1] ?? key;
 /** The handheld scans these, so their barcode always holds the code itself. */
-export const SCAN_FIELD: Partial<Record<LabelType, string>> = { MACHINE: "machineCode", JOB_ORDER: "woNo" };
+export const SCAN_FIELD: Partial<Record<LabelType, string>> = { MACHINE: "machineCode", JOB_ORDER: "woNo", ROLL: "rollNo" };
 
 export const DEFAULT_OPTIONS: LabelOptions = { showLogo: false, showCompany: true, title: null, footer: null, hideEmpty: true, barcodeText: true, fields: {} };
 
@@ -87,6 +99,7 @@ export const SIZE_PRESETS: Record<LabelType, [number, number][]> = {
   SHIPPING: [[100, 75], [100, 50], [100, 150], [70, 50]],
   MACHINE: [[100, 75], [100, 50], [70, 50]],
   JOB_ORDER: [[100, 75], [100, 100], [100, 150]],
+  ROLL: [[100, 75], [100, 50], [70, 50]],
 };
 
 /** Everything needed to draw one label. */

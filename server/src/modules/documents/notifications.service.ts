@@ -3,6 +3,7 @@ import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { hasPermission, type AuthUser } from "../../middleware/context";
 import { deliveryCheck } from "../planning/delivery.service";
 import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
+import { planHours } from "../shopfloor/running-hours";
 import { SEVERITY_RANK, type Alert } from "./dashboard.routes";
 
 /**
@@ -83,11 +84,29 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
     const open = { status: { in: ["OPEN" as const, "IN_PROGRESS" as const] } };
     for (const p of await db.maintenancePlan.findMany({ where: { status: "ACTIVE", nextDueDate: { lte: today }, orders: { none: open } }, include: { machine: { select: { code: true } } } }))
       out.push({ key: `pm-${p.id}-${dateColumnKey(p.nextDueDate)}`, area: "MACHINES", severity: p.nextDueDate < today ? "high" : "medium", type: "Maintenance due", record: p.machine.code, reason: `${p.title}, due ${dateColumnKey(p.nextDueDate)}.`, at: p.nextDueDate, role: "Maintenance", action: "Create the work order", path: "/shopfloor/maintenance?tab=plans" });
+    const byHours = await db.maintenancePlan.findMany({ where: { status: "ACTIVE", intervalHours: { not: null }, nextDueDate: { gt: today }, orders: { none: open } }, include: { machine: { select: { code: true } } } });
+    const hours = await planHours(db, deps.now(), byHours);
+    for (const p of byHours) {
+      const run = hours.get(p.id);
+      if (run === undefined || run < p.intervalHours!) continue;
+      out.push({ key: `pmh-${p.id}-${p.hoursFrom!.getTime()}`, area: "MACHINES", severity: "medium", type: "Maintenance due", record: p.machine.code, reason: `${p.title}: ran ${run} of ${p.intervalHours} hours.`, at: null, role: "Maintenance", action: "Create the work order", path: "/shopfloor/maintenance?tab=plans" });
+    }
     for (const o of await db.maintenanceOrder.findMany({ where: { ...open, dueDate: { lt: today } }, include: { machine: { select: { code: true } } } }))
       out.push({ key: `mwo-${o.id}`, area: "MACHINES", severity: "medium", type: "Maintenance overdue", record: o.orderNo, reason: `${o.machine.code}: ${o.title}, due ${dateColumnKey(o.dueDate)}.`, at: o.dueDate, role: "Maintenance", action: "Open the work order", path: `/shopfloor/maintenance?order=${o.id}` });
   }
   if (can("qc.ncr.view"))
     for (const a of await db.ncrAction.findMany({ where: { completedAt: null, dueDate: { lt: today }, ncr: { status: "ACTION" } }, include: { ncr: { select: { id: true, ncrNo: true } } } }))
       out.push({ key: `ncr-${a.id}`, area: "QUALITY", severity: "medium", type: "NCR action overdue", record: a.ncr.ncrNo, reason: `${a.description.slice(0, 120)}, due ${dateColumnKey(a.dueDate)}.`, at: a.dueDate, role: "QC Supervisor", action: "Open the NCR", path: `/qc/ncr/${a.ncr.id}` });
+  if (can("shopfloor.handover.view"))
+    for (const h of await db.shiftHandover.findMany({ where: { receivedAt: null }, orderBy: { givenAt: "desc" }, take: 10, include: { shift: { select: { name: true } } } }))
+      out.push({ key: `sho-${h.id}`, area: "MACHINES", severity: "medium", type: "Shift handover", record: `${h.shift.name}, ${dateColumnKey(h.day)}`, reason: `${h.area ? `${h.area}: ` : ""}${h.notes.slice(0, 140)}`, at: h.givenAt, role: "Production Supervisor", action: "Read and receive it", path: "/shopfloor/shift-handover?open=1" });
+  if (can("planning.master.view"))
+    for (const t of await db.printTool.findMany({ where: { status: "ACTIVE", usedImpressions: { gte: db.printTool.fields.maxImpressions } }, orderBy: { code: "asc" }, take: 20 }))
+      out.push({ key: `tool-${t.id}-${t.maxImpressions}`, area: "MATERIAL", severity: "medium", type: "Print tool at its limit", record: t.code, reason: `${t.usedImpressions.toLocaleString("en-US")} of ${t.maxImpressions!.toLocaleString("en-US")} impressions used.`, at: null, role: "Pre-press", action: "Check or replace the tool", path: `/master-data/print-tool-master?q=${encodeURIComponent(t.code)}` });
+  if (can("bom.approval.manage")) {
+    const waiting = await db.customerApproval.findMany({ where: { status: "WAITING" }, orderBy: { sentAt: "asc" }, select: { approvalNo: true, customerName: true, sentAt: true } });
+    const first = waiting[0];
+    if (first) out.push({ key: `apr-${waiting.map((w) => w.approvalNo).join()}`, area: "ORDERS", severity: "low", type: "Customer approval", record: waiting.length === 1 ? first.approvalNo : `${waiting.length} approvals`, reason: `Waiting for the customer, the oldest (${first.customerName}) since ${dayKey(first.sentAt)}.`, at: first.sentAt, role: "Production Planner", action: "Record the answer", path: "/bom/customer-approval?status=WAITING" });
+  }
   return out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
 }

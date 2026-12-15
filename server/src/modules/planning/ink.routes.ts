@@ -33,6 +33,8 @@ const batchSchema = z.object({
   components: z.array(z.object({ materialId: z.uuid({ message: "Choose the part" }), lotRef: text(80), qty: positive })).min(1, "Add at least one component").max(30),
   expiryDate: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.string().regex(DAY_KEY, "Enter a date").nullable()),
   location: text(60),
+  /** Formula it was started from; the weighed components are what counts. */
+  formulaId: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.uuid().nullable()),
   remarks: text(500),
   clientTxnId: txnId,
 });
@@ -50,7 +52,7 @@ export function inkRoutes(deps: Deps) {
   const VIEW = requirePermission("planning.ink.view");
   const MANAGE = requirePermission("planning.ink.manage");
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
-  const include = { colourRevision: { select: { revisionNo: true, standard: { select: { id: true, code: true, name: true } } } }, readings: { include: readingInclude, orderBy: { id: "desc" } } } satisfies Prisma.InkBatchInclude;
+  const include = { formula: { select: { id: true, code: true, name: true } }, colourRevision: { select: { revisionNo: true, standard: { select: { id: true, code: true, name: true } } } }, readings: { include: readingInclude, orderBy: { id: "desc" } } } satisfies Prisma.InkBatchInclude;
   type Row = Prisma.InkBatchGetPayload<{ include: typeof include }>;
   const view = (b: Row, names: Map<string, string>) => ({
     id: b.id,
@@ -66,6 +68,7 @@ export function inkRoutes(deps: Deps) {
     expired: !!b.expiryDate && dateColumnKey(b.expiryDate) < dayKey(deps.now()),
     location: b.location,
     remarks: b.remarks,
+    formula: b.formula,
     lastReading: b.readings[0] ? readingView(b.readings[0]) : null,
   });
   const lock = async (tx: Tx, id: string) => {
@@ -110,6 +113,7 @@ export function inkRoutes(deps: Deps) {
       const parts = await tx.material.findMany({ where: { id: { in: components.map((c) => c.materialId) }, status: "ACTIVE", partType: { not: "FINISHED_GOOD" } } });
       const standard = colourStandardId ? await tx.colourStandard.findUnique({ where: { id: colourStandardId }, include: { revisions: { orderBy: { revisionNo: "desc" }, take: 1 } } }) : null;
       if (colourStandardId && (!standard || standard.status !== "ACTIVE")) throw errors.validation([{ path: "colourStandardId", message: "Choose an active colour standard" }]);
+      if (input.formulaId && !(await tx.inkFormula.count({ where: { id: input.formulaId, status: "ACTIVE" } }))) throw errors.validation([{ path: "formulaId", message: "Choose an active formula" }]);
       const lines = components.map((c, i) => {
         const part = parts.find((p) => p.id === c.materialId);
         if (!part) throw errors.validation([{ path: `components.${i}.materialId`, message: "Choose an active material from Part Master" }]);

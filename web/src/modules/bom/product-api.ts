@@ -47,6 +47,20 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
+  /** Colours in print order; a released card keeps the revision of each standard. */
+  colourSpec?: { name: string; standardId?: string | null; standardRevisionId?: string | null; anilox?: string | null; remark?: string | null }[];
+}
+/** Customer's latest answer to one artwork or colour revision. */
+export interface ApprovalView {
+  state: "APPROVED" | "REJECTED" | "WAITING" | "NONE";
+  approvalNo: string | null;
+}
+export interface CardColour {
+  name: string;
+  anilox: string | null;
+  remark: string | null;
+  standard: { id: string; code: string; name: string; active: boolean; revisionId: string; revisionNo: number; current: boolean; tolerance: string | null; preview: { rgb: string; inGamut: boolean } } | null;
+  approval: ApprovalView | null;
 }
 export interface BomDetailRow {
   sonCode: string;
@@ -116,10 +130,12 @@ export interface CardView {
   spec: CardSpec;
   changeNote: string | null;
   artwork: {
+    id: string;
     revisionNo: number;
     labelDescription: string;
     file: FileInfo;
     current: boolean;
+    approval: ApprovalView;
   };
   component: {
     revisionNo: number;
@@ -137,6 +153,9 @@ export interface CardView {
   dieSpec: DieSpecView;
   qpa: QpaLine[];
   releaseProblems: string[];
+  colours: CardColour[];
+  /** What the customer has not approved yet (blocks a release only when the label requires it). */
+  approvalGaps: string[];
   createdBy: string | null;
   createdAt: string;
   releasedBy: string | null;
@@ -153,6 +172,7 @@ export interface ProductDetail {
   customerPartNo: string | null;
   uom: string;
   status: "ACTIVE" | "INACTIVE";
+  requireApproval: boolean;
   remarks: string | null;
   currentCardRevNo: number;
   createdAt: string;

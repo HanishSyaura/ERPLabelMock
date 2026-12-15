@@ -46,6 +46,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("bom", "Son Code", "bom.revision.manage", "Manage BOM component revisions (restore a previous component list)"),
   p("bom", "Product", "bom.product.manage", "Create and edit products and Master Card drafts"),
   p("bom", "Product", "bom.mastercard.release", "Release Master Card revisions (production uses them)"),
+  p("bom", "Customer Approval", "bom.approval.manage", "Send proofs and colours to the customer and record the answer"),
   p("bom", "Material", "bom.material.manage", "Maintain the material reference list used by Son Codes"),
 
   // B. Planning
@@ -87,6 +88,10 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("shopfloor", "Maintenance", "shopfloor.maintenance.view", "View maintenance plans and work orders"),
   p("shopfloor", "Maintenance", "shopfloor.maintenance.manage", "Maintain maintenance plans; create and cancel work orders"),
   p("shopfloor", "Maintenance", "shopfloor.maintenance.perform", "Start and finish maintenance work orders (takes machines out of production and back)"),
+  p("shopfloor", "Shift Handover", "shopfloor.handover.view", "View shift handovers"),
+  p("shopfloor", "Shift Handover", "shopfloor.handover.record", "Write a shift handover and receive one"),
+  p("shopfloor", "Roll Tracking", "shopfloor.roll.view", "View rolls, where they are and what they came from"),
+  p("shopfloor", "Roll Tracking", "shopfloor.roll.manage", "Register, split, join, move, hold and use rolls"),
   p("shopfloor", "Machine Change", "shopfloor.machine.change", "Request a machine change"),
   p("shopfloor", "Machine Change", "shopfloor.machine.change.approve", "Approve machine changes (own requests apply immediately)"),
   p("shopfloor", "Handheld", "shopfloor.device.manage", "Assign handheld devices to machines"),
@@ -207,6 +212,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "bom.material.manage",
       "planning.ink.view",
       "planning.ink.manage",
+      "shopfloor.roll.view",
+      "shopfloor.roll.manage",
       "qc.colour.view",
     ],
   },

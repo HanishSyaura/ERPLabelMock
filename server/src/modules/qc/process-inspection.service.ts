@@ -1,10 +1,11 @@
 import type { Prisma } from "../../generated/prisma/client";
-import { errors, type FieldIssue } from "../../lib/errors";
+import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { recordAudit } from "../audit/audit.service";
 import { compareColour } from "../masterdata/colour";
 import type { Actor } from "../planning/orders.service";
+import { answerChecks, type Answer } from "./checks";
 import type { TemplateItem } from "./masters.routes";
 
 /**
@@ -27,7 +28,7 @@ export interface ProcessInspectionInput {
   kind: "FIRST_ARTICLE" | "IN_PROCESS";
   sessionId: string;
   templateId?: string | null;
-  results: { index: number; pass?: boolean | null; value?: number | null; note?: string | null }[];
+  results: Answer[];
   readings: ReadingInput[];
   remarks: string | null;
 }
@@ -58,16 +59,7 @@ export async function recordProcessInspection(tx: Tx, a: Actor, input: ProcessIn
   const template = input.templateId ? await tx.inspectionTemplate.findUnique({ where: { id: input.templateId } }) : null;
   if (input.templateId && (!template || template.status !== "ACTIVE" || template.type !== "IPQC")) throw errors.validation([{ path: "templateId", message: "Choose an active in-process template" }]);
 
-  const issues: FieldIssue[] = [];
-  const answers = new Map(input.results.map((r) => [r.index, r]));
-  const checks = ((template?.items as unknown as TemplateItem[]) ?? []).map((c, i) => {
-    const r = answers.get(i);
-    const value = c.kind === "MEASURE" ? (r?.value ?? null) : null;
-    const pass = c.kind === "MEASURE" ? (value === null ? null : (c.min == null || value >= c.min) && (c.max == null || value <= c.max)) : (r?.pass ?? null);
-    if (c.required && pass === null) issues.push({ path: `results.${i}`, message: `Record "${c.label}"` });
-    return { ...c, pass, value, note: r?.note ?? null };
-  });
-  if (issues.length) throw errors.validation(issues);
+  const checks = answerChecks((template?.items as unknown as TemplateItem[]) ?? [], input.results);
   const readings = await judgeReadings(tx, input.readings);
   const verdicts = [...checks.map((c) => c.pass), ...readings.map((r) => r.data.pass)].filter((p) => p !== null);
   if (!verdicts.length) throw errors.rule("NOTHING_JUDGED", "Nothing can pass or fail yet. Choose a template, or read a colour whose standard has a tolerance.");

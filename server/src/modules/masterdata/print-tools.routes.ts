@@ -9,6 +9,7 @@ import { userNames } from "../../lib/users";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
+import { idempotent } from "../shopfloor/session.service";
 import { code, dec, measure, statusSchema, text, wholeNumber } from "./fields";
 
 /**
@@ -17,6 +18,7 @@ import { code, dec, measure, statusSchema, text, wholeNumber } from "./fields";
  * Pre-press verifies a tool against its artwork; changing the artwork revision
  * or the colour clears that. `toolState` is the one rule whether a tool fits a
  * Job Order. It informs; it does not block production (not confirmed yet).
+ * Life: impressions are recorded per Job Order; reaching the limit only warns.
  */
 const TYPES = ["PLATE", "CYLINDER", "SCREEN", "ANILOX"] as const;
 const idOrNull = z.preprocess((v) => (v === "" ? null : v), z.uuid().nullable().optional());
@@ -32,6 +34,7 @@ const shape = {
   condition: z.enum(["GOOD", "WORN", "DAMAGED"]).optional(),
   location: text(60),
   supplierName: text(120),
+  maxImpressions: wholeNumber(1, 2_000_000_000, "the impressions"),
   remarks: text(500),
 };
 const createSchema = z.object({ code: code(40, "tool no."), toolType: z.enum(TYPES, { message: "Choose the type" }), ...shape });
@@ -73,6 +76,10 @@ export function printToolRoutes(deps: Deps) {
     verificationNote: t.verificationNote,
     remarks: t.remarks,
     status: t.status,
+    maxImpressions: t.maxImpressions,
+    usedImpressions: t.usedImpressions,
+    /** Used share of its life in %; null = no limit set. */
+    lifePct: t.maxImpressions ? Number(((t.usedImpressions / t.maxImpressions) * 100).toFixed(1)) : null,
   });
   const one = async (id: string) => {
     const t = await db.printTool.findUnique({ where: { id }, include });
@@ -180,6 +187,33 @@ export function printToolRoutes(deps: Deps) {
       await recordAudit(tx, req.ctx, { module: "masterdata", action: "PRINT_TOOL_VERIFIED", entityType: "print_tool", entityId: id, recordRef: t.code, next: { artworkRevision: t.artworkRevision?.revisionNo ?? null }, remarks: note });
     });
     res.json(ok(await one(id)));
+  });
+
+  r.get("/:id/usages", requireAnyPermission("planning.master.view", "planning.jo.view"), async (req, res) => {
+    const rows = await db.printToolUsage.findMany({ where: { toolId: params(req, idParam).id }, orderBy: { id: "desc" }, take: 100, include: { workOrder: { select: { id: true, woNo: true } } } });
+    const names = await userNames(db, rows.map((u) => u.createdById));
+    res.json(ok(rows.map((u) => ({ id: u.id.toString(), workOrder: u.workOrder, impressions: u.impressions, note: u.note, createdAt: u.createdAt, createdBy: names.get(u.createdById) ?? null }))));
+  });
+  /** Impressions run. A negative number corrects an earlier entry and needs a note. */
+  r.post("/:id/usages", requireAnyPermission("planning.master.manage", "shopfloor.output.record"), async (req, res) => {
+    const user = requireUser(req);
+    const { id } = params(req, idParam);
+    const input = body(req, z.object({ workOrderId: idOrNull, impressions: z.number({ message: "Enter the impressions" }).int("Whole numbers only").min(-2_000_000_000).max(2_000_000_000).refine((n) => n !== 0, "Enter the impressions"), note: text(255), clientTxnId: z.string().trim().min(8, "Missing transaction id").max(64) }));
+    if (input.impressions < 0 && !input.note) throw errors.validation([{ path: "note", message: "Say what is corrected" }]);
+    const result = await idempotent(db, { user, ctx: req.ctx }, input.clientTxnId, "TOOL_USAGE", async (tx) => {
+      const t = await lock(tx, id);
+      if (t.status !== "ACTIVE" && input.impressions > 0) throw errors.rule("TOOL_RETIRED", `${t.code} is retired.`);
+      const wo = input.workOrderId ? await tx.workOrder.findUnique({ where: { id: input.workOrderId }, select: { id: true, woNo: true } }) : null;
+      if (input.workOrderId && !wo) throw errors.validation([{ path: "workOrderId", message: "Choose the Job Order" }]);
+      const used = t.usedImpressions + input.impressions;
+      if (used < 0) throw errors.validation([{ path: "impressions", message: `Only ${t.usedImpressions} impressions are recorded on this tool` }]);
+      if (used > 2_000_000_000) throw errors.validation([{ path: "impressions", message: "Too many impressions" }]);
+      await tx.printToolUsage.create({ data: { toolId: id, workOrderId: wo?.id ?? null, impressions: input.impressions, note: input.note, createdAt: deps.now(), createdById: user.id } });
+      await tx.printTool.update({ where: { id }, data: { usedImpressions: used } });
+      await recordAudit(tx, req.ctx, { module: "masterdata", action: "PRINT_TOOL_USED", entityType: "print_tool", entityId: id, recordRef: t.code, previous: { usedImpressions: t.usedImpressions }, next: { usedImpressions: used, woNo: wo?.woNo ?? null }, remarks: input.note });
+      return { usedImpressions: used, maxImpressions: t.maxImpressions };
+    });
+    res.status(result.replayed ? 200 : 201).json(ok(result));
   });
 
   r.put("/:id/status", MANAGE, async (req, res) => {

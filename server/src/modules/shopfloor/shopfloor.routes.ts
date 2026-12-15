@@ -15,6 +15,7 @@ import { machinePlan, workedTime } from "../planning/schedule.service";
 import { plannedMachines } from "./machine-lock";
 import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import { openStops } from "./downtime.service";
+import { setupState } from "./setup.routes";
 import { firstArticleState } from "../qc/process-inspection.service";
 import * as svc from "./session.service";
 import { BLOCKED_MACHINE, processQuantities, STANDING, WORKABLE_WO } from "./state";
@@ -131,6 +132,7 @@ export function shopfloorRoutes(deps: Deps) {
         /** The machine stands still with a reason (not a breakdown). */
         stop: (await openStops(db, id)).get(id) ?? null,
         firstArticle: await firstArticleState(db, await db.workOrderProcess.findUniqueOrThrow({ where: { id: session.woProcessId } }), id),
+        setup: await setupState(db, session),
         workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: wo.quantity, uom: wo.uom, pjo: wo.pjo },
         process: { id: step.id, name: step.process.name, seq: step.seq, routeLength: wo.processes.length, quantities: step.quantities, rejectLimit: step.rejectLimit, allowSplit: step.allowSplit },
       };

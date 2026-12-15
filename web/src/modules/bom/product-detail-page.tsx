@@ -43,6 +43,8 @@ import {
   type ProductDetail,
   type QpaLine,
 } from "./product-api";
+import { CardApproval } from "./approval-page";
+import { buildColours, ColourEditor, colourRows, ColoursCard, colourText } from "./card-colours";
 
 type Tab = "card" | "bom" | "process" | "orders" | "history";
 
@@ -135,7 +137,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
           { id: "history", label: "Revisions" },
         ]}
       />
-      {tab === "card" && (shown ? <SpecView card={shown} /> : <EmptyCard text="The specification appears here once a Master Card is started." />)}
+      {tab === "card" && (shown ? <SpecView p={p} card={shown} /> : <EmptyCard text="The specification appears here once a Master Card is started." />)}
       {tab === "bom" && (shown ? <MaterialSpecView card={shown} productId={p.id} uom={p.uom} /> : <EmptyCard text="The materials appear here once a Master Card is started." />)}
       {tab === "process" && (shown ? <ProcessView card={shown} /> : <EmptyCard text="The process steps appear here once a Master Card is started." />)}
       {tab === "orders" && <OrdersView p={p} />}
@@ -346,6 +348,7 @@ const SECTIONS: { id: SectionId; label: string; hint: string; groups: string[] }
 function sectionOfPath(path: string): SectionId | null {
   if (path === "routineId" || path.startsWith("spec.processDetail") ) return "process";
   if (path === "changeNote") return "release";
+  if (path.startsWith("spec.colourSpec")) return "spec";
   if (path.startsWith("spec.bomDetail") || path === "spec.dieCutId") return "material";
   const key = path.replace(/^spec\./, "").split(".")[0];
   const group = SPEC_GROUPS.find((g) => g.fields.some((x) => x.key === key))?.title;
@@ -355,6 +358,8 @@ function sectionOfPath(path: string): SectionId | null {
 /** The step that fixes a release problem; null = the Father Code's Son Codes. */
 function sectionOfProblem(text: string): SectionId | null {
   if (text.startsWith("QPA")) return "material";
+  if (text.startsWith("Colour ")) return "spec";
+  if (text.startsWith("Customer approval")) return "release";
   const t = text.toLowerCase();
   const group = SPEC_GROUPS.find((g) => g.fields.some((x) => x.required && (t.startsWith(x.label.toLowerCase()) || (x.key === "winding" && t.includes("winding")))));
   return group ? (SECTIONS.find((x) => x.groups.includes(group.title))?.id ?? null) : null;
@@ -386,6 +391,7 @@ function DraftEditor({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => structs.resetProc(steps), [stepKey]);
   const [changeNote, setChangeNote] = useState(draft.changeNote ?? "");
+  const [colours, setColours] = useState(() => colourRows(draft));
   const [compare, setCompare] = useState(false);
   const [confirm, setConfirm] = useState<"release" | "discard" | null>(null);
   const { field, handle, setError, error } = useFormError();
@@ -467,7 +473,7 @@ function DraftEditor({
         if (!v) continue;
         spec[f.key] = f.kind === "number" || f.kind === "int" ? Number(v) : v;
       }
-    return { ...spec, ...structs.build() };
+    return { ...spec, ...structs.build(), colourSpec: buildColours(colours) };
   };
   const payload = { spec: buildSpec(), routineId: routineId || null, changeNote: changeNote || null };
   const snapshot = JSON.stringify(payload);
@@ -573,6 +579,8 @@ function DraftEditor({
             return g ? renderGroup(g) : null;
           })}
 
+          {section === "spec" && <ColourEditor rows={colours} setRows={setColours} field={field} disabled={!manage} />}
+
           {section === "material" && <MaterialSpecEditor draft={draft} steps={steps} s={structs} field={field} disabled={!manage} />}
 
           {section === "process" && (
@@ -611,7 +619,7 @@ function DraftEditor({
                       return (
                         <li key={x} className="flex flex-wrap items-center gap-x-3">
                           <span>{x}</span>
-                          {to ? (
+                          {to === "release" ? null : to ? (
                             <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setSection(to)}>
                               Go to {SECTIONS.find((y) => y.id === to)!.label}
                             </button>
@@ -630,6 +638,7 @@ function DraftEditor({
                   <CheckCircle2 className="size-4 shrink-0" /> {dirty ? "Save your changes, then release." : "Everything required is filled in. Ready to release."}
                 </p>
               )}
+              <CardApproval p={p} card={draft} />
               {manage && (
                 <div className="flex flex-wrap gap-2">
                   {p.released && <Button onClick={() => setCompare((c) => !c)}>{compare ? "Hide comparison" : `Compare with ${rev(p.released.revisionNo)}`}</Button>}
@@ -644,7 +653,7 @@ function DraftEditor({
                   </Button>
                 </div>
               )}
-              {compare && p.released && <CompareView from={p.released} to={{ ...draft, spec: buildSpec() as CardSpec }} />}
+              {compare && p.released && <CompareView from={p.released} to={{ ...draft, spec: buildSpec() as CardSpec }} colours={colours.map((c) => ({ name: c.name, standard: c.standard?.label.split(" – ")[0], anilox: c.anilox }))} />}
             </>
           )}
         </div>
@@ -704,7 +713,7 @@ function DraftEditor({
   );
 }
 
-function CompareView({ from, to }: { from: CardView; to: CardView }) {
+function CompareView({ from, to, colours }: { from: CardView; to: CardView; colours: Parameters<typeof colourText>[0] }) {
   const lines: { label: string; before: string; after: string }[] = [];
   if (from.artwork.revisionNo !== to.artwork.revisionNo)
     lines.push({
@@ -730,6 +739,9 @@ function CompareView({ from, to }: { from: CardView; to: CardView }) {
       const b = specValue(f, to.spec[f.key]);
       if (a !== b) lines.push({ label: f.label, before: a, after: b });
     }
+  const before = colourText(from.colours.map((c) => ({ name: c.name, standard: c.standard?.code, anilox: c.anilox })));
+  const after = colourText(colours);
+  if (before !== after) lines.push({ label: "Colours to print", before, after });
   return (
     <div className="rounded-md bg-info-soft p-3 text-sm">
       <p className="mb-2 font-medium text-info">
@@ -763,7 +775,7 @@ const SPEC_VIEW: { title: string; keys: (keyof CardSpec)[] }[] = [
 ];
 const INSTRUCTIONS: (keyof CardSpec)[] = ["customerRequirements", "specialInstruction", "packingInstruction", "afrfDetail", "afrfRemark"];
 
-function SpecView({ card }: { card: CardView }) {
+function SpecView({ p, card }: { p: ProductDetail; card: CardView }) {
   const { spec } = card;
   const has = (k: keyof CardSpec) => spec[k] !== undefined && spec[k] !== null && spec[k] !== "";
   const notes = INSTRUCTIONS.filter(has);
@@ -807,6 +819,10 @@ function SpecView({ card }: { card: CardView }) {
             </Card>
           );
         })}
+      </div>
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <ColoursCard card={card} />
+        <CardApproval p={p} card={card} />
       </div>
     </div>
   );

@@ -142,7 +142,20 @@ Triggers: `material_transactions` reject UPDATE / DELETE; `material_requisitions
 | `maintenance_plans`, `maintenance_orders` | Repeated service per machine; work order with a copy of the checklist |
 
 `processes.require_first_article` switches the first article rule on.
-`inspection_templates.type` has its own enum (IQC, OQC, IPQC); lots stay IQC / OQC.
+`inspection_templates.type` has its own enum (IQC, OQC, IPQC, SETUP); lots stay IQC / OQC.
+
+## Print production follow-up (2026-12-14)
+
+| Table | Holds |
+|---|---|
+| `customer_approvals` | Proof of an artwork revision or a colour standard revision sent to the customer, and the answer (once) |
+| `setup_records` | Set-up sheet filled in on a running session, checks as JSON; append-only |
+| `shift_handovers` | Notes per shift day with a JSON snapshot of the floor; receipt by another user |
+| `production_rolls`, `roll_links`, `roll_events` | Rolls of a route step with location and status; parent / child links of splits and joins; history. Links and events append-only |
+| `print_tool_usages` | Impressions recorded on a tool (negative = correction); append-only |
+| `ink_formulas`, `ink_formula_lines` | Ink recipe with shares in % |
+
+New columns: `products.require_approval`, `processes.setup_template_id`, `print_tools.max_impressions` / `used_impressions`, `maintenance_plans.interval_hours` / `hours_from`, `ink_batches.formula_id`. Label template type `ROLL`. The Master Card colours live in the card's `spec` JSON (`colourSpec`), with `standardRevisionId` frozen at release.
 
 ## Planned tables by phase
 

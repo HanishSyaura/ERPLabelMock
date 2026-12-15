@@ -49,6 +49,8 @@ interface RunningJob {
   process: string;
   checkInAt: string;
   firstArticle: { required: boolean; passed: boolean; inspNo: string | null };
+  /** Colour standards of the job's Master Card. */
+  colours: { id: string; code: string; name: string }[];
 }
 
 export const KIND_LABEL = { FIRST_ARTICLE: "First article", IN_PROCESS: "In-process" } as const;
@@ -202,6 +204,8 @@ function InspectDialog({ jobs, sessionId, onClose, onDone }: { jobs: RunningJob[
   const [remarks, setRemarks] = useState("");
   const [txn] = useState(newTxnId);
   const items = templates.data?.find((t) => t.id === templateId)?.items ?? [];
+  const addReading = (colour: Picked | null) => setReadings((l) => [...l, { key: newTxnId(), colour, l: "", a: "", b: "" }]);
+  const cardColours = (jobs.find((j) => j.sessionId === session)?.colours ?? []).filter((c) => !readings.some((r) => r.colour?.id === c.id));
   const answer = (i: number, patch: object) => setAnswers((a) => ({ ...a, [i]: { ...a[i], ...patch } }));
   return (
     <FormDialog<{ id: string; inspNo: string; result: string }>
@@ -284,9 +288,16 @@ function InspectDialog({ jobs, sessionId, onClose, onDone }: { jobs: RunningJob[
                 </div>
               );
             })}
-            <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setReadings((l) => [...l, { key: newTxnId(), colour: null, l: "", a: "", b: "" }])}>
-              Add colour reading
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {cardColours.map((c) => (
+                <Button key={c.id} size="sm" icon={<Plus className="size-4" />} onClick={() => addReading({ id: c.id, label: `${c.code} – ${c.name}` })}>
+                  {c.code}
+                </Button>
+              ))}
+              <Button size="sm" icon={<Plus className="size-4" />} onClick={() => addReading(null)}>
+                {cardColours.length ? "Other colour" : "Add colour reading"}
+              </Button>
+            </div>
           </fieldset>
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />}

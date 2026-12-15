@@ -4,6 +4,8 @@ import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
+import { screenPreview } from "../masterdata/colour";
+import { approvalProblems, approvalStates } from "./approval.service";
 import type { Actor } from "./bom.service";
 import { fileView } from "./files.routes";
 import { convertQuantity, CONVERT_UNITS, type ConvertUnit } from "./conversion";
@@ -98,6 +100,18 @@ export const specSchema = z
         }),
       )
       .max(30),
+    /** Colours to print, in order. A draft follows its standards; release freezes their revision. */
+    colourSpec: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1, "Enter the colour").max(60),
+          standardId: z.uuid().nullable().optional(),
+          standardRevisionId: z.uuid().nullable().optional(),
+          anilox: str(60).optional(),
+          remark: str(200).optional(),
+        }),
+      )
+      .max(20),
   })
   .partial()
   .strict();
@@ -123,6 +137,13 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   if (spec.dieCutId) {
     const d = await tx.dieCut.findUnique({ where: { id: spec.dieCutId } });
     if (!d || d.status !== "ACTIVE") issues.push({ path: "spec.dieCutId", message: "Choose a die that is in use" });
+  }
+  const standardIds = (spec.colourSpec ?? []).flatMap((c) => (c.standardId ? [c.standardId] : []));
+  if (standardIds.length) {
+    const active = new Set((await tx.colourStandard.findMany({ where: { id: { in: standardIds }, status: "ACTIVE" }, select: { id: true } })).map((s) => s.id));
+    (spec.colourSpec ?? []).forEach((c, i) => {
+      if (c.standardId && !active.has(c.standardId)) issues.push({ path: `spec.colourSpec.${i}.standardId`, message: "Choose an active colour standard" });
+    });
   }
   const catIds = (spec.processDetail ?? []).map((p) => p.machineCategoryId).filter((x): x is string => !!x);
   if (catIds.length) {
@@ -278,6 +299,30 @@ const draftProblems = (spec: CardSpec, card: Pick<MasterCardRevision, "component
   ...allowanceProblems(spec.processDetail, requirementLines(spec, lines, m.lines), m.die, routineSeqs),
 ];
 
+/** Standards of the colours on some cards: the frozen revision once released, else the current one. */
+async function colourLookup(db: DbOrTx, specs: CardSpec[]) {
+  const ids = [...new Set(specs.flatMap((s) => (s.colourSpec ?? []).flatMap((c) => (c.standardId ? [c.standardId] : []))))];
+  const rows = ids.length ? await db.colourStandard.findMany({ where: { id: { in: ids } }, include: { revisions: { orderBy: { revisionNo: "desc" } } } }) : [];
+  const byId = new Map(rows.map((s) => [s.id, s]));
+  return (spec: CardSpec, frozen: boolean) =>
+    (spec.colourSpec ?? []).map((c) => {
+      const s = c.standardId ? byId.get(c.standardId) : undefined;
+      const rev = s ? (frozen ? (s.revisions.find((r) => r.id === c.standardRevisionId) ?? null) : s.revisions[0]!) : null;
+      return {
+        name: c.name,
+        anilox: c.anilox || null,
+        remark: c.remark || null,
+        standard: s && rev ? { id: s.id, code: s.code, name: s.name, active: s.status === "ACTIVE", revisionId: rev.id, revisionNo: rev.revisionNo, current: rev.revisionNo === s.currentRevNo, tolerance: rev.tolerance === null ? null : q(rev.tolerance), preview: screenPreview({ l: Number(rev.labL), a: Number(rev.labA), b: Number(rev.labB) }) } : null,
+      };
+    });
+}
+type CardColour = ReturnType<Awaited<ReturnType<typeof colourLookup>>>[number];
+const retiredColours = (colours: CardColour[]) => colours.filter((c) => c.standard && !c.standard.active).map((c) => `Colour ${c.name}: standard ${c.standard!.code} is not in use any more`);
+type Approvals = Awaited<ReturnType<typeof approvalStates>>;
+/** What the customer has not approved yet for this artwork and these colours. */
+const approvalGaps = (a: Approvals, artwork: { id: string; revisionNo: number }, colours: CardColour[]) =>
+  approvalProblems({ revisionNo: artwork.revisionNo, approval: a.artwork(artwork.id) }, colours.map((c) => ({ name: c.name, code: c.standard?.code ?? null, approval: c.standard ? a.colour(c.standard.revisionId) : null })));
+
 const audit = (tx: Tx, a: Actor, p: { id: string; productCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "product", entityId: p.id, recordRef: p.productCode, ...extra });
 
@@ -418,6 +463,14 @@ export async function updateDraft(tx: Tx, a: Actor, productId: string, cardId: s
   return updated;
 }
 
+/** Whether this label needs the customer's approval before a Master Card is released. */
+export async function setRequireApproval(tx: Tx, a: Actor, productId: string, requireApproval: boolean) {
+  const p = await lockProduct(tx, productId);
+  if (p.requireApproval === requireApproval) return;
+  await tx.product.update({ where: { id: productId }, data: { requireApproval, updatedById: a.user.id } });
+  await audit(tx, a, p, "APPROVAL_RULE_CHANGED", { previous: { requireApproval: p.requireApproval }, next: { requireApproval } });
+}
+
 export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: string, now: Date) {
   const p = await lockProduct(tx, productId);
   const card = await draftOf(tx, p, cardId);
@@ -427,10 +480,16 @@ export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: s
   const comp = card.componentRevisionId ? await tx.bomComponentRevision.findUnique({ where: { id: card.componentRevisionId }, include: { lines: LINE_INCLUDE } }) : null;
   const die = spec.dieCutId ? await tx.dieCut.findUnique({ where: { id: spec.dieCutId } }) : null;
   const problems = draftProblems(spec, card, comp?.lines ?? [], materialSpec(spec, comp?.lines ?? [], die), steps?.map((s) => s.seq) ?? null);
+  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
+  const colours = (await colourLookup(tx, [spec]))(spec, false);
+  problems.push(...retiredColours(colours));
+  const gaps = approvalGaps(await approvalStates(tx, p.id), art, colours);
+  if (p.requireApproval) problems.push(...gaps);
   if (problems.length) throw errors.rule("CARD_INCOMPLETE", `Master Card Rev ${card.revisionNo} can't be released: ${problems.join("; ")}.`, { problems });
   const previous = await tx.masterCardRevision.findFirst({ where: { productId, status: "RELEASED" } });
   if (previous) await tx.masterCardRevision.update({ where: { id: previous.id }, data: { status: "SUPERSEDED", supersededAt: now } });
-  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id } });
+  const released = spec.colourSpec ? { ...spec, colourSpec: spec.colourSpec.map((c, i) => ({ ...c, standardRevisionId: colours[i]!.standard?.revisionId ?? null })) } : spec;
+  await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, spec: released as Prisma.InputJsonValue } });
   // The released card's header is the customer reference the shop floor and labels use.
   await tx.product.update({
     where: { id: productId },
@@ -441,10 +500,9 @@ export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: s
       updatedById: a.user.id,
     },
   });
-  const art = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { id: card.artworkRevisionId } });
   await audit(tx, a, p, "MASTER_CARD_RELEASED", {
     previous: previous ? { revisionNo: previous.revisionNo } : undefined,
-    next: { revisionNo: card.revisionNo, artworkRevision: art.revisionNo, componentRevision: comp?.revisionNo ?? null },
+    next: { revisionNo: card.revisionNo, artworkRevision: art.revisionNo, componentRevision: comp?.revisionNo ?? null, ...(gaps.length ? { releasedWithout: gaps } : {}) },
     remarks: card.changeNote,
   });
   return { revisionNo: card.revisionNo, superseded: previous?.revisionNo ?? null };
@@ -480,7 +538,7 @@ export async function cardSnapshot(db: DbOrTx, bomId: string) {
 // ---------------------------------------------------------------------------
 
 const CARD_INCLUDE = {
-  artworkRevision: { select: { revisionNo: true, labelDescription: true, file: true } },
+  artworkRevision: { select: { id: true, revisionNo: true, labelDescription: true, file: true } },
   componentRevision: { select: { revisionNo: true, lines: LINE_INCLUDE } },
   routine: { select: { id: true, code: true, name: true, steps: { orderBy: { seq: "asc" as const }, include: { process: { select: { id: true, name: true } } } } } },
 } as const;
@@ -489,17 +547,22 @@ type CardRow = Prisma.MasterCardRevisionGetPayload<{ include: typeof CARD_INCLUD
 
 type DieRow = { id: string; code: string; description: string; across: number; around: number; repeatMm: Prisma.Decimal | null; labelWidthMm: Prisma.Decimal; labelHeightMm: Prisma.Decimal };
 
-function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>) {
+function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, requireApproval: boolean) {
   const spec = (c.spec ?? {}) as CardSpec;
   const die = spec.dieCutId ? (dies.get(spec.dieCutId) ?? null) : null;
   const material = materialSpec(spec, c.componentRevision?.lines ?? [], die);
+  const colours = look(spec, c.status !== "DRAFT");
+  const gaps = approvalGaps(approvals, c.artworkRevision, colours);
   return {
     id: c.id,
     revisionNo: c.revisionNo,
     status: c.status,
     spec,
     changeNote: c.changeNote,
-    artwork: { revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
+    colours: colours.map((x) => ({ ...x, approval: x.standard ? approvals.colour(x.standard.revisionId) : null })),
+    /** What the customer has not approved; blocks the release only when the label needs it. */
+    approvalGaps: gaps,
+    artwork: { id: c.artworkRevision.id, approval: approvals.artwork(c.artworkRevision.id), revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
     component: c.componentRevision
       ? {
           revisionNo: c.componentRevision.revisionNo,
@@ -513,7 +576,7 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
     die: die ? { id: die.id, code: die.code, description: die.description, across: die.across, around: die.around, repeatMm: die.repeatMm ? q(die.repeatMm) : null, labelWidthMm: q(die.labelWidthMm), labelHeightMm: q(die.labelHeightMm) } : null,
     dieSpec: material.die,
     qpa: material.lines,
-    releaseProblems: c.status === "DRAFT" ? draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null) : [],
+    releaseProblems: c.status === "DRAFT" ? [...draftProblems(spec, c, c.componentRevision?.lines ?? [], material, c.routine?.steps.map((s) => s.seq) ?? null), ...retiredColours(colours), ...(requireApproval ? gaps : [])] : [],
     createdBy: names.get(c.createdById) ?? null,
     createdAt: c.createdAt,
     releasedBy: c.releasedById ? (names.get(c.releasedById) ?? null) : null,
@@ -538,7 +601,9 @@ export async function productDetail(db: DbOrTx, id: string) {
   const current = { artworkRevNo: p.bom.currentArtworkRevNo, componentRevNo: p.bom.currentComponentRevNo };
   const dieIds = [...new Set(p.cards.map((c) => (c.spec as CardSpec | null)?.dieCutId).filter((x): x is string => !!x))];
   const dies = new Map((dieIds.length ? await db.dieCut.findMany({ where: { id: { in: dieIds } } }) : []).map((d) => [d.id, d]));
-  const cards = p.cards.map((c) => cardView(c, names, current, dies));
+  const look = await colourLookup(db, p.cards.map((c) => (c.spec ?? {}) as CardSpec));
+  const approvals = await approvalStates(db, p.id);
+  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p.requireApproval));
   const released = cards.find((c) => c.status === "RELEASED") ?? null;
   const draft = cards.find((c) => c.status === "DRAFT") ?? null;
   const thumb = released?.artwork.file ?? draft?.artwork.file ?? cards[0]?.artwork.file ?? null;
@@ -552,6 +617,7 @@ export async function productDetail(db: DbOrTx, id: string) {
     uom: p.uom,
     status: p.status,
     remarks: p.remarks,
+    requireApproval: p.requireApproval,
     currentCardRevNo: p.currentCardRevNo,
     createdAt: p.createdAt,
     fatherCode: { ...p.bom, newerThanReleased: !!released && (!released.artwork.current || (released.component ? !released.component.current : p.bom.currentComponentRevNo > 0)) },

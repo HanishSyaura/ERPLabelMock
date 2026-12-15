@@ -5,8 +5,8 @@ import { api, qs } from "@/lib/api";
 /** Phase 5 QC: Defect Master, inspection / label templates, IQC, OQC, shipping labels. */
 
 export type QcType = "IQC" | "OQC";
-/** IPQC = first article and in-process checks; has templates but no lot. */
-export type TemplateType = QcType | "IPQC";
+/** IPQC = first article and in-process checks, SETUP = machine set-up sheet; they have templates but no lot. */
+export type TemplateType = QcType | "IPQC" | "SETUP";
 export type QcStatus = "IN_INSPECTION" | "PASSED" | "PENDING_DISPOSITION" | "ACCEPTED" | "REJECTED" | "REWORK" | "RETURNED";
 export type Disposition = "USE_AS_IS" | "REJECT" | "REWORK" | "RETURN_TO_SUPPLIER";
 export type Severity = "MINOR" | "MAJOR" | "CRITICAL";

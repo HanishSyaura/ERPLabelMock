@@ -4,13 +4,14 @@ import { userNames } from "../../lib/users";
 
 /**
  * Traceability both ways: a material lot, ink batch or shipping label leads to
- * its Job Orders, and a Job Order shows everything that went in and came out.
+ * its Job Orders (so does a roll), and a Job Order shows everything that went in and came out.
  * Lots are what was typed or scanned at issue; nothing is guessed.
  */
 const MAX_JOBS = 50;
 
 export async function trace(db: Db, code: string) {
-  const [wo, pjo, label, batch, insp, issued, inBatches, iqc] = await Promise.all([
+  const [roll, wo, pjo, label, batch, insp, issued, inBatches, iqc] = await Promise.all([
+    db.productionRoll.findUnique({ where: { rollNo: code }, select: { workOrderId: true } }),
     db.workOrder.findUnique({ where: { woNo: code }, select: { id: true } }),
     db.productionJobOrder.findUnique({ where: { pjoNo: code }, select: { workOrders: { select: { id: true } } } }),
     db.shippingLabel.findUnique({ where: { labelNo: code }, select: { inspection: { select: { workOrderId: true } } } }),
@@ -24,8 +25,8 @@ export async function trace(db: Db, code: string) {
   const inked = batchIds.length ? await db.inkBatchTransaction.findMany({ where: { batchId: { in: batchIds }, workOrderId: { not: null } }, select: { workOrderId: true }, distinct: ["workOrderId"] }) : [];
   // An IQC number leads on to the jobs that got its lot.
   const viaIqc = insp?.lotRef ? await db.materialTransaction.findMany({ where: { lotRef: insp.lotRef }, select: { workOrderId: true }, distinct: ["workOrderId"] }) : [];
-  const found = [wo && "Job Order", pjo && "Production Job Order", label && "Shipping label", batch && "Ink batch", insp && "Inspection", (issued.length || iqc.length || inBatches.length) && "Material lot"].filter((x): x is string => !!x);
-  const ids = [...new Set([wo?.id, ...(pjo?.workOrders.map((w) => w.id) ?? []), label?.inspection.workOrderId, insp?.workOrderId, ...issued.map((x) => x.workOrderId), ...viaIqc.map((x) => x.workOrderId), ...inked.map((x) => x.workOrderId)].filter((x): x is string => !!x))];
+  const found = [roll && "Roll", wo && "Job Order", pjo && "Production Job Order", label && "Shipping label", batch && "Ink batch", insp && "Inspection", (issued.length || iqc.length || inBatches.length) && "Material lot"].filter((x): x is string => !!x);
+  const ids = [...new Set([roll?.workOrderId, wo?.id, ...(pjo?.workOrders.map((w) => w.id) ?? []), label?.inspection.workOrderId, insp?.workOrderId, ...issued.map((x) => x.workOrderId), ...viaIqc.map((x) => x.workOrderId), ...inked.map((x) => x.workOrderId)].filter((x): x is string => !!x))];
   const jobs = await Promise.all(ids.slice(0, MAX_JOBS).map((id) => jobTrace(db, id)));
   return { code, found, lots: iqc.map((l) => ({ ...l, qty: q(l.qty) })), jobs: jobs.sort((a, b) => a.woNo.localeCompare(b.woNo)), totalJobs: ids.length };
 }
@@ -39,6 +40,7 @@ async function jobTrace(db: Db, id: string) {
       inkUsages: { orderBy: { id: "asc" }, include: { batch: { select: { batchNo: true, name: true, uom: true, components: { select: { materialCode: true, lotRef: true }, orderBy: { lineNo: "asc" } } } } } },
       processInspections: { orderBy: { inspectedAt: "asc" }, select: { id: true, inspNo: true, kind: true, result: true, inspectedAt: true } },
       inspections: { orderBy: { checkedInAt: "asc" }, select: { id: true, inspNo: true, status: true, qty: true, uom: true, checkedInAt: true, labels: { orderBy: { labelNo: "asc" }, select: { labelNo: true, status: true } } } },
+      rolls: { orderBy: { rollNo: "asc" }, include: { woProcess: { select: { process: { select: { name: true } } } }, parents: { select: { parent: { select: { rollNo: true } } } } } },
       ncrs: { orderBy: { raisedAt: "asc" }, select: { id: true, ncrNo: true, title: true, status: true } },
     },
   });
@@ -77,6 +79,7 @@ async function jobTrace(db: Db, id: string) {
     sessions: w.sessions.map((s) => ({ id: s.id, sessionNo: s.sessionNo, process: s.woProcess.process.name, machine: s.machine.code, operator: names.get(s.operatorId) ?? null, checkInAt: s.checkInAt, checkOutAt: s.checkOutAt, good: q(s.goodQty), reject: q(s.rejectQty) })),
     processInspections: w.processInspections,
     oqc: w.inspections.map(({ labels, qty, ...i }) => ({ ...i, qty: q(qty), labels })),
+    rolls: w.rolls.map((x) => ({ id: x.id, rollNo: x.rollNo, process: x.woProcess.process.name, qty: q(x.qty), uom: x.uom, location: x.location, status: x.status, from: x.parents.map((l) => l.parent.rollNo).sort() })),
     ncrs: w.ncrs,
   };
 }

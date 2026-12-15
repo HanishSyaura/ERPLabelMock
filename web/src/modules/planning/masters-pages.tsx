@@ -12,6 +12,7 @@ import { formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { MachineRatesDialog } from "./capacity-pages";
+import { useInspectionTemplates } from "@/modules/qc/api";
 import { useDevices, useMachineCategories, useMachines, usePlanningMutation, useProcesses, type Device, type Machine, type MachineCategory, type Process } from "./api";
 
 // ---------------------------------------------------------------------------
@@ -75,10 +76,12 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
   const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "" });
   const [usesDie, setUsesDie] = useState(process?.usesDie ?? false);
   const [requireFirstArticle, setFirstArticle] = useState(process?.requireFirstArticle ?? false);
+  const [setupTemplateId, setSetup] = useState(process?.setupTemplateId ?? "");
+  const sheets = useInspectionTemplates({ type: "SETUP", status: "ACTIVE" });
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => {
     const { code, ...rest } = form;
-    const payload = { ...rest, sequence: Number(form.sequence) || 0, usesDie, requireFirstArticle, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
+    const payload = { ...rest, setupTemplateId: setupTemplateId || null, sequence: Number(form.sequence) || 0, usesDie, requireFirstArticle, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
     return process ? api.patch(`/planning/processes/${process.id}`, payload) : api.post("/planning/processes", { ...payload, code });
   });
   const submit = (e: FormEvent) => {
@@ -97,6 +100,18 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           {(p) => <Input {...p} inputMode="numeric" value={form.sequence} onChange={set("sequence")} />}
         </Field>
         <Field label="Description" className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
+        <Field label="Set-up sheet" className="sm:col-span-2" error={field("setupTemplateId")} hint={sheets.data && !sheets.data.length ? "None yet: add one under Master Data › Inspection Template, type set-up sheet." : "Operators fill it in on the handheld. It never stops production."}>
+          {(p) => (
+            <Select {...p} value={setupTemplateId} onChange={(e) => setSetup(e.target.value)}>
+              <option value="">None</option>
+              {sheets.data?.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
         <label className="flex items-start gap-2 text-sm sm:col-span-2">
           <input type="checkbox" className="mt-1" checked={usesDie} onChange={(e) => setUsesDie(e.target.checked)} />
           <span>

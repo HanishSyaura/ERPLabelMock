@@ -94,6 +94,9 @@ const PrintToolPage = lazyNamed(() => import("@/modules/master-data/print-tool-p
 const inkPages = () => import("@/modules/planning/ink-pages");
 const InkBatchPage = lazyNamed(inkPages, "InkBatchPage");
 const InkBatchDetailPage = lazyNamed(inkPages, "InkBatchDetailPage");
+const CustomerApprovalPage = lazyNamed(() => import("@/modules/bom/approval-page"), "CustomerApprovalPage");
+const ShiftHandoverPage = lazyNamed(() => import("@/modules/shopfloor/handover-page"), "ShiftHandoverPage");
+const RollPage = lazyNamed(() => import("@/modules/shopfloor/roll-page"), "RollPage");
 const MaintenancePage = lazyNamed(() => import("@/modules/shopfloor/maintenance-page"), "MaintenancePage");
 const ipqcPages = () => import("@/modules/qc/process-inspection-pages");
 const ProcessInspectionPage = lazyNamed(ipqcPages, "ProcessInspectionPage");
@@ -142,6 +145,9 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "print-tool-master": PrintToolPage,
   "ink-batch": InkBatchPage,
   "machine-maintenance": MaintenancePage,
+  "customer-approval": CustomerApprovalPage,
+  "shift-handover": ShiftHandoverPage,
+  "roll-tracking": RollPage,
   "in-process-inspection": ProcessInspectionPage,
   ncr: NcrListPage,
   reports: ReportsPage,

@@ -8,9 +8,11 @@ import { userNames } from "../../lib/users";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { labShape } from "../masterdata/colour-standards.routes";
+import type { CardSpec } from "../bom/product.service";
 import { dec, text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
 import { idempotent } from "../shopfloor/session.service";
+import { answersSchema } from "./checks";
 import { firstArticleState, recordProcessInspection } from "./process-inspection.service";
 
 export const readingSchema = z.object({ standardId: z.uuid({ message: "Choose the colour standard" }), ...labShape });
@@ -68,11 +70,13 @@ export function processInspectionRoutes(deps: Deps) {
 
   /** Jobs running now, with whether their first article is still missing. */
   r.get("/running", VIEW, async (_req, res) => {
-    const sessions = await db.productionSession.findMany({ where: { status: "RUNNING" }, orderBy: { checkInAt: "asc" }, include: { machine: { select: { id: true, code: true, name: true } }, workOrder: { select: { id: true, woNo: true } }, woProcess: { select: { id: true, processId: true, process: { select: { name: true } } } } } });
+    const sessions = await db.productionSession.findMany({ where: { status: "RUNNING" }, orderBy: { checkInAt: "asc" }, include: { machine: { select: { id: true, code: true, name: true } }, workOrder: { select: { id: true, woNo: true, pjo: { select: { masterCardRevision: { select: { spec: true } } } } } }, woProcess: { select: { id: true, processId: true, process: { select: { name: true } } } } } });
+    const colours = (s: (typeof sessions)[number]) => ((s.workOrder.pjo.masterCardRevision?.spec as CardSpec | null)?.colourSpec ?? []).flatMap((c) => (c.standardId ? [c.standardId] : []));
+    const standards = new Map((await db.colourStandard.findMany({ where: { id: { in: sessions.flatMap(colours) }, status: "ACTIVE" }, select: { id: true, code: true, name: true } })).map((c) => [c.id, c]));
     res.json(
       ok(
         await Promise.all(
-          sessions.map(async (s) => ({ sessionId: s.id, sessionNo: s.sessionNo, machine: s.machine, workOrder: s.workOrder, process: s.woProcess.process.name, checkInAt: s.checkInAt, firstArticle: await firstArticleState(db, s.woProcess, s.machineId) })),
+          sessions.map(async (s) => ({ sessionId: s.id, sessionNo: s.sessionNo, machine: s.machine, workOrder: { id: s.workOrder.id, woNo: s.workOrder.woNo }, colours: [...new Set(colours(s))].flatMap((id) => standards.get(id) ?? []), process: s.woProcess.process.name, checkInAt: s.checkInAt, firstArticle: await firstArticleState(db, s.woProcess, s.machineId) })),
         ),
       ),
     );
@@ -92,7 +96,7 @@ export function processInspectionRoutes(deps: Deps) {
         kind: z.enum(["FIRST_ARTICLE", "IN_PROCESS"]),
         sessionId: z.uuid({ message: "Choose the running job" }),
         templateId: z.uuid().nullable().optional(),
-        results: z.array(z.object({ index: z.number().int().min(0).max(60), pass: z.boolean().nullable().optional(), value: z.number().nullable().optional(), note: text(255) })).max(60).default([]),
+        results: answersSchema,
         readings: z.array(readingSchema).max(20).default([]),
         remarks: text(500),
         clientTxnId: z.string().trim().min(8, "Missing transaction id").max(64),

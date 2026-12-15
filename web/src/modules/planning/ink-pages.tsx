@@ -2,14 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, type Column } from "@/components/common";
+import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { ColourField, FormDialog, JobOrderField, useUrlFilters, type Picked } from "@/components/forms";
-import { Badge, Button, Card, Checkbox, Field, Input, Textarea } from "@/components/ui";
+import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { MaterialPicker, type PickedMaterial } from "@/modules/bom/material-picker";
+import { useToast } from "@/stores/toast";
+import { Formulas, useFormulas } from "./ink-formulas";
 import { asNumber, LabInputs, ReadingsTable, ResultBadge, type Reading } from "@/modules/qc/process-inspection-pages";
 
 /** Material › Ink Batch: what was mixed, how close the colour is, and which Job Orders got it. */
@@ -19,6 +21,7 @@ interface Batch {
   batchNo: string;
   name: string;
   colour: { id: string; code: string; name: string; revisionNo: number } | null;
+  formula: { id: string; code: string; name: string } | null;
   uom: string;
   mixedQty: string;
   balanceQty: string;
@@ -50,6 +53,8 @@ export function InkBatchPage() {
   const navigate = useNavigate();
   const { get, set, page } = useUrlFilters();
   const [adding, setAdding] = useState(false);
+  const tab = get("tab") === "formulas" ? "formulas" : "batches";
+  const manage = can("planning.ink.manage");
   const p = { page, q: get("q"), left: get("left") };
   const list = useQuery({ queryKey: ["ink", p], queryFn: () => api.list<Batch>(`/ink/batches${qs(p)}`), placeholderData: (prev) => prev });
   const columns: Column<Batch>[] = [
@@ -85,13 +90,22 @@ export function InkBatchPage() {
         description="Mixed ink with its components, colour readings and the Job Orders it went to. Ink from stock is still issued on the MRS."
         crumbs={[{ label: "Material" }, { label: "Ink Batch" }]}
         actions={
-          can("planning.ink.manage") && (
+          manage && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
-              Mix a batch
+              {tab === "formulas" ? "New formula" : "Mix a batch"}
             </Button>
           )
         }
       />
+      <Tabs
+        value={tab}
+        onChange={(t) => (setAdding(false), set({ tab: t === "formulas" ? t : "" }))}
+        tabs={[
+          { id: "batches", label: "Batches" },
+          { id: "formulas", label: "Formulas" },
+        ]}
+      />
+      {tab === "formulas" ? <Formulas manage={manage} adding={adding} onClose={() => setAdding(false)} /> : (
       <DataTable
         columns={columns}
         rows={list.data?.data}
@@ -112,7 +126,8 @@ export function InkBatchPage() {
         }
         empty={<p className="px-4 py-12 text-center text-sm text-muted">No ink batches found.</p>}
       />
-      {adding && <MixDialog onClose={() => setAdding(false)} onDone={(id) => navigate(`/planning/ink-batch/${id}`)} />}
+      )}
+      {adding && tab === "batches" && <MixDialog onClose={() => setAdding(false)} onDone={(id) => navigate(`/planning/ink-batch/${id}`)} />}
     </>
   );
 }
@@ -123,6 +138,25 @@ function MixDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: stri
   const [colour, setColour] = useState<Picked | null>(null);
   const [lines, setLines] = useState(() => [line()]);
   const [txn] = useState(newTxnId);
+  const toast = useToast();
+  const formulas = useFormulas("ACTIVE");
+  const [formulaId, setFormulaId] = useState("");
+  const [batchQty, setBatchQty] = useState("");
+  const formula = formulas.data?.find((f) => f.id === formulaId);
+  const pickFormula = (id: string) => {
+    setFormulaId(id);
+    const f = formulas.data?.find((x) => x.id === id);
+    if (!f) return;
+    setForm((x) => ({ ...x, name: f.name, uom: f.lines[0]?.material.uom ?? x.uom }));
+    setColour(f.colour ? { id: f.colour.id, label: `${f.colour.code} – ${f.colour.name}` } : null);
+    setLines(f.lines.map((l) => ({ ...line(), part: l.material })));
+  };
+  // Quantities come from the server so the rounding is the same everywhere.
+  const fill = () =>
+    void api
+      .get<{ lines: { material: PickedMaterial; qty: string }[] }>(`/ink/formulas/${formulaId}/quantities${qs({ qty: batchQty })}`)
+      .then((r) => setLines(r.lines.map((l) => ({ ...line(), part: l.material, qty: String(Number(l.qty)) }))))
+      .catch(toast.error);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const total = lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
   return (
@@ -134,10 +168,34 @@ function MixDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: stri
       onClose={onClose}
       onDone={(r) => onDone(r.id)}
       done={(r) => `${r.batchNo} saved.`}
-      onSave={() => api.post("/ink/batches", { ...form, colourStandardId: colour?.id ?? null, components: lines.map((l) => ({ materialId: l.part?.id ?? "", lotRef: l.lotRef, qty: l.qty })), clientTxnId: txn })}
+      onSave={() => api.post("/ink/batches", { ...form, formulaId: formulaId || null, colourStandardId: colour?.id ?? null, components: lines.map((l) => ({ materialId: l.part?.id ?? "", lotRef: l.lotRef, qty: l.qty })), clientTxnId: txn })}
     >
       {(field) => (
         <>
+          {!!formulas.data?.length && (
+            <div className="grid items-start gap-3 border-b border-line pb-4 sm:col-span-2 sm:grid-cols-[1fr_9rem_auto]">
+              <Field label="Formula" error={field("formulaId")} hint={formula ? "Correct the quantities to what was weighed." : undefined}>
+                {(p) => (
+                  <Select {...p} value={formulaId} onChange={(e) => pickFormula(e.target.value)}>
+                    <option value="">Without a formula</option>
+                    {formulas.data.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.code} – {f.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              {formula && (
+                <>
+                  <Field label={`Batch size (${form.uom || "unit"})`}>{(p) => <Input {...p} inputMode="decimal" value={batchQty} onChange={(e) => setBatchQty(e.target.value)} />}</Field>
+                  <Button className="sm:mt-6" disabled={!batchQty.trim()} onClick={fill}>
+                    Work out
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           <Field label="Ink name" required error={field("name")}>
             {(p) => <Input {...p} value={form.name} onChange={set("name")} placeholder="e.g. Brand red for PP white" />}
           </Field>
@@ -243,6 +301,14 @@ export function InkBatchDetailPage() {
             <dd>
               <ColourState batch={b} />
             </dd>
+            {b.formula && (
+              <>
+                <dt className="text-muted">Formula</dt>
+                <dd>
+                  {b.formula.code} – {b.formula.name}
+                </dd>
+              </>
+            )}
             <dt className="text-muted">Mixed</dt>
             <dd>
               {formatDateTime(b.mixedAt)}

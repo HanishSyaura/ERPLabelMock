@@ -2,7 +2,10 @@ import type { Db } from "../../lib/prisma";
 import { addDays, dateColumnKey, dayKey, dayRange } from "../../lib/day";
 import { D, maxQ, q, ZERO, type Qty } from "../../lib/qty";
 import { cutSpans, spanMinutes, workingSpans, type Span } from "../planning/calendar.rules";
+import { qtyInRateUnit } from "../planning/schedule.rules";
 import { workedTime } from "../planning/schedule.service";
+import { dieSpec } from "../bom/qpa";
+import type { CardSpec } from "../bom/product.service";
 import { processQuantities } from "../shopfloor/state";
 
 /**
@@ -156,6 +159,69 @@ async function machines(db: Db, f: Range, now: Date): Promise<Report> {
   };
 }
 
+/**
+ * OEE = availability x performance x quality, per machine. Ideal time = pieces
+ * at the rated speed (Master Data > Machine, without the planning efficiency);
+ * counted in time, different units and processes can be put together.
+ */
+async function oee(db: Db, f: Range, now: Date): Promise<Report> {
+  const r = moments(f, now);
+  const [list, sessions, stops, hasShifts, outputs, rates] = await Promise.all([
+    db.machine.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
+    db.productionSession.findMany({ where: { checkInAt: { lt: r.end }, OR: [{ checkOutAt: null }, { checkOutAt: { gt: r.start } }] }, select: { machineId: true, checkInAt: true, checkOutAt: true } }),
+    db.machineDowntime.findMany({ where: { startedAt: { lt: r.end }, OR: [{ endedAt: null }, { endedAt: { gt: r.start } }] }, select: { machineId: true, startedAt: true, endedAt: true } }),
+    db.shift.count({ where: { status: "ACTIVE" } }),
+    db.productionOutput.findMany({ where: { recordedAt: between(r) }, select: { machineId: true, goodQty: true, rejectQty: true, session: { select: { woProcess: { select: { processId: true } }, workOrder: { select: { uom: true, pjo: { select: { masterCardRevision: { select: { id: true, spec: true } } } } } } } } } }),
+    db.machineProcessRate.findMany(),
+  ]);
+  const worked = await workedTime(db, now, new Date(Math.min(r.start.getTime(), ...sessions.map((s) => s.checkInAt.getTime()))));
+  const planned = spanMinutes(hasShifts ? workingSpans(worked.windows, r.start, r.end) : [r]);
+  const specs = outputs.map((o) => o.session.workOrder.pjo.masterCardRevision?.spec as CardSpec | null | undefined);
+  const dies = new Map((await db.dieCut.findMany({ where: { id: { in: [...new Set(specs.flatMap((s) => (s?.dieCutId ? [s.dieCutId] : [])))] } } })).map((d) => [d.id, d]));
+  const webMm = (s: CardSpec | null | undefined) => {
+    if (!s) return null;
+    const die = s.dieCutId ? dies.get(s.dieCutId) : undefined;
+    return dieSpec({ feedLengthMm: s.feedLengthMm ?? null, feedUps: s.feedUps ?? null, actualUps: s.actualUps ?? null, die: die ? { across: die.across, around: die.around, repeatMm: die.repeatMm ? Number(die.repeatMm) : null } : null }).qpa;
+  };
+  const share = (a: number, b: number) => (b > 0 ? Number(((a / b) * 100).toFixed(1)) : null);
+  return {
+    columns: [col("machine", "Machine"), col("name", "Name"), col("planned", "Planned (h)", "hours"), col("running", "Running (h)", "hours"), col("ideal", "Ideal time (h)", "hours"), col("availability", "Availability %", "pct"), col("performance", "Performance %", "pct"), col("quality", "Quality %", "pct"), col("oee", "OEE %", "pct"), col("missing", "Missing")],
+    rows: list.map((m) => {
+      const spans = sessions.filter((s) => s.machineId === m.id).flatMap((s) => worked.of(s).flatMap((x) => clip(x, r)));
+      const running = spanMinutes(cutSpans(spans, stops.filter((s) => s.machineId === m.id).map((s) => ({ start: s.startedAt, end: s.endedAt ?? now }))));
+      let ideal = 0;
+      let idealGood = 0;
+      const missing = new Set<string>();
+      outputs.forEach((o, i) => {
+        if (o.machineId !== m.id) return;
+        const rate = rates.find((x) => x.machineId === m.id && x.processId === o.session.woProcess.processId);
+        if (!rate) return void missing.add("machine speed");
+        const perMinute = Number(rate.rate) / (rate.ratePer === "HOUR" ? 60 : 1);
+        const one = qtyInRateUnit(1, o.session.workOrder.uom, rate.rateUom, webMm(specs[i]));
+        if (one === null || perMinute <= 0) return void missing.add(`${o.session.workOrder.uom} to ${rate.rateUom}`);
+        idealGood += (Number(o.goodQty) * one) / perMinute;
+        ideal += ((Number(o.goodQty) + Number(o.rejectQty)) * one) / perMinute;
+      });
+      const known = !missing.size && ideal > 0;
+      const hours = (v: number) => Number((v / 60).toFixed(2));
+      return {
+        machine: m.code,
+        name: m.name,
+        planned: hours(planned),
+        running: hours(running),
+        ideal: known ? hours(ideal) : null,
+        availability: share(running, planned),
+        performance: known ? share(ideal, running) : null,
+        quality: known ? share(idealGood, ideal) : null,
+        // availability x performance x quality = ideal time of good output / planned time
+        oee: running === 0 ? 0 : known && planned > 0 ? share(idealGood, planned) : null,
+        missing: [...missing].sort().join(", ") || null,
+      };
+    }),
+    note: `Availability = running ÷ ${hasShifts ? "working hours of the Shift Calendar" : "calendar hours (no shifts set up)"}; a machine without work counts as not available. Running = checked in, without breaks, breakdowns and recorded stops; set-up time counts as running. Performance = ideal time of good + reject at the rated speed ÷ running. Quality = good ÷ (good + reject). Empty = a machine speed or a conversion is missing. Output counts in the period it was recorded. Above 100% means the rated speed is set too low.`,
+  };
+}
+
 /** Where the waste comes from, largest first, per unit. */
 async function waste(db: Db, f: Range, now: Date): Promise<Report> {
   const rows = await db.productionWaste.findMany({
@@ -267,6 +333,7 @@ export const REPORTS = {
   production: { title: "Production output", run: production },
   "job-orders": { title: "Job Order achievement", run: jobOrders },
   machines: { title: "Machine performance", run: machines },
+  oee: { title: "OEE", run: oee },
   downtime: { title: "Downtime", run: downtime },
   waste: { title: "Reject causes", run: waste },
   quality: { title: "Quality results", run: quality },

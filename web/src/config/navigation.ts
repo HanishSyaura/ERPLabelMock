@@ -56,9 +56,9 @@ export const NAV_MODULES: NavModule[] = [
     id: "bom",
     label: "Master Card",
     icon: FileImage,
-    single: true,
     pages: [
       { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Father Code (artwork + label description) with its Son Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
+      { id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." },
     ],
   },
   {
@@ -78,7 +78,7 @@ export const NAV_MODULES: NavModule[] = [
     pages: [
       { id: "material-requisition-sheet", label: "Material Requisition Sheet", path: "/planning/material-requisition-sheet", permission: "planning.mrs.view", phase: 3, built: true, summary: "Material issued to production jobs, with lot / roll references and balances." },
       { id: "material-movement", label: "Material Movement", path: "/planning/material-movement", permission: "planning.mrs.view", anyPermission: ["planning.mrs.view", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"], phase: 3, built: true, summary: "MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material in one register (tabs)." },
-      { id: "ink-batch", label: "Ink Batch", path: "/planning/ink-batch", permission: "planning.ink.view", phase: 5, built: true, summary: "Mixed ink with its components and lots, ΔE against the colour standard, and the Job Orders it went to." },
+      { id: "ink-batch", label: "Ink Batch", path: "/planning/ink-batch", permission: "planning.ink.view", phase: 5, built: true, summary: "Mixed ink with its components and lots, ΔE against the colour standard, and the Job Orders it went to; ink formulas as a tab." },
     ],
   },
   {
@@ -88,6 +88,8 @@ export const NAV_MODULES: NavModule[] = [
     pages: [
       { id: "machine-output-control", label: "Machine Output Control", path: "/shopfloor/machine-output-control", permission: "shopfloor.output.view", anyPermission: ["shopfloor.output.view", "shopfloor.wip.view", "shopfloor.machine.change"], phase: 4, built: true, summary: "Machine dashboards, machine-wise / Job Order-wise output, utilisation, breakdowns, machine changes and the WIP Check In / Check Out history (tab)." },
       { id: "machine-maintenance", label: "Machine Maintenance", path: "/shopfloor/maintenance", permission: "shopfloor.maintenance.view", phase: 4, built: true, summary: "Maintenance plans per machine and their work orders; a machine can be taken out of production while it is worked on." },
+      { id: "shift-handover", label: "Shift Handover", path: "/shopfloor/shift-handover", permission: "shopfloor.handover.view", phase: 4, built: true, summary: "Notes from one shift to the next, with the running jobs and machines that were down." },
+      { id: "roll-tracking", label: "Roll Tracking", path: "/shopfloor/roll-tracking", permission: "shopfloor.roll.view", phase: 4, built: true, summary: "Rolls a process made: location, hold, split, join and use, with a roll label." },
     ],
   },
   {
@@ -108,8 +110,8 @@ export const NAV_MODULES: NavModule[] = [
     icon: BarChart3,
     supporting: true,
     pages: [
-      { id: "reports", label: "Reports", path: "/reports", permission: "reports.view", phase: 6, built: true, summary: "Output, Job Order achievement, machine performance, downtime, reject causes, material, ink and WIP ageing, with CSV." },
-      { id: "traceability", label: "Traceability", path: "/reports/traceability", permission: "reports.view", phase: 6, built: true, summary: "Material lot, ink batch or shipping label to its Job Orders, and back." },
+      { id: "reports", label: "Reports", path: "/reports", permission: "reports.view", phase: 6, built: true, summary: "Output, Job Order achievement, machine performance, OEE, downtime, reject causes, material, ink and WIP ageing, with CSV." },
+      { id: "traceability", label: "Traceability", path: "/reports/traceability", permission: "reports.view", phase: 6, built: true, summary: "Material lot, ink batch, roll or shipping label to its Job Orders, and back." },
     ],
   },
   {

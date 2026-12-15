@@ -6,7 +6,7 @@ import { useLabelTemplates } from "@/modules/qc/api";
 import { DEFAULT_OPTIONS, SCAN_FIELD, type LabelType } from "./config";
 import { LabelPaper, printLabels } from "./label-paper";
 
-/** Print the label of a machine or Job Order with a label template (System › Templates › Labels). */
+/** Print the label of a machine, Job Order or roll with a label template (System › Templates › Labels). */
 export function RecordLabelDialog({ type, title, values, onClose }: { type: Exclude<LabelType, "SHIPPING">; title: string; values: Record<string, string | null>; onClose: () => void }) {
   const templates = useLabelTemplates({ status: "ACTIVE", type });
   const [id, setId] = useState("");

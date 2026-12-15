@@ -128,6 +128,20 @@ export function productRoutes(deps: Deps) {
     res.json(ok(rows.map((x) => ({ id: x.id.toString(), occurredAt: x.occurredAt, userName: x.userName, action: x.action, previous: x.previous, next: x.next, remarks: x.remarks }))));
   });
 
+  r.put("/:id/require-approval", requirePermission("bom.mastercard.release"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const { requireApproval } = body(req, z.object({ requireApproval: z.boolean() }));
+    await db.$transaction((tx) => svc.setRequireApproval(tx, actor(req), id, requireApproval));
+    res.json(ok({ requireApproval }));
+  });
+  /** Artwork revisions a proof can be sent for. */
+  r.get("/:id/artwork-revisions", requirePermission("bom.view"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const p = await db.product.findUnique({ where: { id }, select: { customerName: true, bom: { select: { artworkRevisions: { orderBy: { revisionNo: "desc" }, select: { id: true, revisionNo: true, labelDescription: true } } } } } });
+    if (!p) throw errors.notFound("Product");
+    res.json(ok({ customerName: p.customerName, revisions: p.bom.artworkRevisions }));
+  });
+
   // Create / edit / status of the finished-good part: Part Master (/materials).
 
   r.post("/:id/cards", requirePermission("bom.product.manage"), async (req, res) => {

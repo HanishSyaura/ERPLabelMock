@@ -104,6 +104,7 @@ const FIRST: Record<LabelType, string[]> = {
   SHIPPING: ["customerName", "productName", "productCode", "customerRef", "woNo", "lotNo", "packedDate", "qty", "cartonNo"],
   MACHINE: ["machineCode", "machineName", "category"],
   JOB_ORDER: ["woNo", "labelDescription", "qty", "plannedDate", "customerRef", "fatherCode", "route"],
+  ROLL: ["rollNo", "woNo", "process", "qty", "labelDescription"],
 };
 
 function LabelTemplateDialog({ type, template, onClose }: { type: LabelType; template: LabelTemplate | null; onClose: () => void }) {

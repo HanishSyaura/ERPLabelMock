@@ -212,6 +212,15 @@ Run typecheck, test and build before declaring work done.
   processes together; add a report to `REPORTS`. Traceability = `trace.service.ts`.
   Web: `FormDialog`, `LookupField`, `useUrlFilters` in `components/forms.tsx`.
   `server/tests/floor-control.test.ts`.
+- **Print production follow-up (2026-12-14):** Master Card colours = `spec.colourSpec`
+  (standard revision frozen at release, `card-colours.tsx`). Customer approval per artwork /
+  colour revision: `approval.service.ts` (`approvalStates()`), blocks release only with
+  `products.require_approval`. Set-up sheet = inspection template type SETUP on the process,
+  answered with `answerChecks()` (`qc/checks.ts`, shared with in-process inspection), never
+  blocks. Shift handover, rolls (`rolls.routes.ts`: name good output only, never change
+  quantities), tool life (warn only), maintenance by running hours (`running-hours.ts`),
+  OEE report, ink formulas (quantities from `/ink/formulas/:id/quantities`).
+  `server/tests/print-production.test.ts`.
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

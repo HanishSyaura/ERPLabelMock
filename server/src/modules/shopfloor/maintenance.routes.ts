@@ -12,6 +12,7 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
 import { statusSchema, text } from "../masterdata/fields";
+import { planHours } from "./running-hours";
 import { setManualStatus, SHOPFLOOR_TX, type Actor } from "./session.service";
 
 /**
@@ -20,6 +21,8 @@ import { setManualStatus, SHOPFLOOR_TX, type Actor } from "./session.service";
  * repairs stay on the breakdown record.
  * - One open work order per plan. Finishing it sets the plan's next date:
  *   finish day + interval (the real date counts, not the planned one).
+ * - A plan may also be due after N running hours (running-hours.ts), counted
+ *   since it was set or last finished; whichever comes first.
  * - Starting may take the machine out of production; finishing then puts it back
  *   through setManualStatus(), with the same safety confirmation.
  */
@@ -31,7 +34,7 @@ export interface ChecklistItem {
 const day = z.string({ message: "Enter the date" }).regex(DAY_KEY, "Enter the date");
 const title = z.string().trim().min(1, "Enter the title").max(160);
 const checklist = z.array(z.string().trim().min(1, "Enter the check").max(160)).max(40);
-const planShape = { title, intervalDays: z.number({ message: "Enter the interval in days" }).int().min(1, "At least 1 day").max(3650), checklist: checklist.min(1, "Add at least one check"), nextDueDate: day };
+const planShape = { title, intervalDays: z.number({ message: "Enter the interval in days" }).int().min(1, "At least 1 day").max(3650), intervalHours: z.number({ message: "Enter the running hours" }).int("Whole hours only").min(1, "At least 1 hour").max(100_000).nullable().optional(), checklist: checklist.min(1, "Add at least one check"), nextDueDate: day };
 const userId = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.uuid().nullable());
 
 export function maintenanceRoutes(deps: Deps) {
@@ -47,7 +50,12 @@ export function maintenanceRoutes(deps: Deps) {
   r.get("/plans", VIEW, async (_req, res) => {
     const today = dayKey(deps.now());
     const rows = await db.maintenancePlan.findMany({ orderBy: [{ status: "asc" }, { nextDueDate: "asc" }, { id: "asc" }], include: { machine, orders: { where: { status: { in: ["OPEN", "IN_PROGRESS"] } }, select: { id: true, orderNo: true } } } });
-    res.json(ok(rows.map(({ orders, nextDueDate, ...p }) => ({ id: p.id, machine: p.machine, title: p.title, intervalDays: p.intervalDays, checklist: p.checklist, status: p.status, nextDueDate: dateColumnKey(nextDueDate), due: p.status === "ACTIVE" && dateColumnKey(nextDueDate) <= today, openOrder: orders[0] ?? null }))));
+    const hours = await planHours(db, deps.now(), rows);
+    res.json(ok(rows.map(({ orders, nextDueDate, ...p }) => {
+      const runHours = hours.get(p.id) ?? null;
+      const hoursDue = runHours !== null && runHours >= p.intervalHours!;
+      return { id: p.id, machine: p.machine, title: p.title, intervalDays: p.intervalDays, intervalHours: p.intervalHours, runHours, checklist: p.checklist, status: p.status, nextDueDate: dateColumnKey(nextDueDate), due: p.status === "ACTIVE" && (hoursDue || dateColumnKey(nextDueDate) <= today), openOrder: orders[0] ?? null };
+    })));
   });
   r.post("/plans", MANAGE, async (req, res) => {
     const user = requireUser(req);
@@ -55,7 +63,7 @@ export function maintenanceRoutes(deps: Deps) {
     const id = await db.$transaction(async (tx) => {
       const m = await tx.machine.findUnique({ where: { id: input.machineId } });
       if (!m || !m.isActive) throw errors.validation([{ path: "machineId", message: "Choose an active machine" }]);
-      const p = await tx.maintenancePlan.create({ data: { ...input, nextDueDate: dateColumn(input.nextDueDate), createdById: user.id, updatedById: user.id } });
+      const p = await tx.maintenancePlan.create({ data: { ...input, hoursFrom: input.intervalHours ? deps.now() : null, nextDueDate: dateColumn(input.nextDueDate), createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "shopfloor", action: "MAINTENANCE_PLAN_CREATED", entityType: "maintenance_plan", entityId: p.id, recordRef: `${m.code} · ${p.title}`, next: input });
       return p.id;
     });
@@ -71,7 +79,8 @@ export function maintenanceRoutes(deps: Deps) {
       const change = diff({ ...p, nextDueDate: dateColumnKey(p.nextDueDate) } as Record<string, unknown>, input);
       if (!change.changed) return;
       const { nextDueDate, ...rest } = input;
-      await tx.maintenancePlan.update({ where: { id }, data: { ...rest, ...(nextDueDate ? { nextDueDate: dateColumn(nextDueDate) } : {}), updatedById: user.id } });
+      const hoursFrom = input.intervalHours === undefined ? {} : { hoursFrom: input.intervalHours ? (p.hoursFrom ?? deps.now()) : null };
+      await tx.maintenancePlan.update({ where: { id }, data: { ...rest, ...hoursFrom, ...(nextDueDate ? { nextDueDate: dateColumn(nextDueDate) } : {}), updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "shopfloor", action: "MAINTENANCE_PLAN_UPDATED", entityType: "maintenance_plan", entityId: id, recordRef: `${p.machine.code} · ${p.title}`, previous: change.previous, next: change.next });
     });
     res.json(ok({ id }));
@@ -91,7 +100,7 @@ export function maintenanceRoutes(deps: Deps) {
   });
 
   // ----- Work orders ------------------------------------------------------------
-  const include = { machine, plan: { select: { id: true, intervalDays: true } } } satisfies Prisma.MaintenanceOrderInclude;
+  const include = { machine, plan: { select: { id: true, intervalDays: true, intervalHours: true } } } satisfies Prisma.MaintenanceOrderInclude;
   type Row = Prisma.MaintenanceOrderGetPayload<{ include: typeof include }>;
   const view = (o: Row, names: Map<string, string>) => ({
     id: o.id,
@@ -149,6 +158,8 @@ export function maintenanceRoutes(deps: Deps) {
   r.post("/orders", MANAGE, async (req, res) => {
     const a = actor(req);
     const input = body(req, z.union([z.object({ planId: z.uuid(), assigneeId: userId }), z.object({ machineId: z.uuid({ message: "Choose the machine" }), title, description: text(1000), dueDate: day, checklist: checklist.default([]), assigneeId: userId })]));
+    const plans = "planId" in input ? await db.maintenancePlan.findMany({ where: { id: input.planId } }) : [];
+    const hoursDue = [...(await planHours(db, deps.now(), plans)).values()].some((h) => h >= plans[0]!.intervalHours!);
     const id = await db.$transaction(async (tx) => {
       if (input.assigneeId && !(await tx.user.count({ where: { id: input.assigneeId, status: "ACTIVE" } }))) throw errors.validation([{ path: "assigneeId", message: "Choose an active user" }]);
       const base = { assigneeId: input.assigneeId, createdAt: deps.now(), createdById: a.user.id };
@@ -160,7 +171,7 @@ export function maintenanceRoutes(deps: Deps) {
         if (!p || p.status !== "ACTIVE") throw errors.rule("PLAN_NOT_ACTIVE", "This maintenance plan is stopped.");
         const open = await tx.maintenanceOrder.findFirst({ where: { planId: p.id, status: { in: ["OPEN", "IN_PROGRESS"] } } });
         if (open) throw errors.rule("PLAN_HAS_ORDER", `${open.orderNo} is still open for this plan.`);
-        data = { ...base, kind: "PREVENTIVE", planId: p.id, machineId: p.machineId, title: p.title, dueDate: p.nextDueDate, checklist: items(p.checklist as string[]) };
+        data = { ...base, kind: "PREVENTIVE", planId: p.id, machineId: p.machineId, title: p.title, dueDate: hoursDue && dateColumnKey(p.nextDueDate) > dayKey(deps.now()) ? dateColumn(dayKey(deps.now())) : p.nextDueDate, checklist: items(p.checklist as string[]) };
       } else {
         if (!(await tx.machine.count({ where: { id: input.machineId, isActive: true } }))) throw errors.validation([{ path: "machineId", message: "Choose an active machine" }]);
         data = { ...base, kind: "CORRECTIVE", machineId: input.machineId, title: input.title, description: input.description, dueDate: dateColumn(input.dueDate), checklist: items(input.checklist) };
@@ -210,7 +221,7 @@ export function maintenanceRoutes(deps: Deps) {
       if (o.stopsMachine && m.status === "MAINTENANCE" && !(await tx.machineBreakdown.count({ where: { machineId: m.id, status: { not: "RESOLVED" } } })))
         await setManualStatus(tx, a, m.id, { status: "AVAILABLE", note: `${o.orderNo} finished`, safetyConfirmed: input.safetyConfirmed }, now);
       await tx.maintenanceOrder.update({ where: { id }, data: { status: "DONE", checklist: items, workDone: input.workDone, partsUsed: input.partsUsed, finishedAt: now, finishedById: a.user.id } });
-      if (o.plan) await tx.maintenancePlan.update({ where: { id: o.plan.id }, data: { nextDueDate: dateColumn(addDays(dayKey(now), o.plan.intervalDays)) } });
+      if (o.plan) await tx.maintenancePlan.update({ where: { id: o.plan.id }, data: { nextDueDate: dateColumn(addDays(dayKey(now), o.plan.intervalDays)), ...(o.plan.intervalHours ? { hoursFrom: now } : {}) } });
       await recordAudit(tx, a.ctx, { module: "shopfloor", action: "MAINTENANCE_ORDER_DONE", entityType: "maintenance_order", entityId: id, recordRef: o.orderNo, next: { notDone: items.filter((c) => !c.done).map((c) => c.label), partsUsed: input.partsUsed, ...(o.plan ? { nextDueDate: addDays(dayKey(now), o.plan.intervalDays) } : {}) }, remarks: input.workDone });
     }, SHOPFLOOR_TX);
     res.json(ok(await detail(id)));

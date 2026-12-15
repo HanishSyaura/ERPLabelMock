@@ -57,6 +57,8 @@ export function FormDialog<R = unknown>({
   const save = useMutation({ mutationFn: onSave, onSettled: () => Promise.all([...refresh, "notifications"].map((k) => qc.invalidateQueries({ queryKey: [k] }))) });
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    // Opened from inside another form (Master Card draft): that one must not save too.
+    e.stopPropagation();
     setError(null);
     save.mutate(undefined, {
       onSuccess: (r) => {

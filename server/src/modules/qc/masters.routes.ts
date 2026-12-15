@@ -29,10 +29,14 @@ const templateItem = z
     required: z.boolean().default(true),
   })
   .superRefine((it, ctx) => {
-    if (it.kind === "MEASURE" && it.min == null && it.max == null) ctx.addIssue({ code: "custom", path: ["min"], message: "A measurement needs a minimum or maximum" });
     if (it.min != null && it.max != null && it.min > it.max) ctx.addIssue({ code: "custom", path: ["max"], message: "Maximum must be at least the minimum" });
   });
 export type TemplateItem = z.infer<typeof templateItem>;
+/** Inspections judge every measurement; a set-up sheet may just record one. */
+function needLimits(type: string, items: TemplateItem[] | undefined) {
+  const issues = type === "SETUP" ? [] : (items ?? []).flatMap((it, i) => (it.kind === "MEASURE" && it.min == null && it.max == null ? [{ path: `items.${i}.min`, message: "A measurement needs a minimum or maximum" }] : []));
+  if (issues.length) throw errors.validation(issues);
+}
 
 const defectSchema = z.object({
   code: code(20, "defect code"),
@@ -48,7 +52,7 @@ const defectSchema = z.object({
 const inspTemplateSchema = z.object({
   code: code(20, "template code"),
   name: z.string().trim().min(1, "Enter the name").max(80),
-  type: z.enum(["IQC", "OQC", "IPQC"]),
+  type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]),
   partCategoryId: z.uuid().nullable().optional(),
   items: z.array(templateItem).min(1, "Add at least one check").max(40),
 });
@@ -137,8 +141,8 @@ export function qcMasterRoutes(deps: Deps) {
   });
 
   // ----- Inspection templates -----------------------------------------------
-  r.get("/inspection-templates", requireAnyPermission("qc.iqc.view", "qc.oqc.view", "qc.ipqc.view", "qc.template.manage"), async (req, res) => {
-    const f = query(req, z.object({ type: z.enum(["IQC", "OQC", "IPQC"]).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
+  r.get("/inspection-templates", requireAnyPermission("qc.iqc.view", "qc.oqc.view", "qc.ipqc.view", "qc.template.manage", "planning.master.manage"), async (req, res) => {
+    const f = query(req, z.object({ type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
     const rows = await db.inspectionTemplate.findMany({
       where: { ...(f.type ? { type: f.type } : {}), ...(f.status ? { status: f.status } : {}) },
       orderBy: [{ type: "asc" }, { code: "asc" }],
@@ -149,6 +153,7 @@ export function qcMasterRoutes(deps: Deps) {
   r.post("/inspection-templates", requirePermission("qc.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const input = body(req, inspTemplateSchema);
+    needLimits(input.type, input.items);
     if (input.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
     const row = await db.$transaction(async (tx) => {
       if (await tx.inspectionTemplate.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This template code already exists" }]);
@@ -165,6 +170,7 @@ export function qcMasterRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       const before = await tx.inspectionTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Inspection template");
+      needLimits(before.type, input.items);
       if (before.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
       const change = diff(before, input);
       if (!change.changed) return before;

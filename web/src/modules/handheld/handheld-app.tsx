@@ -16,6 +16,7 @@ import { ScanBox } from "./scan-box";
 import { useShopfloorReference, useWasteReady, wastePayload, type WasteDraft } from "@/modules/shopfloor/waste";
 import { useDowntimeReasons, type OpenStop } from "@/modules/shopfloor/downtime";
 import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
+import { SetupForm } from "./setup-form";
 import { WasteEditor } from "./waste-editor";
 
 /**
@@ -57,6 +58,8 @@ export interface Dashboard {
     /** Standing still with a reason; null = running. */
     stop: OpenStop | null;
     firstArticle: { required: boolean; passed: boolean; inspNo: string | null };
+    /** Set-up sheet of the process; null = none. */
+    setup: { template: string; recorded: boolean } | null;
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
     process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; rejectLimit: RejectLimit; allowSplit: boolean };
   } | null;
@@ -172,7 +175,7 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+type Panel = { kind: "output" } | { kind: "setup" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
 export type Notice = ReturnType<typeof rejectNotice>;
 
 /** Cut queue: stop this job, start the urgent one, continue the stopped one. */
@@ -251,6 +254,15 @@ export function HandheldMachine() {
   if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines, notice) => setPanel({ kind: "result", ok: true, title: "Output saved", lines, notice })} />;
   if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} cut={d.cutQueue.stop} onCancel={() => setPanel(null)} onDone={(title, lines, _type, notice) => setPanel({ kind: "result", ok: true, title, lines, notice })} />;
   if (panel?.kind === "stop" && cur) return <StopForm session={cur} onCancel={() => setPanel(null)} onDone={() => (setPanel(null), void refresh())} />;
+  if (panel?.kind === "setup" && cur)
+    return (
+      <SetupForm
+        sessionId={cur.sessionId}
+        subtitle={`${cur.workOrder.woNo}, ${cur.process.name}`}
+        onCancel={() => setPanel(null)}
+        onDone={(ok) => setPanel({ kind: "result", ok: true, title: "Set-up saved", lines: ok ? [] : ["Something is outside its limits. Tell your supervisor."] })}
+      />
+    );
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -309,6 +321,11 @@ export function HandheldMachine() {
           {cur.stop && <StopNotice session={cur} canWork={canWork} onDone={() => void refresh()} />}
           {canWork ? (
             <div className="grid gap-2">
+              {cur.setup && can("shopfloor.output.record") && (
+                <Button size="xl" icon={<Wrench className="size-6" />} onClick={() => setPanel({ kind: "setup" })}>
+                  {cur.setup.recorded ? "Set-up sheet (recorded)" : "Set-up sheet"}
+                </Button>
+              )}
               {!cur.stop && can("shopfloor.output.record") && (
                 <Button size="xl" icon={<Pause className="size-6" />} onClick={() => setPanel({ kind: "stop" })}>
                   Machine stopped

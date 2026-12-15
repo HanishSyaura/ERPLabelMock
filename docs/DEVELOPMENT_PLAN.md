@@ -298,18 +298,68 @@ Assumptions to confirm:
 - A print tool that doesn't fit the Job Order's artwork is shown, not blocked.
 - An ink batch is refused when expired or when its latest reading is above the
   tolerance; without a reading it only warns. Ink batches don't change the MRS.
-- A maintenance plan is repeated by days, counted from the day it was finished
-  (not by running hours or impressions).
+- A maintenance plan is repeated by days, counted from the day it was finished,
+  and optionally also by running hours (whichever comes first; see below).
 - An NCR never changes a lot or a Job Order. Who may close it is the permission
   `qc.ncr.close` (QC Supervisor).
-- MTBF = running hours ÷ breakdowns reported in the period. OEE is not reported:
-  it needs a confirmed standard speed per machine and product.
+- MTBF = running hours ÷ breakdowns reported in the period.
 
-Not built, waiting for a decision or another system: customer artwork / proof
-approval workflow, colour specification on the Master Card and customer colour
-approval, stock, reservation and receiving (WMS), roll split / merge, setup
-parameters, shift handover, spare part stock, packing / pallet / finished goods
-handover, RFID, e-mail notifications.
+## Print production follow-up delivered (2026-12-14)
+
+The items left over from the printing floor control list that need no other system:
+
+- **Colours on the Master Card** (waste + colour plan, steps 7 and 8): the
+  Label & delivery step lists the colours in print order with their colour
+  standard, anilox and remark (`spec.colourSpec`). Release freezes the standard
+  **revision** of each colour; a retired standard blocks the release. In-process
+  inspection offers the job's card colours as readings.
+- **Customer Approval** (Master Card › Customer Approval): digital / physical
+  proof of an artwork revision, or a colour standard revision, sent to the
+  customer; the answer (approved / rejected, by whom, when, reference) is
+  recorded once. The system doesn't send files or e-mails.
+- **Set-up sheets**: an inspection template of type set-up sheet, chosen on the
+  process; the operator fills it in on the handheld, next to the values of the
+  last time the same label ran on that machine. Set-up records on the Job Order page.
+- **Shift Handover** (Shopfloor): notes plus a snapshot of running jobs and
+  machines that are down, received by somebody of the next shift.
+- **Roll Tracking** (Shopfloor): name the rolls a process made, move, hold,
+  split, join and use them; roll label type ROLL; rolls in Traceability.
+- **Print tool life**: expected impressions and impressions recorded (typed in).
+- **Maintenance by running hours**, **OEE report**, **ink formulas** (shares
+  in %, quantities for a batch size worked out on the server).
+
+Assumptions to confirm:
+
+- Customer approval blocks a release only when "Customer must approve before
+  release" is on for that label (off by default); the gaps are always shown.
+  The latest answer per artwork or colour revision counts; a new revision needs
+  a new approval.
+- A set-up sheet never blocks production; a measurement without min / max is
+  only recorded. "Last time" = the latest record of the same Father Code on the
+  same machine.
+- A handover is received by another person than the one who gave it; it is not
+  required before Check In.
+- Rolls name recorded good output only; they never change output, WIP or
+  material. All rolls of a step together can't exceed its good output. A split
+  may leave a remainder, with a reason.
+- A tool over its expected life is pointed out (warning at 90%), not blocked.
+  Impressions are typed in until the press counter can be read.
+- Running hours = Check In to Check Out of sessions on the machine since the
+  last finished service (`hours_from`), breaks and breakdowns not removed.
+- OEE: planned time = working hours of the Shift Calendar; availability =
+  running ÷ planned; performance = (good + reject) at the machine's rated speed
+  ÷ running; quality = good ÷ (good + reject). Blank when a speed or unit
+  conversion is missing. No planning efficiency factor.
+- An ink formula's shares add up to exactly 100%; a batch keeps what was weighed.
+
+Not built, waiting for a decision or another system: stock, reservation,
+receiving, reconciliation, expiry, substitutes, pallet / finished goods
+handover and packing list (WMS); ERP, RFID and machine connections (press
+counters, spectrophotometers); e-mail notifications and scheduled reports;
+Excel / PDF report export (CSV opens in Excel); customer, operator and unit
+masters; a Pantone / CMYK library (licensed data); multi-level BOM, routing
+revisions and approval; weekly / monthly plan with a drag Gantt; spare part
+stock; pre-press step-and-repeat and plate mounting.
 
 ## Business rules that need confirmation
 

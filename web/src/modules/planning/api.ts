@@ -21,6 +21,8 @@ export interface Process extends ProcessRef {
   sequence: number;
   usesDie: boolean;
   requireFirstArticle: boolean;
+  /** Set-up sheet the operator is offered while this process runs. */
+  setupTemplateId: string | null;
   status: RecordStatus;
   /** Reject % that warns / needs a supervisor's approval; null = no limit. */
   rejectWarnPct: string | null;

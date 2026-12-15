@@ -10,6 +10,7 @@ import { api, qs } from "@/lib/api";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { RollBadge, type RollStatus } from "@/modules/shopfloor/roll-page";
 import { KIND_LABEL, ResultBadge } from "@/modules/qc/process-inspection-pages";
 
 /** Reports: columns and rows come from the server, so the screen and the CSV always agree. */
@@ -123,6 +124,7 @@ interface JobTrace {
   materials: { code: string; description: string; lotRef: string | null; uom: string; issued: string; back: string; iqc: { inspNo: string; status: string } | null }[];
   inks: { batchNo: string; name: string; uom: string; used: string; components: { materialCode: string; lotRef: string | null }[] }[];
   sessions: { id: string; sessionNo: string; process: string; machine: string; operator: string | null; checkInAt: string; checkOutAt: string | null; good: string; reject: string }[];
+  rolls: { id: string; rollNo: string; process: string; qty: string; uom: string; location: string | null; status: RollStatus; from: string[] }[];
   processInspections: { id: string; inspNo: string; kind: "FIRST_ARTICLE" | "IN_PROCESS"; result: "PASS" | "FAIL"; inspectedAt: string }[];
   oqc: { id: string; inspNo: string; status: string; qty: string; uom: string; checkedInAt: string; labels: { labelNo: string; status: string }[] }[];
   ncrs: { id: string; ncrNo: string; title: string; status: string }[];
@@ -143,7 +145,7 @@ export function TraceabilityPage() {
   const t = trace.data;
   return (
     <>
-      <PageHeader title="Traceability" description="From a material lot, ink batch or shipping label to its Job Orders, and back to everything that went into them." crumbs={[{ label: "Reports" }, { label: "Traceability" }]} />
+      <PageHeader title="Traceability" description="From a material lot, ink batch, roll or shipping label to its Job Orders, and back to everything that went into them." crumbs={[{ label: "Reports" }, { label: "Traceability" }]} />
       <form
         className="mb-4 flex max-w-xl items-end gap-2"
         onSubmit={(e) => {
@@ -151,7 +153,7 @@ export function TraceabilityPage() {
           set({ code: text.trim() });
         }}
       >
-        <Field label="Number or lot" hint="Job Order, order, inspection, ink batch, shipping label, or material lot / roll" className="flex-1">
+        <Field label="Number or lot" hint="Job Order, order, inspection, ink batch, roll, shipping label, or material lot" className="flex-1">
           {(p) => <Input {...p} value={text} onChange={(e) => setText(e.target.value)} autoFocus />}
         </Field>
         <Button type="submit" variant="primary" className="mb-[1.375rem]" loading={trace.isFetching}>
@@ -271,6 +273,21 @@ function JobCard({ job: j }: { job: JobTrace }) {
             </>
           )} />
         </Part>
+        {j.rolls.length > 0 && (
+          <Part title="Rolls">
+            <List rows={j.rolls} empty="" row={(r) => (
+              <>
+                <span>
+                  <Link to={`/shopfloor/roll-tracking?roll=${r.id}`} className="text-primary hover:underline">{r.rollNo}</Link>
+                  <Small>{[r.process, r.from.length > 0 && `from ${r.from.join(" and ")}`, r.location].filter(Boolean).join(", ")}</Small>
+                </span>
+                <span className="text-right whitespace-nowrap tabular-nums">
+                  {formatQty(r.qty)} {r.uom} <RollBadge status={r.status} />
+                </span>
+              </>
+            )} />
+          </Part>
+        )}
         <Part title="Quality">
           <List
             rows={[
