@@ -11,6 +11,8 @@ import type { Actor } from "./bom.service";
 import { conversionQuery } from "./conversion";
 import { fileView } from "./files.routes";
 import * as svc from "./product.service";
+import { uomCode } from "./uom";
+import { checkUoms } from "../masterdata/references.routes";
 
 const text = (max: number) =>
   z
@@ -168,9 +170,10 @@ export function productRoutes(deps: Deps) {
       req,
       z.object({
         qty: z.string().trim().refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)"),
-        uom: z.string().trim().toUpperCase().pipe(z.enum(UOM_CODES, { message: "Choose a unit" })).default("PCS"),
+        uom: uomCode.default("PCS"),
       }),
     );
+    await checkUoms(db, [{ path: "uom", uom: f.uom }], { allowInactive: true });
     if (!(await db.masterCardRevision.count({ where: { id: cardId, productId: id } }))) throw errors.notFound("Master Card revision");
     res.json(ok(await svc.cardRequirement(db, cardId, f)));
   });

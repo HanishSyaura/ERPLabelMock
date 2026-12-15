@@ -214,7 +214,7 @@ export function UnitOfMeasurePage() {
     path: "uoms",
     title: "Unit of Measure",
     noun: "unit",
-    description: "Units used by parts, Son Codes, UOM conversions and orders. Only active units are offered in forms; records keep the unit they were saved with.",
+    description: "Units used by parts, Component Codes, UOM conversions and orders. Only active units are offered in forms; records keep the unit they were saved with.",
     empty: "No units yet. Run the reference seed to add the standard units.",
     columns: [
       { key: "code", header: "Unit", cell: (u) => <span className="font-medium">{u.code}</span> },

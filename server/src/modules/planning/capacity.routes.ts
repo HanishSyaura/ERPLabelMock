@@ -9,7 +9,8 @@ import { q } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
-import { UOM_CODES } from "../bom/uom";
+import { uomCode } from "../bom/uom";
+import { checkUoms } from "../masterdata/references.routes";
 import { breakProblems, breakSpan, capacityByDay, HM, overlappingShifts, shiftMinutes, stoppedBreakMinutes, workWindows, type BreakDef, type CalendarException, type ShiftDef } from "./calendar.rules";
 
 /**
@@ -48,7 +49,7 @@ const shiftSchema = z.object({
 const rateSchema = z.object({
   processId: z.uuid(),
   rate: z.union([z.number(), z.string()]).transform((v) => Number(v)).pipe(z.number().positive("Enter a speed above 0").max(1e9)),
-  rateUom: z.enum(UOM_CODES),
+  rateUom: uomCode,
   ratePer: z.enum(["MINUTE", "HOUR"]),
   setupMinutes: z.number().int().min(0).max(1440).default(0),
   efficiencyPct: z.number().int().min(1, "1–100 %").max(100, "1–100 %").default(100),
@@ -110,6 +111,7 @@ export function capacityRoutes(deps: Deps) {
     const user = requireUser(req);
     const { id } = params(req, idParam);
     const { rates } = body(req, z.object({ rates: z.array(rateSchema).max(50) }));
+    await checkUoms(db, rates.map((x, i) => ({ path: `rates.${i}.rateUom`, uom: x.rateUom })), { allowInactive: true });
     await db.$transaction(async (tx) => {
       const machine = await tx.machine.findUnique({ where: { id }, include: { category: { include: { processes: true } }, processRates: true } });
       if (!machine) throw errors.notFound("Machine");

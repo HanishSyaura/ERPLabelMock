@@ -27,7 +27,7 @@ import { useToast } from "@/stores/toast";
 import { useDieCuts } from "@/modules/master-data/api";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { fileUrl, rev, type FileInfo } from "./api";
-import { categoriesFor, useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
+import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { ConversionPanel } from "./conversion-panel";

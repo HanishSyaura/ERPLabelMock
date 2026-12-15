@@ -10,7 +10,8 @@ import { D, isQtyInput, q } from "../../lib/qty";
 import { userNames } from "../../lib/users";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
-import { UOM_CODES } from "../bom/uom";
+import { uomCode } from "../bom/uom";
+import { checkUoms } from "../masterdata/references.routes";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
 import * as svc from "./sample.service";
@@ -29,7 +30,7 @@ const requestShape = {
   customerName: text(200),
   customerRef: text(120),
   quantity: qty,
-  uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
+  uom: uomCode,
   requiredDate: z.preprocess((v) => (v === "" || v === undefined ? null : v), day.nullable()),
   priority: priority.default("NORMAL"),
   requirements: text(2000),
@@ -157,6 +158,7 @@ export function sampleRoutes(deps: Deps) {
 
   r.post("/", MANAGE, async (req, res) => {
     const input = body(req, z.object(requestShape));
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const created = await db.$transaction((tx) => svc.createRequest(tx, actor(req), input, deps.now()));
     res.status(201).json(ok({ id: created.id, requestNo: created.requestNo }));
   });
@@ -164,6 +166,7 @@ export function sampleRoutes(deps: Deps) {
   r.patch("/:id", MANAGE, async (req, res) => {
     const { id } = params(req, idParam);
     const input = body(req, z.object(requestShape).partial());
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction((tx) => svc.updateRequest(tx, actor(req), id, input));
     res.json(ok({ id }));
   });
