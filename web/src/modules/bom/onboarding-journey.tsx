@@ -10,7 +10,7 @@ import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, useDieCuts, usePartCategories, usePartGroups } from "@/modules/master-data/api";
 import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
-import { CustomerCodeOptions } from "@/modules/master-data/reference-pickers";
+import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
@@ -254,6 +254,7 @@ export function ProductOnboardingPage() {
           <>
             <Input {...p} list={f.list} inputMode={f.kind === "text" ? undefined : f.kind === "int" ? "numeric" : "decimal"} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
             {f.list === "customer-codes" && <CustomerCodeOptions />}
+            {f.list === "end-users" && <EndUserOptions />}
           </>
         )
       }

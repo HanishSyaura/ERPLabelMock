@@ -1,6 +1,6 @@
 import { Field, Select } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { useCustomers, useSuppliers, useWarehouses } from "./reference-api";
+import { useCustomers, useEndUsers, useSuppliers, useWarehouses } from "./reference-api";
 
 /**
  * Pickers fed by the supporting references. Customer / supplier fields keep
@@ -19,6 +19,18 @@ export function CustomerCodeOptions() {
     <datalist id={CUSTOMER_CODES_LIST}>
       {customers.data?.map((c) => (
         <option key={c.id} value={c.code}>{c.name}</option>
+      ))}
+    </datalist>
+  );
+}
+
+/** <datalist> of active end user names (label = customer). Inputs use list="end-users". */
+export function EndUserOptions() {
+  const endUsers = useEndUsers({ status: "ACTIVE" });
+  return (
+    <datalist id="end-users">
+      {endUsers.data?.map((e) => (
+        <option key={e.id} value={e.name}>{e.customer ? `${e.code} · ${e.customer.code}` : e.code}</option>
       ))}
     </datalist>
   );

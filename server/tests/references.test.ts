@@ -100,3 +100,23 @@ describe("Warehouse and locations", () => {
     await op.post(`/master-data/warehouses/${wh.id}/locations`, { code: "B-01" }).expect(403);
   });
 });
+
+describe("End User", () => {
+  it("lists end users, optionally under an active customer", async () => {
+    const fv = (await admin.post("/master-data/customers", { code: "C-FV", name: "Fresh Valley Sdn Bhd" }).expect(201)).body.data;
+    const eu = (await admin.post("/master-data/end-users", { code: "fv-retail", name: "Fresh Valley retail", customerId: fv.id, industry: "Food & beverage" }).expect(201)).body.data;
+    expect(eu).toMatchObject({ code: "FV-RETAIL", customer: { code: "C-FV" } });
+    expect((await admin.post("/master-data/end-users", { code: "FV-RETAIL", name: "Again" }).expect(422)).body.issues[0].path).toBe("code");
+    expect((await admin.post("/master-data/end-users", { code: "X1", name: "X", customerId: "00000000-0000-4000-8000-000000000000" }).expect(422)).body.issues[0].path).toBe("customerId");
+    // Without a customer is fine (e.g. a general market).
+    await admin.post("/master-data/end-users", { code: "HOSP", name: "Hospitals and clinics", industry: "Pharmaceutical" }).expect(201);
+
+    // An inactive customer can't take new end users; the existing link stays editable.
+    await admin.put(`/master-data/customers/${fv.id}/status`, { status: "INACTIVE" }).expect(200);
+    expect((await admin.post("/master-data/end-users", { code: "FV-2", name: "FV export", customerId: fv.id }).expect(422)).body.issues[0].message).toContain("inactive");
+    await admin.patch(`/master-data/end-users/${eu.id}`, { customerId: fv.id, requirements: "Halal logo on every label" }).expect(200);
+
+    expect((await qc.get("/master-data/end-users?q=retail").expect(200)).body.data).toHaveLength(1);
+    await op.post("/master-data/end-users", { code: "Y", name: "Y" }).expect(403);
+  });
+});

@@ -60,6 +60,7 @@ const TABLES = [
   "die_cuts",
   "storage_locations",
   "warehouses",
+  "end_users",
   "customers",
   "suppliers",
   "units_of_measure",

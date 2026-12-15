@@ -12,11 +12,13 @@ import {
   UOM_KIND_LABEL,
   WAREHOUSE_KIND_LABEL,
   useCustomers,
+  useEndUsers,
   useReferenceMutation,
   useSuppliers,
   useUnitsOfMeasure,
   useWarehouses,
   type Customer,
+  type EndUser,
   type ReferencePath,
   type StorageLocation,
   type Supplier,
@@ -149,7 +151,7 @@ function ReferenceDialog<T extends { id: string; code: string }>({ config, row, 
   const [form, setForm] = useState<Record<string, string>>(initial);
   const { field, handle } = useFormError();
   const save = useReferenceMutation(() => {
-    const values = Object.fromEntries(config.fields.map((f) => [f.key, f.kind === "number" ? (form[f.key] === "" ? null : Number(form[f.key])) : form[f.key]]));
+    const values = Object.fromEntries(config.fields.map((f) => [f.key, f.kind === "number" || f.kind === "select" ? (form[f.key] === "" ? null : f.kind === "number" ? Number(form[f.key]) : form[f.key]) : form[f.key]]));
     return row ? api.patch(`/master-data/${config.path}/${row.id}`, values) : api.post(`/master-data/${config.path}`, { code: form.code, ...values });
   });
   const submit = (e: FormEvent) => {
@@ -255,6 +257,36 @@ export function CustomerMasterPage() {
       { key: "email", label: "E-mail" },
       { key: "paymentTerms", label: "Payment terms", hint: "As agreed, e.g. 30 days" },
       { key: "packingNote", label: "Packing / labelling requirements", kind: "textarea" },
+      { key: "remarks", label: "Remarks", kind: "textarea" },
+    ],
+  };
+  return <ReferenceMasterPage config={config} rows={rows} {...f} />;
+}
+
+export function EndUserMasterPage() {
+  const f = useFilter();
+  const rows = useEndUsers(f.params);
+  const customers = useCustomers();
+  const options: Record<string, string> = { "": "— No customer —" };
+  for (const c of customers.data ?? []) options[c.id] = `${c.code} · ${c.name}${c.status !== "ACTIVE" ? " (inactive)" : ""}`;
+  const config: MasterConfig<EndUser> = {
+    path: "end-users",
+    title: "End User Master",
+    noun: "end user",
+    description: "Who finally uses the labelled product (the Master Card header \"End user\"), optionally under one customer, with the requirements that follow them.",
+    empty: "No end users yet.",
+    columns: [
+      { key: "code", header: "End User Code", cell: (e) => <span className="font-medium">{e.code}</span> },
+      { key: "name", header: "End User Name", cell: (e) => e.name },
+      { key: "customer", header: "Customer", cell: (e) => (e.customer ? `${e.customer.code} · ${e.customer.name}` : dash) },
+      { key: "industry", header: "Industry", hideOnMobile: true, cell: (e) => orDash(e.industry) },
+      { key: "req", header: "Requirements", hideOnMobile: true, cell: (e) => orDash(e.requirements) },
+    ],
+    fields: [
+      { key: "name", label: "End user name", required: true, wide: true },
+      { key: "customerId", label: "Customer", kind: "select", options, hint: "Leave empty for a general market" },
+      { key: "industry", label: "Industry", hint: "e.g. Food & beverage, Pharmaceutical" },
+      { key: "requirements", label: "Requirements", kind: "textarea", hint: "Regulations or label rules for this end user" },
       { key: "remarks", label: "Remarks", kind: "textarea" },
     ],
   };

@@ -198,6 +198,16 @@ try {
   for (const [code, name, shortName, packingNote] of CUSTOMERS) {
     await ensure(customers, code, () => post("/master-data/customers", { code, name, shortName, country: "Malaysia", packingNote }));
   }
+  const customerIds = await get<{ id: string; code: string }[]>("/master-data/customers");
+  const endUsers = await get<{ id: string; code: string }[]>("/master-data/end-users");
+  for (const [code, name, customer, industry] of [
+    ["FV-RETAIL", "Fresh Valley retail", "C-FV", "Food & beverage"],
+    ["HOSP", "Hospitals and clinics", "C-BP", "Pharmaceutical"],
+    ["KLC-CONS", "KL Cosmetics consumers", "C-KLC", "Cosmetics"],
+    ["ECOM-COURIER", "E-commerce couriers", "C-MLG", "Logistics"],
+  ] as [string, string, string, string][]) {
+    await ensure(endUsers, code, () => post("/master-data/end-users", { code, name, industry, customerId: customerIds.find((c) => c.code === customer)?.id ?? null }));
+  }
   const suppliers = await get<{ id: string; code: string }[]>("/master-data/suppliers");
   for (const [code, name, supplies, leadTimeDays] of [
     ["AD", "Avery Dennison", "Label stock", 21],

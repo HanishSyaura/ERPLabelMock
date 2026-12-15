@@ -1597,9 +1597,33 @@ model Customer {
   updatedAt     DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
   createdById   String?      @map("created_by") @db.Char(36)
   updatedById   String?      @map("updated_by") @db.Char(36)
+  endUsers      EndUser[]
 
   @@index([name])
   @@map("customers")
+}
+
+/// End User Master: who finally uses the labelled product (Master Card header
+/// "End user"), optionally under one customer.
+model EndUser {
+  id          String       @id @default(uuid()) @db.Char(36)
+  code        String       @unique @db.VarChar(20)
+  name        String       @db.VarChar(120)
+  customerId  String?      @map("customer_id") @db.Char(36)
+  /// e.g. Food & beverage, Pharmaceutical, Logistics.
+  industry    String?      @db.VarChar(60)
+  /// Requirements that follow the end user (regulations, label rules).
+  requirements String?     @db.VarChar(500)
+  remarks     String?      @db.VarChar(500)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String?      @map("created_by") @db.Char(36)
+  updatedById String?      @map("updated_by") @db.Char(36)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([customerId])
+  @@map("end_users")
 }
 
 /// Supplier Master: part suppliers, die / plate makers, IQC lots and returns to supplier.

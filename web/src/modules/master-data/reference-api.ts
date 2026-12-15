@@ -37,6 +37,14 @@ export interface Customer extends Base {
   packingNote: string | null;
   remarks: string | null;
 }
+export interface EndUser extends Base {
+  name: string;
+  customerId: string | null;
+  customer: { id: string; code: string; name: string } | null;
+  industry: string | null;
+  requirements: string | null;
+  remarks: string | null;
+}
 export interface Supplier extends Base {
   name: string;
   supplies: string | null;
@@ -62,13 +70,14 @@ export interface Warehouse extends Base {
   locations: StorageLocation[];
 }
 
-export type ReferencePath = "uoms" | "customers" | "suppliers" | "warehouses";
+export type ReferencePath = "uoms" | "customers" | "end-users" | "suppliers" | "warehouses";
 
 const useRef = <T,>(path: ReferencePath, p: { q?: string; status?: RecordStatus } = {}) =>
   useQuery({ queryKey: ["master-data", path, p], queryFn: () => api.get<T[]>(`/master-data/${path}${qs(p)}`), placeholderData: (prev) => prev });
 
 export const useUnitsOfMeasure = (p?: { q?: string; status?: RecordStatus }) => useRef<UnitOfMeasure>("uoms", p);
 export const useCustomers = (p?: { q?: string; status?: RecordStatus }) => useRef<Customer>("customers", p);
+export const useEndUsers = (p?: { q?: string; status?: RecordStatus }) => useRef<EndUser>("end-users", p);
 export const useSuppliers = (p?: { q?: string; status?: RecordStatus }) => useRef<Supplier>("suppliers", p);
 export const useWarehouses = (p?: { q?: string; status?: RecordStatus }) => useRef<Warehouse>("warehouses", p);
 

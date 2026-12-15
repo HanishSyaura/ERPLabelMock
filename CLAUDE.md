@@ -32,8 +32,9 @@ Run typecheck, test and build before declaring work done.
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
   Part Master, Part Group Master, Part Category Master, Die Cut Master,
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
-  Master, Inspection Template, Unit of Measure, Customer Master, Supplier
-  Master, Warehouse Master (2026-12-15, `masterdata/references.routes.ts`,
+  Master, Inspection Template, Unit of Measure, Customer Master, End User
+  Master, Supplier Master,
+  Warehouse Master (2026-12-15, `masterdata/references.routes.ts`,
   mounted at `/master-data`). Units are validated against the master with
   `checkUoms()` (defaults seeded by `db:seed`); Location Qty must name an
   active warehouse + location (`checkStorage()`); customer / supplier fields

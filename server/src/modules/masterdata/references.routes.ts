@@ -10,7 +10,7 @@ import { diff, recordAudit } from "../audit/audit.service";
 import { code, statusSchema, text, wholeNumber } from "./fields";
 
 /**
- * Supporting references (mounted at /master-data): Unit of Measure, Customer,
+ * Supporting references (mounted at /master-data): Unit of Measure, Customer, End User,
  * Supplier and Warehouse (+ storage locations). Dies stay in the Die Cut Master.
  * Every module picks from these lists (pickers); records already saved keep
  * the text they were saved with. Codes are immutable; rows are deactivated,
@@ -110,6 +110,33 @@ const MASTERS: MasterDef[] = [
       packingNote: text(500),
       remarks: text(500),
     }),
+  },
+  {
+    path: "end-users",
+    model: (db) => db.endUser,
+    label: "End user",
+    entity: "end_user",
+    audit: "END_USER",
+    manage: MANAGE_REFS,
+    search: ["code", "name", "industry"],
+    include: { customer: { select: { id: true, code: true, name: true } } },
+    create: z.object({
+      code: code(20, "end user code"),
+      name: z.string().trim().min(1, "Enter the name").max(120),
+      customerId: z.uuid({ message: "Choose a customer" }).optional().nullable(),
+      industry: text(60),
+      requirements: text(500),
+      remarks: text(500),
+    }),
+    check: async (tx, e, id) => {
+      if (!e.customerId) return;
+      const c = await tx.customer.findUnique({ where: { id: e.customerId as string } });
+      if (!c) throw errors.validation([{ path: "customerId", message: "Customer not found" }]);
+      // A new link must be to an active customer; an existing one may stay.
+      if (c.status !== "ACTIVE" && (!id || (await tx.endUser.findUnique({ where: { id } }))?.customerId !== c.id)) {
+        throw errors.validation([{ path: "customerId", message: `Customer ${c.code} is inactive` }]);
+      }
+    },
   },
   {
     path: "suppliers",

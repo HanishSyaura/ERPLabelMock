@@ -94,6 +94,7 @@ const refPages = () => import("@/modules/master-data/reference-pages");
 const UnitOfMeasurePage = lazyNamed(refPages, "UnitOfMeasurePage");
 const CustomerMasterPage = lazyNamed(refPages, "CustomerMasterPage");
 const SupplierMasterPage = lazyNamed(refPages, "SupplierMasterPage");
+const EndUserMasterPage = lazyNamed(refPages, "EndUserMasterPage");
 const WarehouseMasterPage = lazyNamed(refPages, "WarehouseMasterPage");
 
 /**
@@ -121,6 +122,7 @@ const PAGE_REGISTRY: Record<string, ComponentType> = {
   "unit-of-measure": UnitOfMeasurePage,
   "customer-master": CustomerMasterPage,
   "supplier-master": SupplierMasterPage,
+  "end-user-master": EndUserMasterPage,
   "warehouse-master": WarehouseMasterPage,
   machine: MachinePage,
   "machine-category": MachineCategoryPage,
