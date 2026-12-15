@@ -10,7 +10,8 @@ import { normQty } from "./bom.rules";
 import * as svc from "./bom.service";
 import { duplicateWarnings } from "./duplicates";
 import { fileView } from "./files.routes";
-import { UOM_CODES } from "./uom";
+import { uomCode } from "./uom";
+import { checkUoms } from "../masterdata/references.routes";
 
 const bomParam = z.object({ id: z.uuid() });
 const sonParam = z.object({ id: z.uuid(), sonId: z.uuid() });
@@ -24,7 +25,7 @@ const quantity = z
   .nullable()
   .transform((v) => (v === "" || v === undefined ? null : v))
   .refine((v) => v === null || (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 1e14), "Enter a quantity greater than 0");
-const uom = z.enum(UOM_CODES, { message: "Choose a unit" }).optional().nullable();
+const uom = uomCode.optional().nullable();
 const remarks = z.string().trim().max(500).optional().nullable();
 
 const createSchema = z.object({ fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, changeNote: note });
@@ -317,6 +318,7 @@ export function bomRoutes(deps: Deps) {
   r.post("/:id/son-codes", requirePermission("bom.son.add"), async (req, res) => {
     const { id } = params(req, bomParam);
     const input = body(req, addSchema);
+    await checkUoms(db, input.lines.map((l, i) => ({ path: `lines.${i}.uom`, uom: l.uom })));
     const result = await db.$transaction((tx) => svc.addSonCodes(tx, actor(req), id, input));
     res.status(201).json(ok(result));
   });
@@ -324,6 +326,7 @@ export function bomRoutes(deps: Deps) {
   r.patch("/:id/son-codes/:sonId", requirePermission("bom.son.edit"), async (req, res) => {
     const { id, sonId } = params(req, sonParam);
     const input = body(req, editSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     const result = await db.$transaction((tx) => svc.editSonCode(tx, actor(req), id, sonId, input));
     res.json(ok(result));
   });

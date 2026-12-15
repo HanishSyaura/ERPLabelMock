@@ -145,6 +145,11 @@ export const NAV_MODULES: NavModule[] = [
       { id: "inspection-template", label: "Inspection Template", group: "QC & Reason Codes", tab: "Inspection Template", path: "/master-data/inspection-template", permission: "qc.iqc.view", phase: 5, built: true, summary: "IQC / OQC checks: pass / fail and measurements with limits; IQC defaults per part category." },
       { id: "reason-code", label: "Reason Code", group: "QC & Reason Codes", tab: "Reason Code", path: "/master-data/reason-code", permission: "planning.mrs.view", phase: 3, built: true, summary: "Reasons for additional issue, material reject, scrap and machine stops." },
       { id: "colour-standard-master", label: "Colour Standard Master", group: "QC & Reason Codes", tab: "Colour Standards", path: "/master-data/colour-standard-master", permission: "qc.colour.view", phase: 5, built: true, summary: "Agreed colours: L*a*b* target, measurement conditions, substrate and ΔE2000 tolerance." },
+      { id: "unit-of-measure", label: "Unit of Measure", path: "/master-data/unit-of-measure", permission: "bom.view", phase: 2, built: true, summary: "Units used by parts, Component Codes, conversions and orders (pieces, rolls, m², kg…)." },
+      { id: "customer-master", label: "Customer Master", path: "/master-data/customer-master", permission: "bom.view", phase: 2, built: true, summary: "Customers: the Master Card customer code, the name on parts and shipping labels, packing requirements." },
+      { id: "end-user-master", label: "End User Master", path: "/master-data/end-user-master", permission: "bom.view", phase: 2, built: true, summary: "End users of the labelled products (Master Card header), optionally under a customer, with their label requirements." },
+      { id: "supplier-master", label: "Supplier Master", path: "/master-data/supplier-master", permission: "bom.view", phase: 2, built: true, summary: "Suppliers of label stock, inks and tooling, picked by Part Master, Die Cut Master and IQC receiving." },
+      { id: "warehouse-master", label: "Warehouse Master", path: "/master-data/warehouse-master", permission: "bom.view", phase: 3, built: true, summary: "Warehouses and storage locations used by Location Qty and the IQC store step." },
     ],
   },
   {

@@ -245,8 +245,10 @@ describe("Master Card sections and QPA", () => {
     expect(card.releaseProblems).toEqual([]);
     expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: "FG-QPA", nmiNo: "NMI-0001" });
 
+    // A code from the Customer master gives the product (and its labels) the customer's name.
+    await w.admin.post("/master-data/customers", { code: "C-FRESH", name: "Fresh Valley Sdn Bhd" }).expect(201);
     await w.planner.post(`/products/${id}/cards/${d.id}/release`).expect(200);
     const after = await t.db.product.findUniqueOrThrow({ where: { id } });
-    expect(after).toMatchObject({ customerName: "C-FRESH", customerPartNo: "FV-77" });
+    expect(after).toMatchObject({ customerName: "Fresh Valley Sdn Bhd", customerPartNo: "FV-77" });
   });
 });

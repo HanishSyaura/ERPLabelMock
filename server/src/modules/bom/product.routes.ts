@@ -11,7 +11,6 @@ import type { Actor } from "./bom.service";
 import { conversionQuery } from "./conversion";
 import { fileView } from "./files.routes";
 import * as svc from "./product.service";
-import { UOM_CODES } from "./uom";
 
 const text = (max: number) =>
   z

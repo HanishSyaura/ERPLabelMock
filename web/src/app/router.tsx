@@ -113,6 +113,12 @@ const colourPages = () => import("@/modules/master-data/colour-standard-pages");
 const ColourStandardListPage = lazyNamed(colourPages, "ColourStandardListPage");
 const ColourStandardDetailPage = lazyNamed(colourPages, "ColourStandardDetailPage");
 const ReasonCodePage = lazyNamed(() => import("@/modules/master-data/master-data-pages"), "ReasonCodePage");
+const refPages = () => import("@/modules/master-data/reference-pages");
+const UnitOfMeasurePage = lazyNamed(refPages, "UnitOfMeasurePage");
+const CustomerMasterPage = lazyNamed(refPages, "CustomerMasterPage");
+const SupplierMasterPage = lazyNamed(refPages, "SupplierMasterPage");
+const EndUserMasterPage = lazyNamed(refPages, "EndUserMasterPage");
+const WarehouseMasterPage = lazyNamed(refPages, "WarehouseMasterPage");
 
 /**
  * Page id -> component for built menu pages. Every other menu page renders
@@ -138,6 +144,11 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "oqc-check-in-out": OqcPage,
   "shipping-label": ShippingLabelPage,
   "reason-code": ReasonCodePage,
+  "unit-of-measure": UnitOfMeasurePage,
+  "customer-master": CustomerMasterPage,
+  "supplier-master": SupplierMasterPage,
+  "end-user-master": EndUserMasterPage,
+  "warehouse-master": WarehouseMasterPage,
   machine: MachinePage,
   "shift-calendar": ShiftCalendarPage,
   "machine-category": MachineCategoryPage,

@@ -105,6 +105,18 @@ Draft (a Released row may only become Superseded); `products` reject DELETE.
 
 Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
 
+## Supporting references (2026-12-15)
+
+| Table | Purpose |
+| --- | --- |
+| `units_of_measure` | Unit of Measure master (code, name, kind, decimals). Replaces the hard-coded unit list; the 12 former units are inserted by `db:seed` when missing. Parts, Son Codes, UOM conversions and PJOs must use a known unit; new records an active one. |
+| `customers` | Customer Master (code, name, short name, address, contact, payment terms, packing note). The Master Card customer code suggests from it; on release a matching code puts the customer's name on `products.customer_name`. |
+| `end_users` | End User Master (code, name, optional customer, industry, requirements). The Master Card "End user" field suggests from it (text kept on the card). New links need an active customer. |
+| `suppliers` | Supplier Master (code, name, supplies, contact, lead time). Part / die / IQC supplier fields keep their text (`supplier_name`) and suggest from it. |
+| `warehouses`, `storage_locations` (unique warehouse + code) | Warehouse Master. `part_locations` rows must name an active warehouse and location when added or moved; existing Location Qty values were backfilled into these tables by the migration. |
+
+Codes are immutable; rows are deactivated, never deleted. Text already stored on records (customer, supplier, warehouse codes) is copied, not linked, so history never changes.
+
 ## Part and die masters (2026-11-23)
 
 | Table | Purpose |

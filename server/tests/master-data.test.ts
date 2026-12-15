@@ -140,6 +140,11 @@ describe("Part Master TBS sections", () => {
 
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: 330 }, { uom: "M2", factor: 1 }] }).expect(422);
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: "330.5" }] }).expect(200);
+    // Location Qty names a warehouse / location from the Warehouse master.
+    expect((await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", qty: 1 }).expect(422)).body.issues[0].path).toBe("warehouseCode");
+    const wh = (await admin.post("/master-data/warehouses", { code: "WH1", name: "Main store" }).expect(201)).body.data;
+    expect((await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", qty: 1 }).expect(422)).body.issues[0].path).toBe("locationCode");
+    await admin.post(`/master-data/warehouses/${wh.id}/locations`, { code: "a-01" }).expect(201);
     const loc = (await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "wh1", locationCode: "a-01", lotNo: "L1", qty: 1200, doHoldQty: 200 }).expect(201)).body.data.id;
     await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", lotNo: "L1", qty: 1 }).expect(422);
     await admin.patch(`/materials/${p.id}/locations/${loc}`, { qty: 1100 }).expect(200);

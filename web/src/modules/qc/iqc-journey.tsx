@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
+import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspectionTemplates, type CheckResult, type Disposition, type InspectionDetail } from "./api";
 
 /**
@@ -142,7 +143,7 @@ export function IqcReceivingJourney() {
             <Field label="Lot / roll no." required>{(p) => <Input {...p} value={lot.lotRef} onChange={(e) => setLot((l) => ({ ...l, lotRef: e.target.value }))} />}</Field>
             <Field label={`Quantity${part ? ` (${part.uom})` : ""}`} required>{(p) => <Input {...p} inputMode="decimal" value={lot.qty} onChange={(e) => setLot((l) => ({ ...l, qty: e.target.value }))} />}</Field>
             <Field label="Delivery order / GRN">{(p) => <Input {...p} value={lot.deliveryRef} onChange={(e) => setLot((l) => ({ ...l, deliveryRef: e.target.value }))} />}</Field>
-            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <Input {...p} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} />}</Field>
+            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} /><SupplierNameOptions /></>}</Field>
             <Field label="Sample size" hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={lot.sampleSize} onChange={(e) => setLot((l) => ({ ...l, sampleSize: e.target.value }))} />}</Field>
             <Field label="Template" hint="Empty = the part category's default.">
               {(p) => (
@@ -264,8 +265,7 @@ export function IqcReceivingJourney() {
                 {accepted.toLocaleString()} {i.uom} of lot {i.lotRef} is released. Record where it is kept (Location Qty, keyed in by hand until the WMS integration).
               </p>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Warehouse code" required>{(p) => <Input {...p} value={loc.warehouseCode} onChange={(e) => setLoc((l) => ({ ...l, warehouseCode: e.target.value }))} />}</Field>
-                <Field label="Location code" required>{(p) => <Input {...p} value={loc.locationCode} onChange={(e) => setLoc((l) => ({ ...l, locationCode: e.target.value }))} />}</Field>
+                <StorageFields value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
                 <Field label="Shelf">{(p) => <Input {...p} value={loc.shelfLocation} onChange={(e) => setLoc((l) => ({ ...l, shelfLocation: e.target.value }))} />}</Field>
               </div>
             </>

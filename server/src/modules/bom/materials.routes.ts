@@ -12,7 +12,8 @@ import { diff, recordAudit } from "../audit/audit.service";
 import { code, dec, measure, statusSchema, text, wholeNumber } from "../masterdata/fields";
 import { fileView } from "./files.routes";
 import { createProduct, syncProductFromPart } from "./product.service";
-import { UOM_CODES, UOMS } from "./uom";
+import { uomCode } from "./uom";
+import { checkStorage, checkUoms } from "../masterdata/references.routes";
 
 /**
  * Part Master (table "materials", mounted at /materials): every item code –
@@ -81,7 +82,7 @@ const shippingShape = {
 const PART_TYPES = ["RAW_MATERIAL", "FINISHED_GOOD", "SEMI_FINISHED", "PACKAGING", "CONSUMABLE"] as const;
 const baseShape = {
   description: z.string().trim().min(1, "Enter the description").max(255),
-  uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
+  uom: uomCode,
   partType: z.enum(PART_TYPES).optional(),
   bomId: z.uuid({ message: "Choose the Artwork No. (Parent Code)" }).nullable().optional(),
   nmiNo: text(40),
@@ -184,8 +185,10 @@ export function materialRoutes(deps: Deps) {
     return new Map(users.map((u) => [u.id, u.fullName]));
   }
 
-  r.get("/uoms", requirePermission("bom.view"), (_req, res) => {
-    res.json(ok(UOMS));
+  /** Active units for pickers (the Unit of Measure master). */
+  r.get("/uoms", requirePermission("bom.view"), async (_req, res) => {
+    const rows = await db.unitOfMeasure.findMany({ where: { status: "ACTIVE" }, orderBy: [{ kind: "asc" }, { code: "asc" }] });
+    res.json(ok(rows.map((u) => ({ code: u.code, label: u.name, kind: u.kind, decimals: u.decimals }))));
   });
 
   r.get("/", requirePermission("bom.view"), async (req, res) => {
@@ -262,6 +265,7 @@ export function materialRoutes(deps: Deps) {
       if (await tx.material.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This part code already exists" }]);
       const partType = input.partType ?? "RAW_MATERIAL";
       if (input.bomId && partType !== "FINISHED_GOOD") throw errors.validation([{ path: "bomId", message: "Only finished-good parts have an Artwork No." }]);
+      await checkUoms(tx, [{ path: "uom", uom: input.uom }]);
       await checkClassification(tx, { categoryId: input.categoryId ?? null, groupId: input.groupId ?? null });
       await checkUnique(tx, null, input.nmiNo);
       await checkArtwork(tx, null, input.bomId);
@@ -289,6 +293,7 @@ export function materialRoutes(deps: Deps) {
       const { product, ...rest } = row;
       const before = plain(rest);
       const partType = input.partType ?? row.partType;
+      if (input.uom !== undefined) await checkUoms(tx, [{ path: "uom", uom: input.uom, previous: row.uom }]);
       if (product && input.partType && input.partType !== "FINISHED_GOOD") throw errors.validation([{ path: "partType", message: "This part has a Master Card; it stays a finished good" }]);
       if (input.bomId !== undefined && input.bomId !== row.bomId) {
         if (product) throw errors.validation([{ path: "bomId", message: "The Artwork No. can't change once the Master Card exists" }]);
@@ -350,7 +355,7 @@ export function materialRoutes(deps: Deps) {
         items: z
           .array(
             z.object({
-              uom: z.enum(UOM_CODES, { message: "Choose a unit" }),
+              uom: uomCode,
               factor: z.union([z.number(), z.string()]).refine((v) => /^\d{1,12}(\.\d{1,6})?$/.test(String(v).trim()) && Number(v) > 0, "Enter a factor greater than 0 (max 6 decimals)"),
               remark: text(120),
             }),
@@ -361,6 +366,7 @@ export function materialRoutes(deps: Deps) {
     await db.$transaction(async (tx) => {
       const part = await tx.material.findUnique({ where: { id }, include: { uomConversions: true } });
       if (!part) throw errors.notFound("Part");
+      await checkUoms(tx, items.map((it, i) => ({ path: `items.${i}.uom`, uom: it.uom, previous: part.uomConversions.find((c) => c.uom === it.uom)?.uom })));
       const seen = new Set<string>();
       items.forEach((it, i) => {
         if (it.uom === part.uom) throw errors.validation([{ path: `items.${i}.uom`, message: `${part.uom} is the part's own unit` }]);
@@ -400,6 +406,7 @@ export function materialRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       const p = await lockPart(tx, id);
       const l = { ...input, shelfLocation: input.shelfLocation ?? null, lotNo: input.lotNo ?? null };
+      await checkStorage(tx, l.warehouseCode, l.locationCode);
       await duplicate(tx, id, l);
       const created = await tx.partLocation.create({ data: { ...l, partId: id, qty: D(input.qty ?? 0), doHoldQty: D(input.doHoldQty ?? 0), updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_LOCATION_ADDED", entityType: "material", entityId: id, recordRef: p.code, next: { ...l, qty: q(input.qty ?? 0), doHoldQty: q(input.doHoldQty ?? 0) }, remarks: "Manual stock entry" });
@@ -416,6 +423,7 @@ export function materialRoutes(deps: Deps) {
       const before = await tx.partLocation.findUnique({ where: { id: locId } });
       if (!before || before.partId !== id) throw errors.notFound("Location");
       const next = { warehouseCode: input.warehouseCode ?? before.warehouseCode, locationCode: input.locationCode ?? before.locationCode, shelfLocation: input.shelfLocation !== undefined ? input.shelfLocation : before.shelfLocation, lotNo: input.lotNo !== undefined ? input.lotNo : before.lotNo };
+      if (next.warehouseCode !== before.warehouseCode || next.locationCode !== before.locationCode) await checkStorage(tx, next.warehouseCode, next.locationCode);
       await duplicate(tx, id, next, locId);
       const view = { ...before, qty: q(before.qty), doHoldQty: q(before.doHoldQty) };
       const change = diff(view as Record<string, unknown>, input as Record<string, unknown>);

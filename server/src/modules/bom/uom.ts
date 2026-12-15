@@ -1,21 +1,31 @@
+import { z } from "zod";
+
 /**
- * Units of measure available for materials and Component Codes. No single unit is
- * imposed: each material / Component Code line carries its own. Extend this list
- * when the factory confirms more units (open question D in the plan).
+ * Units of measure live in the Unit of Measure master (Master Data ›
+ * Unit of Measure, table `units_of_measure`). No single unit is imposed: each
+ * part / Component Code / order line carries its own. These defaults are inserted
+ * once by `db:seed` when missing (open question D in the plan); after that the
+ * factory maintains the list. Routes validate codes with `checkUoms()`.
  */
-export const UOMS = [
-  { code: "PCS", label: "Pieces" },
-  { code: "ROLL", label: "Rolls" },
-  { code: "M", label: "Metres" },
-  { code: "RM", label: "Running metres" },
-  { code: "M2", label: "Square metres" },
-  { code: "SHEET", label: "Sheets" },
-  { code: "KG", label: "Kilograms" },
-  { code: "G", label: "Grams" },
-  { code: "L", label: "Litres" },
-  { code: "SET", label: "Sets" },
-  { code: "BOX", label: "Boxes" },
-  { code: "CTN", label: "Cartons" },
+export const DEFAULT_UOMS = [
+  { code: "PCS", name: "Pieces", kind: "COUNT", decimals: 0 },
+  { code: "ROLL", name: "Rolls", kind: "PACK", decimals: 0 },
+  { code: "M", name: "Metres", kind: "LENGTH", decimals: 2 },
+  { code: "RM", name: "Running metres", kind: "LENGTH", decimals: 2 },
+  { code: "M2", name: "Square metres", kind: "AREA", decimals: 3 },
+  { code: "SHEET", name: "Sheets", kind: "COUNT", decimals: 0 },
+  { code: "KG", name: "Kilograms", kind: "WEIGHT", decimals: 3 },
+  { code: "G", name: "Grams", kind: "WEIGHT", decimals: 1 },
+  { code: "L", name: "Litres", kind: "VOLUME", decimals: 3 },
+  { code: "SET", name: "Sets", kind: "COUNT", decimals: 0 },
+  { code: "BOX", name: "Boxes", kind: "PACK", decimals: 0 },
+  { code: "CTN", name: "Cartons", kind: "PACK", decimals: 0 },
 ] as const;
 
-export const UOM_CODES = UOMS.map((u) => u.code) as [string, ...string[]];
+/** A unit code as typed (checked against the master in the route). */
+export const uomCode = z
+  .string({ message: "Choose a unit" })
+  .trim()
+  .min(1, "Choose a unit")
+  .max(10, "Choose a unit")
+  .transform((v) => v.toUpperCase());

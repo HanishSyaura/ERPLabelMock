@@ -25,9 +25,10 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useDieCuts } from "@/modules/master-data/api";
-import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { fileUrl, rev, type FileInfo } from "./api";
+import { categoriesFor, useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
+import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { ConversionPanel } from "./conversion-panel";
 import { MaterialNeedPanel } from "./material-need";
@@ -456,8 +457,12 @@ function DraftEditor({
                         disabled={!manage}
                       />
                     ) : (
+                      <>
+                      {f.list === "customer-codes" && <CustomerCodeOptions />}
+                      {f.list === "end-users" && <EndUserOptions />}
                       <Input
                         {...props}
+                        list={f.list}
                         inputMode={
                           f.kind === "text"
                             ? undefined
@@ -471,6 +476,7 @@ function DraftEditor({
                         }
                         disabled={!manage}
                       />
+                      </>
                     )
                   }
                 </Field>

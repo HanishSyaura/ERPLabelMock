@@ -542,11 +542,13 @@ export async function releaseCard(tx: Tx, a: Actor, productId: string, cardId: s
   // A sample revision already holds its colour revisions (frozen when the sample was made).
   await tx.masterCardRevision.update({ where: { id: card.id }, data: { status: "RELEASED", releasedAt: now, releasedById: a.user.id, ...(card.status === "DRAFT" ? { spec: frozenSpec(spec, colours) as Prisma.InputJsonValue } : {}) } });
   // The released card's header is the customer reference the shop floor and labels use.
+  // A customer code from the Customer master gives the customer's name.
+  const customer = spec.customerCode ? await tx.customer.findUnique({ where: { code: spec.customerCode.toUpperCase() } }) : null;
   await tx.product.update({
     where: { id: productId },
     data: {
       currentCardRevNo: card.revisionNo,
-      ...(spec.customerCode !== undefined ? { customerName: spec.customerCode } : {}),
+      ...(spec.customerCode !== undefined ? { customerName: customer?.name ?? spec.customerCode } : {}),
       ...(spec.customerPartCode !== undefined ? { customerPartNo: spec.customerPartCode } : {}),
       updatedById: a.user.id,
     },

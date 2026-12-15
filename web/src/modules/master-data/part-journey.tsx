@@ -8,6 +8,7 @@ import { Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/compon
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useUoms } from "@/modules/bom/api";
+import { SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCategories, usePartGroups, type PartType, type SpecKey } from "./api";
 
 /**
@@ -172,7 +173,7 @@ export function NewPartJourney() {
                 </>
               )}
             </Field>
-            <Field label="Supplier">{(p) => <Input {...p} value={f.supplierName} onChange={set("supplierName")} />}</Field>
+            <Field label="Supplier" hint="From the Supplier Master, or type a name">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={f.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
             <Field label="Supplier part no.">{(p) => <Input {...p} value={f.supplierPartNo} onChange={set("supplierPartNo")} />}</Field>
             <Field label="Specification" className="sm:col-span-2">{(p) => <Textarea {...p} rows={2} value={f.specification} onChange={set("specification")} />}</Field>
           </div>

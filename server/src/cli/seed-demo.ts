@@ -72,6 +72,15 @@ const SPEEDS: Record<string, [string, number, number, number][]> = {
 const speedOf = (machine: string, process: string) => SPEEDS[machine]?.find(([p]) => p === process);
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
+/** Demo customers: [code, name, short name, packing note]. Master Cards use the code. */
+const CUSTOMERS: [string, string, string, string][] = [
+  ["C-FV", "Fresh Valley Sdn Bhd", "Fresh Valley", "12 rolls per carton, cartons shrink-wrapped"],
+  ["C-BP", "Borneo Pharma Sdn Bhd", "Borneo Pharma", "Batch / expiry area left clear for overprint"],
+  ["C-KLC", "KL Cosmetics Sdn Bhd", "KL Cosmetics", ""],
+  ["C-MLG", "MyLogistics Sdn Bhd", "MyLogistics", "24 rolls per carton"],
+];
+const customerCode = (name: string) => CUSTOMERS.find((c) => c[1] === name)?.[0] ?? name;
+
 /** Find by code in a list endpoint, or create. */
 async function ensure<T extends { id: string; code?: string }>(list: T[], code: string, create: () => Promise<{ id: string }>): Promise<string> {
   return list.find((x) => x.code === code)?.id ?? (await create()).id;
@@ -250,6 +259,44 @@ try {
     routine[code] = await ensure(routines, code, () => post("/shopfloor/routines", { code, name, processIds: steps.map((s) => proc[s]) }));
   }
 
+  // Customers, suppliers, warehouses and locations (units come from db:seed).
+  const customers = await get<{ id: string; code: string }[]>("/master-data/customers");
+  for (const [code, name, shortName, packingNote] of CUSTOMERS) {
+    await ensure(customers, code, () => post("/master-data/customers", { code, name, shortName, country: "Malaysia", packingNote }));
+  }
+  const customerIds = await get<{ id: string; code: string }[]>("/master-data/customers");
+  const endUsers = await get<{ id: string; code: string }[]>("/master-data/end-users");
+  for (const [code, name, customer, industry] of [
+    ["FV-RETAIL", "Fresh Valley retail", "C-FV", "Food & beverage"],
+    ["HOSP", "Hospitals and clinics", "C-BP", "Pharmaceutical"],
+    ["KLC-CONS", "KL Cosmetics consumers", "C-KLC", "Cosmetics"],
+    ["ECOM-COURIER", "E-commerce couriers", "C-MLG", "Logistics"],
+  ] as [string, string, string, string][]) {
+    await ensure(endUsers, code, () => post("/master-data/end-users", { code, name, industry, customerId: customerIds.find((c) => c.code === customer)?.id ?? null }));
+  }
+  const suppliers = await get<{ id: string; code: string }[]>("/master-data/suppliers");
+  for (const [code, name, supplies, leadTimeDays] of [
+    ["AD", "Avery Dennison", "Label stock", 21],
+    ["UPM", "UPM Raflatac", "Label stock", 14],
+    ["RICOH", "Ricoh", "Thermal label stock", 14],
+    ["FLINT", "Flint Group", "UV flexo inks", 7],
+    ["ROTO", "Rotometrics", "Rotary dies", 10],
+    ["KB", "Kocher+Beck", "Flexible dies", 10],
+  ] as [string, string, string, number][]) {
+    await ensure(suppliers, code, () => post("/master-data/suppliers", { code, name, supplies, leadTimeDays }));
+  }
+  const warehouses = await get<{ id: string; code: string; locations: { code: string }[] }[]>("/master-data/warehouses");
+  for (const [code, name, kind, locs] of [
+    ["WH1", "Raw material store", "RAW_MATERIAL", ["A-01-01", "A-01-02", "A-02-01"]],
+    ["WH2", "Ink room", "RAW_MATERIAL", ["INK-01", "INK-02"]],
+    ["QA", "QC hold area", "QUARANTINE", ["HOLD-01"]],
+    ["FG", "Finished goods", "FINISHED_GOODS", ["FG-01", "FG-02"]],
+  ] as [string, string, string, string[]][]) {
+    const found = warehouses.find((w) => w.code === code);
+    const id = found?.id ?? (await post<{ id: string }>("/master-data/warehouses", { code, name, kind })).id;
+    for (const loc of locs) if (!found?.locations.some((l) => l.code === loc)) await post(`/master-data/warehouses/${id}/locations`, { code: loc });
+  }
+
   const dies = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   for (const d of [
     { code: "D-1001", description: "80 × 120 rounded, 3 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 80, labelHeightMm: 120, cornerRadiusMm: 3, across: 3, around: 2, gapAcrossMm: 3, gapAroundMm: 3.175, gearTeeth: 80, location: "Rack A-1", supplierName: "Rotometrics" },
@@ -377,7 +424,7 @@ try {
       const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
       const p = { id: fgPart.product.id };
       const card = await post<{ id: string }>(`/products/${p.id}/cards`);
-      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerName, customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
+      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerCode(customerName ?? ""), customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
       // The aloe tube card stays a draft (waiting for customer approval).
       if (f.key !== "aloe") await post(`/products/${p.id}/cards/${card.id}/release`);
       console.log(`  ${productCode} · ${f.desc}${f.key === "aloe" ? " (Master Card draft)" : ""}`);
@@ -509,7 +556,7 @@ try {
     const steps = card?.routine?.steps ?? [];
     const spec = {
       ...base,
-      customerCode: base.customerCode ?? pr.customerName ?? undefined,
+      customerCode: base.customerCode ?? (pr.customerName ? customerCode(pr.customerName) : undefined),
       customerPartCode: base.customerPartCode ?? pr.customerPartNo ?? undefined,
       endUser: e.endUser,
       ...e.afrf,

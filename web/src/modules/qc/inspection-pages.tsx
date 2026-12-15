@@ -11,6 +11,7 @@ import { formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
+import { SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
 import {
   DISPOSITION_LABEL,
   DISPOSITIONS,
@@ -205,7 +206,7 @@ function IqcCheckInDialog({ onClose }: { onClose: () => void }) {
         </Field>
         <Field label="Lot / roll no." required error={field("lotRef")}>{(p) => <Input {...p} value={form.lotRef} onChange={set("lotRef")} />}</Field>
         <Field label={`Quantity${part ? ` (${part.uom})` : ""}`} required error={field("qty")}>{(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} />}</Field>
-        <Field label="Supplier" error={field("supplierName")} hint="Defaults to the part's supplier.">{(p) => <Input {...p} value={form.supplierName} onChange={set("supplierName")} />}</Field>
+        <Field label="Supplier" error={field("supplierName")} hint="Defaults to the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
         <Field label="Delivery order / GRN" error={field("deliveryRef")}>{(p) => <Input {...p} value={form.deliveryRef} onChange={set("deliveryRef")} />}</Field>
         <Field label="Sample size" error={field("sampleSize")} hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={form.sampleSize} onChange={set("sampleSize")} />}</Field>
         <Field label="Template" error={field("templateId")} hint="Empty = the part category's default.">

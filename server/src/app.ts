@@ -28,6 +28,7 @@ import { sampleRoutes } from "./modules/sample/sample.routes";
 import { setupRoutes } from "./modules/shopfloor/setup.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
 import { partTaxonomyRoutes } from "./modules/masterdata/parts.routes";
+import { referenceRoutes } from "./modules/masterdata/references.routes";
 import { qcMasterRoutes } from "./modules/qc/masters.routes";
 import { qcRoutes } from "./modules/qc/qc.routes";
 import { dashboardRoutes } from "./modules/documents/dashboard.routes";
@@ -105,6 +106,7 @@ export function createApp(deps: Deps) {
     ["/die-cuts", dieCutRoutes(deps)],
     ["/print-tools", printToolRoutes(deps)],
     ["/colour-standards", colourStandardRoutes(deps)],
+    ["/master-data", referenceRoutes(deps)],
     ["/products", productRoutes(deps)],
     ["/approvals", approvalRoutes(deps)],
     ["/planning", planningMasterRoutes(deps)],
