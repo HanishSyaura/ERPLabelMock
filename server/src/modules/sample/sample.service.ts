@@ -6,7 +6,8 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import type { CardSpec } from "../bom/product.service";
-import { freezeForSample } from "../bom/product.service";
+import { createFatherCode } from "../bom/bom.service";
+import { createDraft, createProduct, freezeForSample, updateDraft } from "../bom/product.service";
 import { createSamplePjo, createWorkOrder, releaseWorkOrder, type Actor } from "../planning/orders.service";
 
 /**
@@ -139,7 +140,12 @@ export interface RoundInput {
   quantity: string | number;
   plannedDate: Date | null;
   note: string | null;
+  /** Colour variants printed on the sample card (one Job Order). Planned only. */
+  plannedVariants: number | null;
 }
+
+/** The request's customer in the Customer Master (active, by name or code), if there. */
+export const customerOf = (tx: Tx, name: string | null) => (name ? tx.customer.findFirst({ where: { status: "ACTIVE", OR: [{ name }, { code: name }] } }) : Promise.resolve(null));
 
 /**
  * A new round: the chosen card revision of the request's label (a draft is
@@ -161,8 +167,8 @@ export async function startRound(tx: Tx, a: Actor, requestId: string, input: Rou
   const pjo = await createSamplePjo(tx, a, card.id, { orderQty: input.quantity, uom: r.uom, requiredDate: r.requiredDate, priority: r.priority, customerRef: r.customerName, productRef: r.requestNo, remarks: `Sample ${ref}` }, now);
   const wo = await createWorkOrder(tx, a, { pjoId: pjo.id, quantity: input.quantity, plannedDate: input.plannedDate, remarks: `Sample ${ref}` }, now);
   await releaseWorkOrder(tx, a, wo.id, now);
-  const round = await tx.sampleRound.create({ data: { requestId, roundNo, cardRevisionId: card.id, pjoId: pjo.id, workOrderId: wo.id, quantity: D(input.quantity), uom: r.uom, note: input.note, startedAt: now, startedById: a.user.id } });
-  await audit(tx, a, r, "SAMPLE_ROUND_STARTED", { next: { round: roundNo, cardRevision: card.revisionNo, frozen: card.status === "DRAFT", pjoNo: pjo.pjoNo, woNo: wo.woNo, quantity: q(input.quantity), uom: r.uom }, remarks: input.note });
+  const round = await tx.sampleRound.create({ data: { requestId, roundNo, cardRevisionId: card.id, pjoId: pjo.id, workOrderId: wo.id, quantity: D(input.quantity), uom: r.uom, note: input.note, plannedVariants: input.plannedVariants, startedAt: now, startedById: a.user.id } });
+  await audit(tx, a, r, "SAMPLE_ROUND_STARTED", { next: { round: roundNo, cardRevision: card.revisionNo, frozen: card.status === "DRAFT", pjoNo: pjo.pjoNo, woNo: wo.woNo, quantity: q(input.quantity), uom: r.uom, ...(input.plannedVariants ? { plannedVariants: input.plannedVariants } : {}) }, remarks: input.note });
   return { round, pjo, wo };
 }
 
@@ -209,9 +215,19 @@ export async function received(tx: Tx, a: Actor, roundId: string, input: { recei
   await audit(tx, a, request, "SAMPLE_RECEIVED", { next: { round: round.roundNo, ...input } });
 }
 
+export const APPROVERS = ["CUSTOMER", "SALES_ON_BEHALF"] as const;
+
 export interface DecisionInput {
   decision: "APPROVED" | "REJECTED";
-  decidedBy: string;
+  /** Customer = decidedBy names the person there; sales = salesUserId decided with the customer's leave (authorityRef). */
+  approverType: (typeof APPROVERS)[number];
+  decidedBy: string | null;
+  salesUserId: string | null;
+  authorityRef: string | null;
+  /** Photo, signed sample card, e-mail … (uploads of this user). */
+  evidenceFileIds: string[];
+  /** Colour variant chosen (required to approve a round with variants). */
+  chosenVariant: string | null;
   decidedOn: string;
   reference: string | null;
   feedback: string | null;
@@ -229,6 +245,22 @@ export async function customerDecision(tx: Tx, a: Actor, roundId: string, input:
   notFuture(input.decidedOn, now, "decidedOn");
   if (input.decidedOn < dayKey(round.sentAt!)) throw errors.validation([{ path: "decidedOn", message: "The answer can't be earlier than the day it was sent" }]);
   if (input.decision === "REJECTED" && !input.feedback) throw errors.validation([{ path: "feedback", message: "Write what the customer wants changed" }]);
+  let decidedBy = input.decidedBy;
+  if (input.approverType === "SALES_ON_BEHALF") {
+    const sales = input.salesUserId ? await tx.user.findUnique({ where: { id: input.salesUserId } }) : null;
+    // Only a customer who lets sales decide (flag in the Customer Master).
+    const customer = await customerOf(tx, request.customerName);
+    if (!customer?.salesMayApproveSample) throw errors.validation([{ path: "approverType", message: customer ? `${customer.name} has not let sales confirm samples (Customer Master)` : `${request.customerName ?? "This customer"} is not in the Customer Master, so sales can't confirm for them` }]);
+    if (!sales || sales.status !== "ACTIVE") throw errors.validation([{ path: "salesUserId", message: "Choose the sales person who decided" }]);
+    decidedBy = sales.fullName;
+  } else if (!decidedBy) throw errors.validation([{ path: "decidedBy", message: "Enter who answered at the customer" }]);
+  const variants = await tx.sampleVariant.findMany({ where: { roundId: round.id } });
+  const chosen = input.chosenVariant ? variants.find((v) => v.code === input.chosenVariant!.trim().toUpperCase()) : undefined;
+  if (input.chosenVariant && !chosen) throw errors.validation([{ path: "chosenVariant", message: variants.length ? "Choose one of the variants of this round" : "This round has no colour variants" }]);
+  if (input.decision === "APPROVED" && variants.length && !chosen) throw errors.validation([{ path: "chosenVariant", message: "Choose the variant the customer approved" }]);
+  const evidence = [];
+  for (const [i, id] of input.evidenceFileIds.entries()) evidence.push(await claimFile(tx, a, id, `evidenceFileIds.${i}`, now));
+  for (const f of evidence) await tx.sampleFile.create({ data: { requestId: request.id, roundId: round.id, fileId: f.id, kind: "EVIDENCE", note: `Answer to round ${round.roundNo}`, createdAt: now, createdById: a.user.id } });
   const seen = new Set<string>();
   input.evaluation.forEach((e, i) => {
     if (seen.has(e.aspect)) throw errors.validation([{ path: `evaluation.${i}.aspect`, message: "This aspect is already judged" }]);
@@ -237,21 +269,26 @@ export async function customerDecision(tx: Tx, a: Actor, roundId: string, input:
   const approved = input.decision === "APPROVED";
   await tx.sampleRound.update({
     where: { id: round.id },
-    data: { status: input.decision, decidedBy: input.decidedBy, decidedOn: dateColumn(input.decidedOn), reference: input.reference, feedback: input.feedback, evaluation: input.evaluation as Prisma.InputJsonValue, recordedAt: now, recordedById: a.user.id, golden: approved },
+    data: {
+      status: input.decision, decidedBy, approverType: input.approverType, salesUserId: input.approverType === "SALES_ON_BEHALF" ? input.salesUserId : null, authorityRef: input.approverType === "SALES_ON_BEHALF" ? input.authorityRef : null, chosenVariant: chosen?.code ?? null,
+      decidedOn: dateColumn(input.decidedOn), reference: input.reference, feedback: input.feedback, evaluation: input.evaluation as Prisma.InputJsonValue, recordedAt: now, recordedById: a.user.id, golden: approved,
+    },
   });
   const recorded: string[] = [];
   if (approved) {
     await tx.sampleRequest.update({ where: { id: request.id }, data: { status: "APPROVED", closedAt: now, closedById: a.user.id, updatedById: a.user.id } });
-    recorded.push(...(await approvalsFromSample(tx, a, request, round, input, now)));
+    recorded.push(...(await approvalsFromSample(tx, a, request, round, { ...input, decidedBy: decidedBy! }, chosen ?? null, now)));
   }
-  await audit(tx, a, request, approved ? "SAMPLE_APPROVED" : "SAMPLE_REJECTED", { next: { round: round.roundNo, decidedBy: input.decidedBy, decidedOn: input.decidedOn, reference: input.reference, evaluation: input.evaluation, ...(recorded.length ? { customerApprovals: recorded } : {}) }, remarks: input.feedback });
+  await audit(tx, a, request, approved ? "SAMPLE_APPROVED" : "SAMPLE_REJECTED", { next: { round: round.roundNo, approverType: input.approverType, decidedBy, ...(input.approverType === "SALES_ON_BEHALF" ? { authorityRef: input.authorityRef } : {}), decidedOn: input.decidedOn, reference: input.reference, evaluation: input.evaluation, ...(chosen ? { chosenVariant: chosen.code } : {}), ...(evidence.length ? { evidence: evidence.map((f) => f.originalName) } : {}), ...(recorded.length ? { customerApprovals: recorded } : {}) }, remarks: input.feedback });
   return recorded;
 }
 
 /** Approved sample: its artwork and colour revisions are approved by the customer, if not already. */
-async function approvalsFromSample(tx: Tx, a: Actor, request: SampleRequest, round: SampleRound, input: DecisionInput, now: Date) {
+async function approvalsFromSample(tx: Tx, a: Actor, request: SampleRequest, round: SampleRound, input: DecisionInput & { decidedBy: string }, chosen: { code: string; readings: Prisma.JsonValue } | null, now: Date) {
   const card = await tx.masterCardRevision.findUniqueOrThrow({ where: { id: round.cardRevisionId }, include: { product: true } });
-  const colourRevs = [...new Set(((card.spec ?? {}) as CardSpec).colourSpec?.flatMap((c) => (c.standardRevisionId ? [c.standardRevisionId] : [])) ?? [])];
+  // A chosen colour variant: its measured colours are the approved targets (new standard revisions).
+  const adopted = chosen ? await adoptVariant(tx, a, roundRef(request, round), card, chosen, now) : new Map<string, string>();
+  const colourRevs = [...new Set(((card.spec ?? {}) as CardSpec).colourSpec?.flatMap((c) => (c.standardRevisionId ? [adopted.get(c.standardRevisionId) ?? c.standardRevisionId] : [])) ?? [])];
   const subjects = [{ kind: "PHYSICAL_PROOF" as const, artworkRevisionId: card.artworkRevisionId, colourRevisionId: null }, ...colourRevs.map((id) => ({ kind: "COLOUR" as const, artworkRevisionId: null, colourRevisionId: id }))];
   const done = await tx.customerApproval.findMany({ where: { productId: card.productId, status: "APPROVED", OR: [{ artworkRevisionId: card.artworkRevisionId }, ...(colourRevs.length ? [{ colourRevisionId: { in: colourRevs } }] : [])] }, select: { artworkRevisionId: true, colourRevisionId: true } });
   const out: string[] = [];
@@ -261,7 +298,7 @@ async function approvalsFromSample(tx: Tx, a: Actor, request: SampleRequest, rou
     await tx.customerApproval.create({
       data: {
         approvalNo, kind: s.kind, status: "APPROVED", productId: card.productId, artworkRevisionId: s.artworkRevisionId, colourRevisionId: s.colourRevisionId,
-        customerName: request.customerName ?? card.product.customerName ?? "Customer", sentAt: round.sentAt!, sentById: round.sentById!, sentNote: `Sample ${roundRef(request, round)}`,
+        customerName: request.customerName ?? card.product.customerName ?? "Customer", sentAt: round.sentAt!, sentById: round.sentById!, sentNote: `Sample ${roundRef(request, round)}${chosen ? ` variant ${chosen.code}` : ""}`,
         decidedBy: input.decidedBy, decidedOn: dateColumn(input.decidedOn), reference: input.reference ?? roundRef(request, round), decisionNote: input.feedback, recordedAt: now, recordedById: a.user.id,
       },
     });
@@ -300,4 +337,143 @@ export function stageOf(status: SampleRequest["status"], latest: { status: Sampl
     default:
       return "NEW_ROUND";
   }
+}
+
+// ---------------------------------------------------------------------------
+// Files from the customer and evidence of their answer
+// ---------------------------------------------------------------------------
+
+export const FILE_KINDS = ["CUSTOMER_ARTWORK", "CUSTOMER_SAMPLE", "EVIDENCE", "OTHER"] as const;
+
+/** An upload of this user becomes part of the sample (so others may see it). */
+async function claimFile(tx: Tx, a: Actor, fileId: string, path: string, now: Date) {
+  const f = await tx.storedFile.findUnique({ where: { id: fileId } });
+  if (!f) throw errors.validation([{ path, message: "Upload the file first" }]);
+  if (f.attachedAt) throw errors.validation([{ path, message: "This upload is already kept with another record. Upload the file again." }]);
+  if (f.uploadedById !== a.user.id) throw errors.forbidden("You can only use files you uploaded.");
+  await tx.storedFile.update({ where: { id: f.id }, data: { attachedAt: now } });
+  return f;
+}
+
+export interface FileInput {
+  fileId: string;
+  kind: (typeof FILE_KINDS)[number];
+  roundId: string | null;
+  note: string | null;
+}
+
+/** Keeps a file with the request (draft artwork, photo of the customer's sample) or with one of its rounds. */
+export async function addFile(tx: Tx, a: Actor, requestId: string, input: FileInput, now: Date) {
+  const r = await lockRequest(tx, requestId);
+  if (input.roundId) {
+    const round = await tx.sampleRound.findUnique({ where: { id: input.roundId } });
+    if (!round || round.requestId !== r.id) throw errors.validation([{ path: "roundId", message: "Choose a round of this request" }]);
+  }
+  const f = await claimFile(tx, a, input.fileId, "fileId", now);
+  const row = await tx.sampleFile.create({ data: { requestId: r.id, roundId: input.roundId, fileId: f.id, kind: input.kind, note: input.note, createdAt: now, createdById: a.user.id } });
+  await audit(tx, a, r, "SAMPLE_FILE_ADDED", { next: { kind: input.kind, file: f.originalName, sha256: f.sha256, round: input.roundId }, remarks: input.note });
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// A new label from the request (customer's artwork → Parent Code → part → card)
+// ---------------------------------------------------------------------------
+
+export interface SetupInput {
+  fileId: string;
+  labelDescription: string;
+  partCode: string;
+}
+
+/**
+ * For a new product: the artwork we will print becomes a Parent Code, the
+ * finished-good part gets it as Artwork No. (which creates the Master Card
+ * holder), a first draft is opened with the customer code when the customer
+ * is in the Customer Master, and the request points at the new label.
+ */
+export async function setupLabel(tx: Tx, a: Actor, requestId: string, input: SetupInput, now: Date) {
+  const r = await lockRequest(tx, requestId);
+  if (r.status !== "REQUESTED" && r.status !== "ACCEPTED") throw errors.rule("REQUEST_CLOSED", `${r.requestNo} is ${r.status.toLowerCase()}.`);
+  if (r.productId) throw errors.rule("REQUEST_HAS_LABEL", `${r.requestNo} already has its label.`);
+  const code = input.partCode.trim().toUpperCase();
+  if (await tx.material.findUnique({ where: { code } })) throw errors.validation([{ path: "partCode", message: "This part code already exists" }]);
+  const description = input.labelDescription.trim();
+  const bom = await createFatherCode(tx, a, { fileId: input.fileId, labelDescription: description, changeNote: `Sample ${r.requestNo}` }, now);
+  const part = await tx.material.create({ data: { code, description, uom: r.uom, partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured", createdById: a.user.id, updatedById: a.user.id } });
+  await recordAudit(tx, a.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: part.id, recordRef: code, next: { code, description, uom: r.uom, partType: "FINISHED_GOOD", fatherCode: bom.fatherCode, fromSample: r.requestNo } });
+  const product = await createProduct(tx, a, { productCode: code, name: description, uom: r.uom, bomId: bom.id, partId: part.id });
+  const card = await createDraft(tx, a, product.id);
+  const customer = await customerOf(tx, r.customerName);
+  if (customer) await updateDraft(tx, a, product.id, card.id, { spec: { customerCode: customer.code } as CardSpec, changeNote: `From sample request ${r.requestNo}` });
+  await tx.sampleRequest.update({ where: { id: r.id }, data: { productId: product.id, updatedById: a.user.id } });
+  await audit(tx, a, r, "SAMPLE_LABEL_SET_UP", { next: { partCode: code, fatherCode: bom.fatherCode, cardRevision: card.revisionNo, customerCode: customer?.code ?? null } });
+  return { productId: product.id, partCode: code, fatherCode: bom.fatherCode, cardId: card.id };
+}
+
+// ---------------------------------------------------------------------------
+// Colour variants (a sample card with several shades)
+// ---------------------------------------------------------------------------
+
+export interface VariantReading {
+  index: number;
+  labL: number;
+  labA: number;
+  labB: number;
+}
+export interface VariantInput {
+  code: string;
+  description: string | null;
+  readings: VariantReading[];
+}
+
+/** A variant printed on the round's sample, measured per colour of its card. Recorded before the customer answers. */
+export async function addVariant(tx: Tx, a: Actor, roundId: string, input: VariantInput, now: Date) {
+  const { round, request } = await lockRound(tx, roundId);
+  if (!(OPEN_ROUND as readonly string[]).includes(round.status)) throw errors.rule("ROUND_STATUS", `Round ${round.roundNo} is ${round.status.toLowerCase().replaceAll("_", " ")}: variants are recorded before the customer answers.`);
+  const code = input.code.trim().toUpperCase();
+  if (await tx.sampleVariant.findUnique({ where: { roundId_code: { roundId: round.id, code } } })) throw errors.validation([{ path: "code", message: `Variant ${code} is already recorded` }]);
+  const card = await tx.masterCardRevision.findUniqueOrThrow({ where: { id: round.cardRevisionId } });
+  const colours = ((card.spec ?? {}) as CardSpec).colourSpec ?? [];
+  if (!colours.length) throw errors.rule("CARD_NO_COLOURS", `Master Card Rev ${card.revisionNo} names no colours, so there is nothing to measure.`);
+  const seen = new Set<number>();
+  input.readings.forEach((x, i) => {
+    if (x.index >= colours.length) throw errors.validation([{ path: `readings.${i}.index`, message: "Choose a colour of the card" }]);
+    if (seen.has(x.index)) throw errors.validation([{ path: `readings.${i}.index`, message: "This colour is already measured" }]);
+    seen.add(x.index);
+  });
+  const v = await tx.sampleVariant.create({ data: { roundId: round.id, code, description: input.description, readings: input.readings as unknown as Prisma.InputJsonValue, createdAt: now, createdById: a.user.id } });
+  await audit(tx, a, request, "SAMPLE_VARIANT_ADDED", { next: { round: round.roundNo, code, readings: input.readings.map((x) => ({ colour: colours[x.index]!.name, l: x.labL, a: x.labA, b: x.labB })) }, remarks: input.description });
+  return v;
+}
+
+/**
+ * The chosen variant's measured colours become the targets: a new revision of
+ * each colour standard (conditions and tolerance from its current revision),
+ * unless the reading equals the current target. Returns the revision now
+ * approved for each standard of the card.
+ */
+async function adoptVariant(tx: Tx, a: Actor, ref: string, card: { spec: Prisma.JsonValue }, variant: { code: string; readings: Prisma.JsonValue }, now: Date) {
+  const colours = ((card.spec ?? {}) as CardSpec).colourSpec ?? [];
+  const adopted = new Map<string, string>(); // frozen revision id → revision approved
+  for (const x of (variant.readings ?? []) as unknown as VariantReading[]) {
+    const c = colours[x.index];
+    if (!c?.standardId || !c.standardRevisionId) continue;
+    await tx.$queryRaw`SELECT id FROM colour_standards WHERE id = ${c.standardId} FOR UPDATE`;
+    const s = await tx.colourStandard.findUniqueOrThrow({ where: { id: c.standardId } });
+    if (s.status !== "ACTIVE") throw errors.rule("COLOUR_STANDARD_RETIRED", `${s.code} is retired. Reactivate it before the chosen variant can become its target.`);
+    const current = await tx.colourStandardRevision.findUniqueOrThrow({ where: { standardId_revisionNo: { standardId: s.id, revisionNo: s.currentRevNo } } });
+    if (D(current.labL).eq(x.labL) && D(current.labA).eq(x.labA) && D(current.labB).eq(x.labB)) {
+      adopted.set(c.standardRevisionId, current.id);
+      continue;
+    }
+    const { id: _id, createdAt: _c, createdById: _b, revisionNo: _r, changeNote: _n, targetSource: _t, ...keep } = current;
+    const revisionNo = s.currentRevNo + 1;
+    const rev = await tx.colourStandardRevision.create({
+      data: { ...keep, labL: D(x.labL), labA: D(x.labA), labB: D(x.labB), revisionNo, targetSource: `Sample ${ref} variant ${variant.code}`.slice(0, 160), changeNote: `Customer chose variant ${variant.code} of sample ${ref}`.slice(0, 500), createdAt: now, createdById: a.user.id },
+    });
+    await tx.colourStandard.update({ where: { id: s.id }, data: { currentRevNo: revisionNo, updatedById: a.user.id } });
+    await recordAudit(tx, a.ctx, { module: "masterdata", action: "COLOUR_STANDARD_REVISED", entityType: "colour_standard", entityId: s.id, recordRef: s.code, previous: { revisionNo: s.currentRevNo, labL: Number(current.labL), labA: Number(current.labA), labB: Number(current.labB) }, next: { revisionNo, labL: x.labL, labA: x.labA, labB: x.labB }, remarks: `Customer chose variant ${variant.code} of sample ${ref}` });
+    adopted.set(c.standardRevisionId, rev.id);
+  }
+  return adopted;
 }

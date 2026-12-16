@@ -13,20 +13,20 @@ import { code, dec, measure, statusSchema, text, wholeNumber } from "../masterda
 import { fileView } from "./files.routes";
 import { createProduct, syncProductFromPart } from "./product.service";
 import { uomCode } from "./uom";
-import { checkStorage, checkUoms } from "../masterdata/references.routes";
+import { checkUoms } from "../masterdata/references.routes";
 
 /**
  * Part Master (table "materials", mounted at /materials): every item code –
  * raw materials, packaging, and finished labels. A finished-good part's
  * Artwork No. is its Parent Code (one each); giving it one creates the record
  * that holds its Master Card revisions. Sections follow TBS: General,
- * Engineering, Shipping, UOM Conversion, Others, Location Qty.
+ * Engineering, Shipping, UOM Conversion, Others.
  *
  * - Revision No. rises (with Date Revised) when the description,
  *   specification, unit or engineering / technical data change.
  * - Obsolete = deactivated: it can't be used for new Component Codes or IQC.
- * - Stock (Location Qty, reorder, DO hold) is keyed in by hand until the WMS
- *   integration; nothing in this system moves it.
+ * - Stock (quantities per location, reorder, DO hold) is kept in the WMS, not
+ *   here (user request 2026-12-16). Old rows stay in the database, unused.
  * - Require IQC: an issue of this part needs a lot that passed IQC.
  */
 const amount = z
@@ -69,9 +69,6 @@ const engineeringShape = {
   tariffCode: text(30),
 };
 const shippingShape = {
-  reorderLevel: amount,
-  reorderQty: amount,
-  maxQty: amount,
   leadTimeDays: wholeNumber(0, 3650, "the lead time in days"),
   overReceivePct: pct,
   customCode: text(30),
@@ -111,7 +108,7 @@ const listSchema = z.object({
 
 /** Changes to these raise the part's Revision No. */
 const REVISION_KEYS = ["description", "specification", "uom", ...Object.keys(specShape), ...Object.keys(engineeringShape)];
-const DECIMALS = ["widthMm", "lengthM", "thicknessMicron", "gsm", "coreIdMm", "pcsPerRoll", "packQty", "measureHMm", "measureWMm", "measureLMm", "decisionCost", "reorderLevel", "reorderQty", "maxQty", "overReceivePct"] as const;
+const DECIMALS = ["widthMm", "lengthM", "thicknessMicron", "gsm", "coreIdMm", "pcsPerRoll", "packQty", "measureHMm", "measureWMm", "measureLMm", "decisionCost", "overReceivePct"] as const;
 
 const PART_INCLUDE = {
   category: { select: { id: true, code: true, name: true, kind: true, status: true } },
@@ -130,7 +127,8 @@ function plain<T extends Record<string, unknown>>(m: T) {
   return out;
 }
 const partView = (m: PartRow, names: Map<string, string> = new Map()) => {
-  const { image, ...rest } = m;
+  // Stock columns (reorder level / qty, max qty) belong to the WMS: not shown.
+  const { image, reorderLevel: _rl, reorderQty: _rq, maxQty: _mq, ...rest } = m;
   return {
     ...plain(rest),
     image: image ? fileView(image) : null,
@@ -205,18 +203,16 @@ export function materialRoutes(deps: Deps) {
     };
     const [total, rows] = await Promise.all([
       db.material.count({ where }),
-      db.material.findMany({ where, orderBy: { [field]: dir }, skip: (q0.page - 1) * q0.pageSize, take: q0.pageSize, include: { ...PART_INCLUDE, locations: { select: { qty: true, doHoldQty: true } } } }),
+      db.material.findMany({ where, orderBy: { [field]: dir }, skip: (q0.page - 1) * q0.pageSize, take: q0.pageSize, include: PART_INCLUDE }),
     ]);
     const usage = await db.bomSonCode.groupBy({ by: ["materialId"], where: { materialId: { in: rows.map((m) => m.id) }, status: "ACTIVE" }, _count: { _all: true } });
     const usedBy = new Map(usage.map((u) => [u.materialId, u._count._all]));
     const who = await names(rows.flatMap((m) => [m.updatedById, m.obsoleteById]));
     res.json(
       ok(
-        rows.map(({ locations, ...m }) => ({
+        rows.map((m) => ({
           ...partView(m, who),
           activeSonCodes: usedBy.get(m.id) ?? 0,
-          stockQty: q(locations.reduce((s, l) => s.plus(D(l.qty)), D(0))),
-          holdQty: q(locations.reduce((s, l) => s.plus(D(l.doHoldQty)), D(0))),
         })),
         pageMeta(q0.page, q0.pageSize, total),
       ),
@@ -241,18 +237,17 @@ export function materialRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const m = await db.material.findUnique({
       where: { id },
-      include: { ...PART_INCLUDE, uomConversions: { orderBy: { uom: "asc" } }, locations: { orderBy: [{ warehouseCode: "asc" }, { locationCode: "asc" }] } },
+      include: { ...PART_INCLUDE, uomConversions: { orderBy: { uom: "asc" } } },
     });
     if (!m) throw errors.notFound("Part");
-    const { uomConversions, locations, ...rest } = m;
-    const who = await names([m.updatedById, m.obsoleteById, ...locations.map((l) => l.updatedById)]);
+    const { uomConversions, ...rest } = m;
+    const who = await names([m.updatedById, m.obsoleteById]);
     const sonCodes = await db.bomSonCode.count({ where: { materialId: id, status: "ACTIVE" } });
     res.json(
       ok({
         ...partView(rest, who),
         activeSonCodes: sonCodes,
         uomConversions: uomConversions.map((c) => ({ id: c.id, uom: c.uom, factor: D(c.factor).toString(), remark: c.remark })),
-        locations: locations.map((l) => ({ id: l.id, warehouseCode: l.warehouseCode, locationCode: l.locationCode, shelfLocation: l.shelfLocation, lotNo: l.lotNo, doHoldQty: q(l.doHoldQty), qty: q(l.qty), updatedAt: l.updatedAt, updatedBy: who.get(l.updatedById) ?? null })),
       }),
     );
   });
@@ -379,76 +374,6 @@ export function materialRoutes(deps: Deps) {
       await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_UOM_CONVERSIONS_SET", entityType: "material", entityId: id, recordRef: part.code, previous: { conversions: prev }, next: { conversions: items.map((it) => `1 ${it.uom} = ${D(it.factor).toString()} ${part.uom}`) } });
     });
     res.json(ok({ saved: true }));
-  });
-
-  // ----- Location Qty (manual until the WMS integration) -------------------------------
-  const locationSchema = z.object({
-    warehouseCode: code(20, "warehouse code"),
-    locationCode: code(30, "location code"),
-    shelfLocation: text(30),
-    lotNo: text(60),
-    doHoldQty: amount,
-    qty: amount,
-  });
-  const lockPart = async (tx: Tx, id: string) => {
-    const p = await tx.material.findUnique({ where: { id } });
-    if (!p) throw errors.notFound("Part");
-    return p;
-  };
-  const duplicate = async (tx: Tx, partId: string, l: { warehouseCode: string; locationCode: string; shelfLocation: string | null; lotNo: string | null }, except?: string) => {
-    const same = await tx.partLocation.findFirst({ where: { partId, warehouseCode: l.warehouseCode, locationCode: l.locationCode, shelfLocation: l.shelfLocation, lotNo: l.lotNo, ...(except ? { id: { not: except } } : {}) } });
-    if (same) throw errors.validation([{ path: "locationCode", message: "This warehouse / location / shelf / lot is already listed; edit that row" }]);
-  };
-  r.post("/:id/locations", requirePermission("bom.material.manage"), async (req, res) => {
-    const user = requireUser(req);
-    const { id } = params(req, idParam);
-    const input = body(req, locationSchema);
-    const row = await db.$transaction(async (tx) => {
-      const p = await lockPart(tx, id);
-      const l = { ...input, shelfLocation: input.shelfLocation ?? null, lotNo: input.lotNo ?? null };
-      await checkStorage(tx, l.warehouseCode, l.locationCode);
-      await duplicate(tx, id, l);
-      const created = await tx.partLocation.create({ data: { ...l, partId: id, qty: D(input.qty ?? 0), doHoldQty: D(input.doHoldQty ?? 0), updatedById: user.id } });
-      await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_LOCATION_ADDED", entityType: "material", entityId: id, recordRef: p.code, next: { ...l, qty: q(input.qty ?? 0), doHoldQty: q(input.doHoldQty ?? 0) }, remarks: "Manual stock entry" });
-      return created;
-    });
-    res.status(201).json(ok({ id: row.id }));
-  });
-  r.patch("/:id/locations/:locId", requirePermission("bom.material.manage"), async (req, res) => {
-    const user = requireUser(req);
-    const { id, locId } = params(req, z.object({ id: z.uuid(), locId: z.uuid() }));
-    const input = body(req, locationSchema.partial());
-    await db.$transaction(async (tx) => {
-      const p = await lockPart(tx, id);
-      const before = await tx.partLocation.findUnique({ where: { id: locId } });
-      if (!before || before.partId !== id) throw errors.notFound("Location");
-      const next = { warehouseCode: input.warehouseCode ?? before.warehouseCode, locationCode: input.locationCode ?? before.locationCode, shelfLocation: input.shelfLocation !== undefined ? input.shelfLocation : before.shelfLocation, lotNo: input.lotNo !== undefined ? input.lotNo : before.lotNo };
-      if (next.warehouseCode !== before.warehouseCode || next.locationCode !== before.locationCode) await checkStorage(tx, next.warehouseCode, next.locationCode);
-      await duplicate(tx, id, next, locId);
-      const view = { ...before, qty: q(before.qty), doHoldQty: q(before.doHoldQty) };
-      const change = diff(view as Record<string, unknown>, input as Record<string, unknown>);
-      if (!change.changed) return;
-      await tx.partLocation.update({
-        where: { id: locId },
-        data: { ...next, ...(input.qty !== undefined ? { qty: D(input.qty ?? 0) } : {}), ...(input.doHoldQty !== undefined ? { doHoldQty: D(input.doHoldQty ?? 0) } : {}), updatedById: user.id },
-      });
-      await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_LOCATION_UPDATED", entityType: "material", entityId: id, recordRef: p.code, previous: change.previous, next: change.next, remarks: "Manual stock entry" });
-    });
-    res.json(ok({ saved: true }));
-  });
-  r.delete("/:id/locations/:locId", requirePermission("bom.material.manage"), async (req, res) => {
-    const { id, locId } = params(req, z.object({ id: z.uuid(), locId: z.uuid() }));
-    await db.$transaction(async (tx) => {
-      const p = await lockPart(tx, id);
-      const before = await tx.partLocation.findUnique({ where: { id: locId } });
-      if (!before || before.partId !== id) throw errors.notFound("Location");
-      await tx.partLocation.delete({ where: { id: locId } });
-      await recordAudit(tx, req.ctx, {
-        module: "masterdata", action: "PART_LOCATION_REMOVED", entityType: "material", entityId: id, recordRef: p.code,
-        previous: { warehouseCode: before.warehouseCode, locationCode: before.locationCode, shelfLocation: before.shelfLocation, lotNo: before.lotNo, qty: q(before.qty), doHoldQty: q(before.doHoldQty) },
-      });
-    });
-    res.json(ok({ removed: true }));
   });
 
   return r;

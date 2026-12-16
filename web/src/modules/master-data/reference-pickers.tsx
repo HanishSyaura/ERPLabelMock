@@ -1,6 +1,5 @@
 import type { ComponentProps } from "react";
-import { Field, Select } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { Select } from "@/components/ui";
 import { useUoms } from "@/modules/bom/api";
 import { useCustomers, useEndUsers, useSuppliers, useWarehouses } from "./reference-api";
 
@@ -8,7 +7,7 @@ import { useCustomers, useEndUsers, useSuppliers, useWarehouses } from "./refere
  * Pickers fed by the supporting references. Customer / supplier fields keep
  * free text (old records, one-off names) and suggest from the master through a
  * <datalist>; warehouse and location are chosen from the Warehouse master,
- * which the server enforces for Location Qty.
+ * for die, print tool, ink and roll locations.
  */
 
 export const CUSTOMER_CODES_LIST = "customer-codes";
@@ -83,65 +82,6 @@ export function SupplierNameOptions() {
         <option key={s.id} value={s.name}>{s.code}</option>
       ))}
     </datalist>
-  );
-}
-
-interface StorageValue {
-  warehouseCode: string;
-  locationCode: string;
-}
-
-/**
- * Warehouse + location selects (active entries; the current value stays
- * selectable when it has since been deactivated). `large` = handheld size.
- */
-export function StorageFields({
-  value,
-  onChange,
-  errors = {},
-  large,
-}: {
-  value: StorageValue;
-  onChange: (v: StorageValue) => void;
-  errors?: { warehouseCode?: string; locationCode?: string };
-  large?: boolean;
-}) {
-  const warehouses = useWarehouses();
-  const list = (warehouses.data ?? []).filter((w) => w.status === "ACTIVE" || w.code === value.warehouseCode);
-  const wh = list.find((w) => w.code === value.warehouseCode);
-  const locations = (wh?.locations ?? []).filter((l) => l.status === "ACTIVE" || l.code === value.locationCode);
-  const cls = large ? "h-14 rounded-xl text-lg" : undefined;
-  const none = warehouses.isSuccess && !list.length;
-  return (
-    <>
-      <Field label="Warehouse" required error={errors.warehouseCode ?? (none ? "No warehouses yet – add them in Master Data › Warehouse Master" : undefined)}>
-        {(p) => (
-          <Select {...p} className={cls} value={value.warehouseCode} onChange={(e) => onChange({ warehouseCode: e.target.value, locationCode: "" })}>
-            <option value="">{warehouses.isPending ? "Loading…" : "Choose a warehouse"}</option>
-            {list.map((w) => (
-              <option key={w.id} value={w.code}>
-                {w.code} · {w.name}
-                {w.status !== "ACTIVE" ? " (inactive)" : ""}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
-      <Field label="Location" required error={errors.locationCode ?? (wh && !locations.length ? `${wh.code} has no locations yet` : undefined)}>
-        {(p) => (
-          <Select {...p} className={cn(cls)} value={value.locationCode} disabled={!wh} onChange={(e) => onChange({ ...value, locationCode: e.target.value })}>
-            <option value="">{wh ? "Choose a location" : "Choose the warehouse first"}</option>
-            {locations.map((l) => (
-              <option key={l.id} value={l.code}>
-                {l.code}
-                {l.description ? ` · ${l.description}` : ""}
-                {l.status !== "ACTIVE" ? " (inactive)" : ""}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
-    </>
   );
 }
 

@@ -14,6 +14,8 @@ import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
+import { compareColour } from "../masterdata/colour";
+import type { CardSpec } from "../bom/product.service";
 import * as svc from "./sample.service";
 
 /** Sample requests and their rounds (mounted at /samples). Rules: sample.service.ts. */
@@ -40,12 +42,14 @@ export function sampleRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
   const VIEW = requirePermission("sample.view");
+  const SETUP = [requirePermission("sample.manage"), requirePermission("bom.create"), requirePermission("bom.material.manage")];
   const MANAGE = requirePermission("sample.manage");
   const APPROVE = requirePermission("sample.approve");
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
 
   const roundInclude = {
-    cardRevision: { select: { id: true, revisionNo: true, status: true } },
+    cardRevision: { select: { id: true, revisionNo: true, status: true, spec: true } },
+    variants: { orderBy: { code: "asc" } },
     pjo: { select: { id: true, pjoNo: true, status: true } },
     workOrder: { select: { id: true, woNo: true, status: true, processes: { orderBy: { seq: "asc" }, select: { seq: true, goodQty: true, rejectQty: true, status: true, process: { select: { name: true } } } } } },
   } satisfies Prisma.SampleRoundInclude;
@@ -102,9 +106,15 @@ export function sampleRoutes(deps: Deps) {
     res.json(ok(rows.map(head), pageMeta(f.page, f.pageSize, total)));
   });
 
+  /** Who may confirm a sample for the customer: active users allowed to record sample answers. */
+  r.get("/people", VIEW, async (_req, res) => {
+    const rows = await db.user.findMany({ where: { status: "ACTIVE", roles: { some: { role: { permissions: { some: { permissionKey: "sample.manage" } } } } } }, orderBy: { fullName: "asc" }, select: { id: true, fullName: true } });
+    res.json(ok(rows));
+  });
+
   r.get("/:id", VIEW, async (req, res) => {
     const { id } = params(req, idParam);
-    const x = await db.sampleRequest.findUnique({ where: { id }, include: { ...listInclude, rounds: { orderBy: { roundNo: "desc" }, include: roundInclude } } });
+    const x = await db.sampleRequest.findUnique({ where: { id }, include: { ...listInclude, rounds: { orderBy: { roundNo: "desc" }, include: roundInclude }, files: { orderBy: { createdAt: "asc" }, include: { file: true } } } });
     if (!x) throw errors.notFound("Sample request");
     const woIds = x.rounds.map((o) => o.workOrderId);
     const [inspections, inProcess, cards] = await Promise.all([
@@ -112,11 +122,35 @@ export function sampleRoutes(deps: Deps) {
       db.processInspection.findMany({ where: { workOrderId: { in: woIds } }, orderBy: { inspectedAt: "asc" }, select: { id: true, inspNo: true, kind: true, result: true, workOrderId: true } }),
       x.productId ? db.masterCardRevision.findMany({ where: { productId: x.productId, status: { in: ["DRAFT", "SAMPLE", "RELEASED"] } }, orderBy: { revisionNo: "desc" }, select: { id: true, revisionNo: true, status: true } }) : [],
     ]);
-    const names = await userNames(db, [x.createdById, x.decidedById, x.closedById, ...x.rounds.flatMap((o) => [o.startedById, o.internalById, o.sentById, o.recordedById])]);
+    const names = await userNames(db, [x.createdById, x.decidedById, x.closedById, ...x.rounds.flatMap((o) => [o.startedById, o.internalById, o.sentById, o.recordedById, o.salesUserId]), ...x.files.map((f) => f.createdById)]);
+    // Variants are judged against the colour standard revisions frozen on the round's card.
+    const revIds = x.rounds.flatMap((o) => ((o.cardRevision.spec ?? {}) as CardSpec).colourSpec?.flatMap((c) => (c.standardRevisionId ? [c.standardRevisionId] : [])) ?? []);
+    const revs = new Map((revIds.length ? await db.colourStandardRevision.findMany({ where: { id: { in: revIds } }, include: { standard: { select: { code: true } } } }) : []).map((v) => [v.id, v]));
+    const variantView = (o: (typeof x.rounds)[number]) => {
+      const colours = ((o.cardRevision.spec ?? {}) as CardSpec).colourSpec ?? [];
+      return o.variants.map((v) => ({
+        code: v.code,
+        description: v.description,
+        chosen: o.chosenVariant === v.code,
+        readings: ((v.readings ?? []) as unknown as svc.VariantReading[]).map((m) => {
+          const c = colours[m.index];
+          const std = c?.standardRevisionId ? revs.get(c.standardRevisionId) : undefined;
+          return {
+            index: m.index, colour: c?.name ?? null, labL: m.labL, labA: m.labA, labB: m.labB,
+            standard: std ? { code: std.standard.code, revisionNo: std.revisionNo } : null,
+            compare: std ? compareColour({ l: Number(std.labL), a: Number(std.labA), b: Number(std.labB) }, { l: m.labL, a: m.labA, b: m.labB }, std.tolerance === null ? null : Number(std.tolerance)) : null,
+          };
+        }),
+      }));
+    };
+    const fileView = (f: (typeof x.files)[number]) => ({ id: f.id, fileId: f.fileId, kind: f.kind, roundId: f.roundId, note: f.note, name: f.file.originalName, previewKind: f.file.previewKind, hasThumbnail: !!f.file.thumbnailKey, createdAt: f.createdAt, createdBy: who(f.createdById) });
     const who = (id: string | null) => (id ? (names.get(id) ?? null) : null);
+    const customer = await svc.customerOf(db, x.customerName);
     res.json(ok({
       ...head(x),
       requirements: x.requirements,
+      customer: customer ? { id: customer.id, code: customer.code, name: customer.name, salesMayApproveSample: customer.salesMayApproveSample } : null,
+      files: x.files.filter((f) => !f.roundId).map(fileView),
       createdBy: who(x.createdById),
       decidedAt: x.decidedAt,
       decidedBy: who(x.decidedById),
@@ -131,7 +165,10 @@ export function sampleRoutes(deps: Deps) {
         roundNo: o.roundNo,
         status: o.status,
         golden: o.golden,
-        card: o.cardRevision,
+        card: { id: o.cardRevision.id, revisionNo: o.cardRevision.revisionNo, status: o.cardRevision.status, colours: (((o.cardRevision.spec ?? {}) as CardSpec).colourSpec ?? []).map((c, index) => ({ index, name: c.name })) },
+        plannedVariants: o.plannedVariants,
+        variants: variantView(o),
+        files: x.files.filter((f) => f.roundId === o.id).map(fileView),
         pjo: o.pjo,
         workOrder: { id: o.workOrder.id, woNo: o.workOrder.woNo, status: o.workOrder.status, steps: o.workOrder.processes.map((p) => ({ seq: p.seq, process: p.process.name, status: p.status, goodQty: q(p.goodQty), rejectQty: q(p.rejectQty) })) },
         quantity: q(o.quantity),
@@ -144,7 +181,7 @@ export function sampleRoutes(deps: Deps) {
         processInspections: inProcess.filter((i) => i.workOrderId === o.workOrderId).map(({ workOrderId: _w, ...i }) => i),
         internal: o.internalAt ? { at: o.internalAt, by: who(o.internalById), note: o.internalNote, passed: o.status !== "INTERNAL_FAILED" } : null,
         sent: o.sentAt ? { at: o.sentAt, by: who(o.sentById), quantity: q(o.sentQty!), via: o.sentVia, trackingNo: o.trackingNo, note: o.sentNote, receivedOn: o.receivedOn ? dateColumnKey(o.receivedOn) : null, receivedBy: o.receivedBy } : null,
-        answer: o.recordedAt ? { decision: o.status, decidedBy: o.decidedBy, decidedOn: o.decidedOn ? dateColumnKey(o.decidedOn) : null, reference: o.reference, feedback: o.feedback, evaluation: o.evaluation, recordedBy: who(o.recordedById), recordedAt: o.recordedAt } : null,
+        answer: o.recordedAt ? { decision: o.status, approverType: o.approverType ?? "CUSTOMER", salesUser: who(o.salesUserId), authorityRef: o.authorityRef, chosenVariant: o.chosenVariant, decidedBy: o.decidedBy, decidedOn: o.decidedOn ? dateColumnKey(o.decidedOn) : null, reference: o.reference, feedback: o.feedback, evaluation: o.evaluation, recordedBy: who(o.recordedById), recordedAt: o.recordedAt } : null,
         cancelled: o.cancelledAt ? { at: o.cancelledAt, reason: o.cancelReason } : null,
       })),
     }));
@@ -187,7 +224,7 @@ export function sampleRoutes(deps: Deps) {
 
   r.post("/:id/rounds", MANAGE, async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ cardId: z.uuid({ message: "Choose the Master Card revision" }), quantity: qty, plannedDate: z.coerce.date().optional().nullable().transform((v) => v ?? null), note: text(1000) }));
+    const input = body(req, z.object({ cardId: z.uuid({ message: "Choose the Master Card revision" }), quantity: qty, plannedDate: z.coerce.date().optional().nullable().transform((v) => v ?? null), note: text(1000), plannedVariants: z.coerce.number().int("Whole number").min(0).max(20).optional().nullable().transform((v) => v || null) }));
     const out = await db.$transaction((tx) => svc.startRound(tx, actor(req), id, input, deps.now()));
     res.status(201).json(ok({ id: out.round.id, roundNo: out.round.roundNo, pjoNo: out.pjo.pjoNo, woNo: out.wo.woNo, workOrderId: out.wo.id }));
   });
@@ -218,7 +255,12 @@ export function sampleRoutes(deps: Deps) {
     const { roundId: id } = params(req, roundId);
     const input = body(req, z.object({
       decision: z.enum(["APPROVED", "REJECTED"], { message: "Choose the answer" }),
-      decidedBy: z.string().trim().min(1, "Enter who answered at the customer").max(120),
+      approverType: z.enum(svc.APPROVERS).default("CUSTOMER"),
+      decidedBy: text(120),
+      salesUserId: idOrNull.default(null),
+      authorityRef: text(200),
+      evidenceFileIds: z.array(z.uuid()).max(10).default([]),
+      chosenVariant: text(10),
       decidedOn: day,
       reference: text(120),
       feedback: text(2000),
@@ -226,6 +268,36 @@ export function sampleRoutes(deps: Deps) {
     }));
     const approvals = await db.$transaction((tx) => svc.customerDecision(tx, actor(req), id, input, deps.now()));
     res.json(ok({ id, status: input.decision, customerApprovals: approvals }));
+  });
+
+  r.post("/:id/files", MANAGE, async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = body(req, z.object({ fileId: z.uuid({ message: "Upload the file first" }), kind: z.enum(svc.FILE_KINDS, { message: "Choose what the file is" }), roundId: idOrNull.default(null), note: text(300) }));
+    const row = await db.$transaction((tx) => svc.addFile(tx, actor(req), id, input, deps.now()));
+    res.status(201).json(ok({ id: row.id }));
+  });
+
+  r.post("/:id/setup-label", ...SETUP, async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = body(req, z.object({
+      fileId: z.uuid({ message: "Upload the artwork we will print" }),
+      labelDescription: z.string().trim().min(1, "Describe the label").max(300),
+      partCode: z.string().trim().min(1, "Enter the part code").max(40),
+    }));
+    const out = await db.$transaction((tx) => svc.setupLabel(tx, actor(req), id, input, deps.now()));
+    res.status(201).json(ok(out));
+  });
+
+  r.post("/rounds/:roundId/variants", MANAGE, async (req, res) => {
+    const { roundId: id } = params(req, roundId);
+    const lab = (min: number, max: number, name: string) => z.number({ message: `Enter ${name}` }).min(min, `${name} is ${min} to ${max}`).max(max, `${name} is ${min} to ${max}`);
+    const input = body(req, z.object({
+      code: z.string().trim().min(1, "Name the variant (A, B …)").max(10),
+      description: text(300),
+      readings: z.array(z.object({ index: z.number().int().min(0), labL: lab(0, 100, "L*"), labA: lab(-128, 127, "a*"), labB: lab(-128, 127, "b*") })).min(1, "Measure at least one colour").max(20),
+    }));
+    const v = await db.$transaction((tx) => svc.addVariant(tx, actor(req), id, input, deps.now()));
+    res.status(201).json(ok({ id: v.id, code: v.code }));
   });
 
   r.post("/rounds/:roundId/cancel", MANAGE, async (req, res) => {

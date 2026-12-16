@@ -16,9 +16,9 @@ import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCateg
  *   1 Type      part type, category (decides the technical fields), group
  *   2 General   code, description, UOM, NMI No., source, specification, supplier
  *   3 Technical the fields of the category kind (width, thickness, adhesive…)
- *   4 Shipping  reorder, lead time, over-receive tolerance, Require IQC
+ *   4 Shipping  lead time, over-receive tolerance, Require IQC
  *   5 Review    create
- *   Done        next: Location Qty, use it in Component Codes, receive it at IQC
+ *   Done        next: UOM conversion, use it in Component Codes, receive it at IQC
  * Finished goods go through product onboarding (artwork → Master Card) instead.
  */
 type StepId = "type" | "general" | "technical" | "shipping" | "review" | "done";
@@ -33,7 +33,7 @@ export function NewPartJourney() {
   const uoms = useUoms();
   const categories = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("type");
-  const [f, setF] = useState<Record<string, string>>({ partType: "RAW_MATERIAL", categoryId: "", groupId: "", code: "", description: "", uom: "", nmiNo: "", source: "Purchased", specification: "", supplierName: "", supplierPartNo: "", reorderLevel: "", reorderQty: "", maxQty: "", leadTimeDays: "", overReceivePct: "" });
+  const [f, setF] = useState<Record<string, string>>({ partType: "RAW_MATERIAL", categoryId: "", groupId: "", code: "", description: "", uom: "", nmiNo: "", source: "Purchased", specification: "", supplierName: "", supplierPartNo: "", leadTimeDays: "", overReceivePct: "" });
   const [requireIqc, setRequireIqc] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -77,7 +77,7 @@ export function NewPartJourney() {
         const map = Object.fromEntries(e.issues.map((i) => [i.path, i.message]));
         setErrors(map);
         const first = e.issues[0]!.path;
-        setStep(techKeys.includes(first as SpecKey) ? "technical" : ["reorderLevel", "reorderQty", "maxQty", "leadTimeDays", "overReceivePct"].includes(first) ? "shipping" : ["categoryId", "groupId", "partType"].includes(first) ? "type" : "general");
+        setStep(techKeys.includes(first as SpecKey) ? "technical" : ["leadTimeDays", "overReceivePct"].includes(first) ? "shipping" : ["categoryId", "groupId", "partType"].includes(first) ? "type" : "general");
       } else setErrors({ form: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
@@ -88,7 +88,7 @@ export function NewPartJourney() {
     { id: "type", label: "Type", hint: "Category & group" },
     { id: "general", label: "General", hint: "Code, unit, NMI" },
     { id: "technical", label: "Technical", hint: kind ? PART_KIND_LABEL[kind] : "Specification" },
-    { id: "shipping", label: "Shipping", hint: "Reorder & IQC" },
+    { id: "shipping", label: "Shipping", hint: "Lead time & IQC" },
     { id: "review", label: "Review", hint: "Create" },
     { id: "done", label: "Done", hint: "Next steps", state: step === "done" ? "done" : undefined },
   ].map((s) => (step === "done" && s.id !== "done" ? { ...s, state: "done" as const } : s)) as JourneyStep<StepId>[];
@@ -219,13 +219,10 @@ export function NewPartJourney() {
 
       {step === "shipping" && (
         <Card title="4. Shipping and IQC">
-          <p className="mb-3 text-sm text-muted">Keyed in by hand until the WMS / purchasing integration.</p>
+          <p className="mb-3 text-sm text-muted">Stock levels are kept in the WMS, not here.</p>
           <div className="grid gap-4 sm:grid-cols-3">
             {(
               [
-                ["reorderLevel", "Reorder level"],
-                ["reorderQty", "Reorder qty"],
-                ["maxQty", "Max qty"],
                 ["leadTimeDays", "Lead time (days)"],
                 ["overReceivePct", "Over receive tolerance (%)"],
               ] as const
@@ -255,7 +252,7 @@ export function NewPartJourney() {
             <dd>{techKeys.filter((k) => f[k]).map((k) => `${specMeta(k, kind).label}: ${f[k]}`).join(" · ") || "—"}</dd>
             <dt className="text-muted">Shipping</dt>
             <dd>
-              {[f.reorderLevel && `reorder at ${f.reorderLevel}`, f.leadTimeDays && `${f.leadTimeDays} days lead time`, requireIqc && "Require IQC"].filter(Boolean).join(" · ") || "—"}
+              {[f.leadTimeDays && `${f.leadTimeDays} days lead time`, requireIqc && "Require IQC"].filter(Boolean).join(" · ") || "—"}
             </dd>
           </dl>
           {busy && (
@@ -284,7 +281,7 @@ export function NewPartJourney() {
           </Card>
           <NextJourney
             items={[
-              { label: "UOM conversion and Location Qty", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=location`} className="text-xs text-primary hover:underline">Part</Link> },
+              { label: "UOM conversion", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=uom`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
               { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Parent Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}

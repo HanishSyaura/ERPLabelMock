@@ -98,9 +98,9 @@ Draft (a Released row may only become Superseded); `products` reject DELETE.
 
 | Table / column | Purpose |
 | --- | --- |
-| `materials` + `part_type`, `bom_id` (unique, Artwork No. of a finished good), `nmi_no` (unique), `specification`, `source`, `revision_no`, `revised_at`, engineering columns, shipping columns (`reorder_level`, `reorder_qty`, `max_qty`, `lead_time_days`, `over_receive_pct`, `custom_code`, `obsolete`, `obsolete_at`, `obsolete_by`, `require_iqc`, `control_point`), `image_file_id` | Part Master sections |
+| `materials` + `part_type`, `bom_id` (unique, Artwork No. of a finished good), `nmi_no` (unique), `specification`, `source`, `revision_no`, `revised_at`, engineering columns, shipping columns (`reorder_level`, `reorder_qty`, `max_qty` – unused since 2026-12-16, stock is the WMS's; `lead_time_days`, `over_receive_pct`, `custom_code`, `obsolete`, `obsolete_at`, `obsolete_by`, `require_iqc`, `control_point`), `image_file_id` | Part Master sections |
 | `part_uom_conversions` | 1 uom = factor × the part's unit (unique per part + uom) |
-| `part_locations` | Location Qty, manual: warehouse, location, shelf, lot, DO hold qty, qty |
+| `part_locations` | Unused since 2026-12-16 (stock is kept in the WMS). Was Location Qty, manual: warehouse, location, shelf, lot, DO hold qty, qty. Rows are kept, never shown or changed. |
 | `products.part_id` (unique, required) | The finished-good part that owns the Master Card revisions; existing products were migrated to finished-good parts with the same code |
 
 Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail) are fields of `master_card_revisions.spec` (JSON, validated by zod, frozen at release by the existing trigger).
@@ -113,7 +113,7 @@ Master Card sections (header, AFRF-CS, die cut spec, BOM detail, process detail)
 | `customers` | Customer Master (code, name, short name, address, contact, payment terms, packing note). The Master Card customer code suggests from it; on release a matching code puts the customer's name on `products.customer_name`. |
 | `end_users` | End User Master (code, name, optional customer, industry, requirements). The Master Card "End user" field suggests from it (text kept on the card). New links need an active customer. |
 | `suppliers` | Supplier Master (code, name, supplies, contact, lead time). Part / die / IQC supplier fields keep their text (`supplier_name`) and suggest from it. |
-| `warehouses`, `storage_locations` (unique warehouse + code) | Warehouse Master. `part_locations` rows must name an active warehouse and location when added or moved; existing Location Qty values were backfilled into these tables by the migration. |
+| `warehouses`, `storage_locations` (unique warehouse + code) | Warehouse Master: places only (die, print tool, ink batch and roll locations name `WAREHOUSE/LOCATION`, `checkLocationRef()`). Existing Location Qty values were backfilled into these tables by the migration. |
 
 Codes are immutable; rows are deactivated, never deleted. Text already stored on records (customer, supplier, warehouse codes) is copied, not linked, so history never changes.
 

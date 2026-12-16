@@ -125,7 +125,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     steps: [
       { id: "lot", title: "Lot", permission: "qc.iqc.inspect", keyIn: ["Part", "Supplier, delivery order / GRN", "Lot / roll no., quantity"], result: "The lot is on QC hold." },
       { id: "inspect", title: "Inspect", keyIn: ["Template checks", "Sample size", "Defects with quantity"], result: "PASS or FAIL by the rules." },
-      { id: "decide", title: "Decide & store", keyIn: ["Failed lot: use as is, reject or return to supplier (with reason)", "Warehouse, location, shelf"], result: "A passed lot can be issued to production." },
+      { id: "decide", title: "Decide", keyIn: ["Failed lot: use as is, reject or return to supplier (with reason)"], result: "A passed lot can be issued to production." },
     ],
   },
   {
