@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowLeftRight, ChevronRight, Disc3, ClipboardCheck, Factory, Monitor, PackageOpen, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ChevronRight, ClipboardList, Disc3, ClipboardCheck, Factory, Monitor, PackageOpen, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { Spinner } from "@/components/ui";
@@ -44,9 +44,9 @@ function useModules() {
     ...(can("qc.iqc.inspect") ? [{ key: "iqc", label: "Receive a lot (IQC)", hint: "Check in a delivered lot, inspect it, release it", icon: ClipboardCheck, to: "/hh/qc/iqc" }] : []),
     ...(can("qc.oqc.inspect") || can("qc.oqc.disposition") ? [{ key: "oqc", label: "OQC – finished labels", hint: "Offer a Job Order, inspect waiting lots, decide", icon: Monitor, to: "/hh/qc/oqc" }] : []),
   ];
-  const production = (can("shopfloor.output.record") ? 2 : 0) + (can("shopfloor.machine.change") ? 1 : 0) + (can("shopfloor.roll.view") ? 1 : 0);
+  const production = (can("shopfloor.output.record") ? 2 : 0) + (can("shopfloor.machine.change") ? 1 : 0) + (can("shopfloor.roll.view") ? 1 : 0) + (can("shopfloor.handover.view") ? 1 : 0);
   return [
-    { id: "production" as const, label: "Production", hint: can("shopfloor.output.record") ? "Machine work: Check In, output, first article, rolls, ink, Check Out, breakdown" : "Ask to move a job to another machine", icon: Factory, count: production },
+    { id: "production" as const, label: "Production", hint: can("shopfloor.output.record") ? "Machine work: Check In, output, first article, rolls, ink, Check Out, breakdown, shift handover" : "Ask to move a job to another machine", icon: Factory, count: production },
     { id: "material" as const, label: "Material", hint: "Store moves against the MRS", icon: PackageOpen, count: material.length, fns: material },
     { id: "quality" as const, label: "Quality", hint: "IQC receiving and OQC", icon: ClipboardCheck, count: quality.length, fns: quality },
   ].filter((m) => m.count > 0);
@@ -159,6 +159,7 @@ function ProductionModule() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const rolls: Fn = { key: "rolls", label: "Rolls", hint: can("shopfloor.roll.manage") ? "Scan a roll: move, hold, release, use" : "Scan a roll: where it is and its status", icon: Disc3, to: "/hh/rolls" };
+  const handover: Fn = { key: "handover", label: "Shift handover", hint: can("shopfloor.handover.record") ? "Read and receive the last shift's handover, or write one" : "Read what the last shift handed over", icon: ClipboardList, to: "/hh/handover" };
   const changes: Fn = { key: "changes", label: "Machine changes", hint: can("shopfloor.machine.change.approve") ? "Approve requests, or move a job to another machine" : "Ask to move a job to another machine, see the answer", icon: ArrowLeftRight, to: "/hh/changes" };
   const work = can("shopfloor.output.record");
   const device = useQuery({ queryKey: ["hh", "device"], queryFn: () => api.get<DeviceInfo>("/shopfloor/device") });
@@ -200,6 +201,7 @@ function ProductionModule() {
       </Section>}
       {can("shopfloor.machine.change") && <FnRow fn={changes} module="production" />}
       {can("shopfloor.roll.view") && <FnRow fn={rolls} module="production" />}
+      {can("shopfloor.handover.view") && <FnRow fn={handover} module="production" />}
     </div>
   );
 }

@@ -56,8 +56,8 @@ interface Activity {
   userId: string | null;
 }
 
-export function dashboardRoutes(deps: Deps) {
-  const r = Router();
+/** The dashboard figures and alerts for one user (also used for notifications and shift handovers). */
+export function dashboardBuilder(deps: Deps) {
   const { db } = deps;
 
   const build = async (user: AuthUser, f: { period: keyof typeof PERIODS; processId?: string }) => {
@@ -426,6 +426,18 @@ export function dashboardRoutes(deps: Deps) {
     out.kpis = kpis;
     return { out, alerts };
   };
+  return build;
+}
+
+/** What waits for somebody now, as the notification pane shows it to this user. */
+export async function waitingNow(deps: Deps, user: AuthUser) {
+  return notifications(deps, user, (await dashboardBuilder(deps)(user, { period: "today" })).alerts);
+}
+
+export function dashboardRoutes(deps: Deps) {
+  const r = Router();
+  const { db } = deps;
+  const build = dashboardBuilder(deps);
 
   r.get("/", requireAuth, async (req, res) => {
     const f = query(req, z.object({ period: z.enum(["today", "7d", "30d"]).default("today"), processId: z.uuid().optional() }));

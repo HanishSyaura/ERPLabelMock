@@ -233,6 +233,13 @@ Run typecheck, test and build before declaring work done.
   processes together; add a report to `REPORTS`. Traceability = `trace.service.ts`.
   Web: `FormDialog`, `LookupField`, `useUrlFilters` in `components/forms.tsx`.
   `server/tests/floor-control.test.ts`.
+- **Shift handover (2026-12-16, user request):** `handover.routes.ts` `snapshot()` stores the floor
+  (v2) with record ids: running jobs (first article), machines down, the shift summary (output
+  per machine and unit, stops, breakdowns), floor items of the writer's notification pane, rolls
+  on hold and the applied plan of the next shift. Which shift leaves / comes next only in
+  `handover.rules.ts` (Shift Calendar, breaks included); a shift that has not started can't
+  hand over. Shown by `HandoverFloorView` (desktop with links, handheld `/hh/handover` without);
+  older handovers have running + down only. `server/tests/handover-rules.test.ts`.
 - **Print production follow-up (2026-12-14):** Master Card colours = `spec.colourSpec`
   (standard revision frozen at release, `card-colours.tsx`). Customer approval per artwork /
   colour revision: `approval.service.ts` (`approvalStates()`), blocks release only with
