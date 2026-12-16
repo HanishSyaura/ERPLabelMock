@@ -136,6 +136,8 @@ describe("NCR and CAPA", () => {
 
   it("closes only with a root cause and every action done, by somebody who may close", async () => {
     expect((await raise({ customerName: "" }).expect(422)).body.issues[0].path).toBe("customerName");
+    // The unit comes from the Unit of Measure master.
+    expect((await raise({ uom: "YARD" }).expect(422)).body.issues[0].path).toBe("uom");
     const ncr = (await raise().expect(201)).body.data;
     const sup = await t.createUser("sup", ["QC_SUPERVISOR"]);
     const boss = await t.login("sup");
@@ -170,6 +172,8 @@ describe("ink batches", () => {
   const move = (id: string, type: string, qty: unknown, extra: object = {}) => admin.post(`/ink/batches/${id}/transactions`, { type, qty, workOrderId: type === "SCRAP" ? null : wo, clientTxnId: txn(), ...extra });
 
   it("keeps the balance through issue, return and scrap", async () => {
+    expect((await admin.post("/ink/batches", { name: "Cyan mix", uom: "pot", components: [{ materialId: ink, qty: 3 }], clientTxnId: txn() }).expect(422)).body.issues[0].path).toBe("uom");
+    expect((await admin.post("/ink/batches", { name: "Cyan mix", uom: "KG", location: "Ink shelf", components: [{ materialId: ink, qty: 3 }], clientTxnId: txn() }).expect(422)).body.issues[0].path).toBe("location");
     const b = await mix();
     await move(b.id, "ISSUE", 5).expect(422);
     const once = { clientTxnId: txn() };

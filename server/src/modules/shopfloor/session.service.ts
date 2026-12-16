@@ -8,6 +8,7 @@ import { recordAudit } from "../audit/audit.service";
 import { checkStatedReject, prepareWaste, wasteAudit, type PreparedWaste, type WasteLine } from "./waste";
 import { rejectHold, rejectView } from "./reject-limit";
 import { firstArticleState } from "../qc/process-inspection.service";
+import { checkReasonCode, checkReasonId } from "../planning/reasons";
 import { closeRequested, cutQueueBlocker, markResumed, markStopped, openInterruptions, retarget } from "./cut-queue.service";
 import { lockedElsewhere, plannedMachines, stepCategoryId } from "./machine-lock";
 import { BLOCKED_MACHINE, checkAddition, processQuantities, recomputeMachine, recomputeProcess, recomputeWorkOrder, setMachineStatus, WORKABLE_WO } from "./state";
@@ -23,15 +24,6 @@ export interface Actor {
   ctx: RequestContext;
 }
 
-export const BREAKDOWN_REASONS = [
-  { code: "MECHANICAL", label: "Mechanical failure" },
-  { code: "ELECTRICAL", label: "Electrical failure" },
-  { code: "SENSOR_CONTROL", label: "Sensor / control failure" },
-  { code: "MATERIAL_JAM", label: "Material jam" },
-  { code: "SETUP_ISSUE", label: "Machine setup issue" },
-  { code: "OTHER", label: "Other" },
-] as const;
-export const BREAKDOWN_CODES = BREAKDOWN_REASONS.map((r) => r.code) as [string, ...string[]];
 
 const SESSION_STATUS_FOR = {
   COMPLETED: "COMPLETED",
@@ -366,6 +358,7 @@ export interface CheckOutInput {
   remarks?: string | null;
   toMachineId?: string | null;
   changeReason?: string | null;
+  changeReasonCodeId?: string | null;
   breakdownReason?: string | null;
 }
 
@@ -421,12 +414,12 @@ export async function checkOut(tx: Tx, a: Actor, sessionId: string, input: Check
   let breakdownNo: string | null = null;
   let change: { id: string; status: string } | null = null;
   if (input.type === "MACHINE_BREAKDOWN") {
-    breakdownNo = await createBreakdown(tx, a, machine, { sessionId: session.id, workOrderId: wo.id, woProcessId: step.id, reason: input.breakdownReason!, remarks: input.remarks ?? null, lastConfirmedGood: totalGood }, now);
+    breakdownNo = await createBreakdown(tx, a, machine, { sessionId: session.id, workOrderId: wo.id, woProcessId: step.id, reason: input.breakdownReason!, reasonPath: "breakdownReason", remarks: input.remarks ?? null, lastConfirmedGood: totalGood }, now);
   } else {
     await recomputeMachine(tx, machine.id, now);
   }
   if (input.type === "MACHINE_CHANGE") {
-    change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: input.toMachineId!, reason: input.changeReason!, fromSessionId: session.id }, now);
+    change = await createMachineChange(tx, a, { woProcessId: step.id, toMachineId: input.toMachineId!, reason: input.changeReason!, reasonCodeId: input.changeReasonCodeId, reasonPath: "changeReasonCodeId", fromSessionId: session.id }, now);
   }
   if (cut && input.type !== "COMPLETED" && input.type !== "MACHINE_CHANGE") {
     // The rest of the step now waits to continue, here or on the machine the planner chose.
@@ -479,9 +472,10 @@ async function createBreakdown(
   tx: Tx,
   a: Actor,
   machine: Machine,
-  input: { sessionId: string | null; workOrderId: string | null; woProcessId: string | null; reason: string; remarks: string | null; lastConfirmedGood: Qty | null },
+  input: { sessionId: string | null; workOrderId: string | null; woProcessId: string | null; reason: string; reasonPath?: string; remarks: string | null; lastConfirmedGood: Qty | null },
   now: Date,
 ) {
+  const reason = await checkReasonCode(tx, "BREAKDOWN", input.reason, input.reasonPath ?? "reason");
   const breakdownNo = await nextNumber(tx, "BRK", now);
   await tx.machineBreakdown.create({
     data: {
@@ -490,7 +484,7 @@ async function createBreakdown(
       sessionId: input.sessionId,
       workOrderId: input.workOrderId,
       woProcessId: input.woProcessId,
-      reason: input.reason,
+      reason: reason.code,
       remarks: input.remarks,
       reportedAt: now,
       reportedById: a.user.id,
@@ -500,7 +494,7 @@ async function createBreakdown(
   await setMachineStatus(tx, machine, "BREAKDOWN", now);
   await audit(tx, a, "BREAKDOWN_REPORTED", "machine", machine.id, `${breakdownNo} · ${machine.code}`, {
     previous: { status: machine.status },
-    next: { status: "BREAKDOWN", reason: input.reason, lastConfirmedGood: input.lastConfirmedGood ? q(input.lastConfirmedGood) : null },
+    next: { status: "BREAKDOWN", reason: reason.code, lastConfirmedGood: input.lastConfirmedGood ? q(input.lastConfirmedGood) : null },
     remarks: input.remarks,
   });
   return breakdownNo;
@@ -670,7 +664,8 @@ async function canMoveTo(tx: Tx, woProcessId: string, toMachineId: string) {
 }
 
 /** approvedById: an authorised person approved the move already (by applying the cut queue). */
-async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; fromSessionId: string | null; approvedById?: string | null }, now: Date) {
+async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; reasonCodeId?: string | null; reasonPath?: string; fromSessionId: string | null; approvedById?: string | null }, now: Date) {
+  const code = await checkReasonId(tx, "MACHINE_CHANGE", input.reasonCodeId, input.reasonPath ?? "reasonCodeId");
   const step = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: input.woProcessId }, include: { workOrder: true, process: true } });
   const to = await tx.machine.findUnique({ where: { id: input.toMachineId } });
   if (!to || !to.isActive) throw errors.validation([{ path: "toMachineId", message: "Choose an active machine" }]);
@@ -699,6 +694,7 @@ async function createMachineChange(tx: Tx, a: Actor, input: { woProcessId: strin
       prevMachineReject: D(prev._sum.rejectQty),
       outstandingQty: qty.outstanding,
       reason: input.reason,
+      reasonCodeId: code?.id ?? null,
       status: approve ? "APPROVED" : "PENDING",
       requestedById: a.user.id,
       requestedAt: now,
@@ -723,7 +719,7 @@ async function applyMachineChange(tx: Tx, woProcessId: string, fromMachineId: st
 }
 
 /** Change Machine for a paused / broken-down process (no running session). */
-export async function requestMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string }, now: Date) {
+export async function requestMachineChange(tx: Tx, a: Actor, input: { woProcessId: string; toMachineId: string; reason: string; reasonCodeId?: string | null }, now: Date) {
   const step = await lockProcess(tx, input.woProcessId);
   if (step.status === "COMPLETED") throw errors.rule("PROCESS_COMPLETED", "This process is already completed.");
   if (await tx.productionSession.count({ where: { woProcessId: step.id, status: "RUNNING" } })) {

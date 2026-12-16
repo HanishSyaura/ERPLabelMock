@@ -12,6 +12,7 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
+import { checkLocationRef } from "../masterdata/references.routes";
 import { idempotent, SHOPFLOOR_TX, type Actor } from "./session.service";
 
 /**
@@ -101,6 +102,7 @@ export function rollRoutes(deps: Deps) {
   r.post("/", MANAGE, async (req, res) => {
     const a = actor(req);
     const input = body(req, z.object({ woProcessId: z.uuid({ message: "Choose the process" }), qty: positive, count: z.number({ message: "Enter the number of rolls" }).int().min(1, "At least 1 roll").max(50, "At most 50 rolls at once").default(1), location: text(60), remarks: text(500), clientTxnId: txnId }));
+    input.location = (await checkLocationRef(db, input.location)) ?? null;
     const result = await idempotent(db, a, input.clientTxnId, "ROLLS_CREATED", async (tx) => {
       await tx.$queryRaw`SELECT id FROM work_order_processes WHERE id = ${input.woProcessId} FOR UPDATE`;
       const step = await tx.workOrderProcess.findUnique({ where: { id: input.woProcessId }, include: { workOrder: true, process: { select: { name: true } }, rolls: { where: { parents: { none: {} } }, select: { qty: true } } } });
@@ -119,6 +121,7 @@ export function rollRoutes(deps: Deps) {
     const a = actor(req);
     const { id } = params(req, idParam);
     const input = body(req, z.object({ parts: z.array(z.object({ qty: positive, location: text(60) })).min(2, "A split needs at least 2 rolls").max(50), note: text(500), clientTxnId: txnId }));
+    for (const [i, p] of input.parts.entries()) p.location = (await checkLocationRef(db, p.location, `parts.${i}.location`)) ?? null;
     const result = await idempotent(db, a, input.clientTxnId, "ROLL_SPLIT", async (tx) => {
       const [x] = await lockRolls(tx, [id]);
       mustBeOpen(x!);
@@ -138,6 +141,7 @@ export function rollRoutes(deps: Deps) {
   r.post("/merge", MANAGE, async (req, res) => {
     const a = actor(req);
     const input = body(req, z.object({ rollIds: z.array(z.uuid()).min(2, "Choose at least 2 rolls").max(50), location: text(60), note: text(500), clientTxnId: txnId }));
+    input.location = (await checkLocationRef(db, input.location)) ?? null;
     const ids = [...new Set(input.rollIds)];
     if (ids.length < 2) throw errors.validation([{ path: "rollIds", message: "Choose at least 2 rolls" }]);
     const result = await idempotent(db, a, input.clientTxnId, "ROLL_MERGE", async (tx) => {
@@ -158,6 +162,7 @@ export function rollRoutes(deps: Deps) {
     const a = actor(req);
     const { id } = params(req, idParam);
     const input = body(req, z.object({ action: z.enum(["MOVE", "HOLD", "RELEASE", "USE"]), location: text(60), note: text(500) }));
+    if (input.action === "MOVE") input.location = (await checkLocationRef(db, input.location)) ?? null;
     await db.$transaction(async (tx) => {
       const [x] = await lockRolls(tx, [id]);
       if (input.action === "RELEASE") {

@@ -6,7 +6,7 @@ import { Button, Spinner } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { StorageFields } from "@/modules/master-data/reference-pickers";
+import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCandidates, type Disposition, type InspectionDetail, type QcType } from "@/modules/qc/api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
@@ -58,6 +58,7 @@ export function HandheldIqc() {
   const [error, setError] = useState<string | null>(null);
   const [part, setPart] = useState<PartOption | null>(null);
   const [lot, setLot] = useState({ lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "" });
+  const supplierHint = useMasterHint("supplierName", lot.supplierName, "Empty = the part's supplier.");
   const [inspId, setInspId] = useState<string | null>(null);
   const [stored, setStored] = useState<string | null>(null);
   const toModule = () => navigate("/hh/module/quality");
@@ -97,7 +98,8 @@ export function HandheldIqc() {
           <TextInput label="Lot / roll no. *" value={lot.lotRef} onChange={(v) => setLot((l) => ({ ...l, lotRef: v }))} />
           <QtyInput label="Delivered quantity *" value={lot.qty} onChange={(v) => setLot((l) => ({ ...l, qty: v }))} unit={part.uom} />
           <QtyInput label="Sample size" value={lot.sampleSize} onChange={(v) => setLot((l) => ({ ...l, sampleSize: v }))} unit={part.uom} />
-          <TextInput label="Supplier" value={lot.supplierName} onChange={(v) => setLot((l) => ({ ...l, supplierName: v }))} />
+          <TextInput label="Supplier" list={SUPPLIER_NAMES_LIST} hint={supplierHint} value={lot.supplierName} onChange={(v) => setLot((l) => ({ ...l, supplierName: v }))} />
+          <SupplierNameOptions />
           <TextInput label="DO / delivery ref." value={lot.deliveryRef} onChange={(v) => setLot((l) => ({ ...l, deliveryRef: v }))} />
           {error && <Alert tone="danger">{error}</Alert>}
           <BigButton

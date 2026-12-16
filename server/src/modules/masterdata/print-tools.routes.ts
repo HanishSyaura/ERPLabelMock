@@ -10,6 +10,7 @@ import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
 import { idempotent } from "../shopfloor/session.service";
+import { checkLocationRef } from "./references.routes";
 import { code, dec, measure, statusSchema, text, wholeNumber } from "./fields";
 
 /**
@@ -146,6 +147,7 @@ export function printToolRoutes(deps: Deps) {
     const { colourStandardId, ...input } = body(req, createSchema);
     check(input);
     const id = await db.$transaction(async (tx) => {
+      input.location = (await checkLocationRef(tx, input.location)) ?? null;
       if (await tx.printTool.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This tool no. already exists" }]);
       const t = await tx.printTool.create({ data: { ...input, ...(await links(tx, { artworkRevisionId: input.artworkRevisionId ?? null, colourStandardId: colourStandardId ?? null })), createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "masterdata", action: "PRINT_TOOL_CREATED", entityType: "print_tool", entityId: t.id, recordRef: t.code, next: input });
@@ -162,6 +164,7 @@ export function printToolRoutes(deps: Deps) {
     const { colourStandardId, ...rest } = sent;
     await db.$transaction(async (tx) => {
       const t = await lock(tx, id);
+      rest.location = await checkLocationRef(tx, rest.location, "location", t.location);
       const sameColour = colourStandardId === undefined || colourStandardId === (t.colourRevision?.standard.id ?? null);
       const data = { ...rest, ...(await links(tx, { artworkRevisionId: rest.artworkRevisionId, colourStandardId: sameColour ? undefined : colourStandardId })) };
       const before = { ...t, cellVolume: dec(t.cellVolume), repeatMm: dec(t.repeatMm), thicknessMm: dec(t.thicknessMm) };

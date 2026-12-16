@@ -10,6 +10,7 @@ import { api, qs } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { rev, useUoms } from "@/modules/bom/api";
+import { CUSTOMER_NAMES_LIST, CustomerNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
 
 /**
  * Sample › Sample Request: what somebody asked a sample for, and its rounds.
@@ -244,6 +245,14 @@ function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const locked = !!request && request.roundCount > 0;
   const payload = { ...form, productId: label?.id ?? null };
+  const customerHint = useMasterHint("customerName", form.customerName, label ? undefined : "Filled from the label when you choose one.");
+  /** Choosing the label fills an empty customer with the product's customer. */
+  const pickLabel = async (next: Picked | null) => {
+    setLabel(next);
+    if (!next || form.customerName.trim()) return;
+    const info = await api.get<{ customerName: string | null }>(`/products/${next.id}/artwork-revisions`).catch(() => null);
+    if (info?.customerName) setForm((f) => (f.customerName.trim() ? f : { ...f, customerName: info.customerName! }));
+  };
   return (
     <FormDialog<{ id: string; requestNo?: string }>
       title={request ? `Edit ${request.requestNo}` : "New sample request"}
@@ -297,7 +306,7 @@ function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; 
               hint="The finished-good part whose Master Card the sample is made from. For a new product, create the part first or choose it later."
               className="sm:col-span-2"
               value={label}
-              onChange={setLabel}
+              onChange={pickLabel}
               error={field("productId")}
               queryKey="product"
               search={async (q) => (await api.list<{ id: string; productCode: string; name: string; fatherCode: string }>(`/products${qs({ page: 1, pageSize: 10, q, status: "ACTIVE" })}`)).data.map((x) => ({ id: x.id, label: x.productCode, hint: `${x.name}, ${x.fatherCode}` }))}
@@ -306,8 +315,13 @@ function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; 
           <Field label="What is wanted" required error={field("description")} className="sm:col-span-2">
             {(p) => <Input {...p} value={form.description} onChange={set("description")} placeholder="e.g. Juice label on new PP film, 2 colours" />}
           </Field>
-          <Field label="Customer" required={form.source === "CUSTOMER"} error={field("customerName")}>
-            {(p) => <Input {...p} value={form.customerName} onChange={set("customerName")} />}
+          <Field label="Customer" required={form.source === "CUSTOMER"} error={field("customerName")} hint={customerHint}>
+            {(p) => (
+              <>
+                <Input {...p} list={CUSTOMER_NAMES_LIST} value={form.customerName} onChange={set("customerName")} />
+                <CustomerNameOptions />
+              </>
+            )}
           </Field>
           <Field label="Customer reference" error={field("customerRef")} hint="Their request, e-mail or PO">
             {(p) => <Input {...p} value={form.customerRef} onChange={set("customerRef")} />}

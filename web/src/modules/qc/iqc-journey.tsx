@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
+import { StorageFields, NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspectionTemplates, type CheckResult, type Disposition, type InspectionDetail } from "./api";
 
 /**
@@ -143,7 +143,7 @@ export function IqcReceivingJourney() {
             <Field label="Lot / roll no." required>{(p) => <Input {...p} value={lot.lotRef} onChange={(e) => setLot((l) => ({ ...l, lotRef: e.target.value }))} />}</Field>
             <Field label={`Quantity${part ? ` (${part.uom})` : ""}`} required>{(p) => <Input {...p} inputMode="decimal" value={lot.qty} onChange={(e) => setLot((l) => ({ ...l, qty: e.target.value }))} />}</Field>
             <Field label="Delivery order / GRN">{(p) => <Input {...p} value={lot.deliveryRef} onChange={(e) => setLot((l) => ({ ...l, deliveryRef: e.target.value }))} />}</Field>
-            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} /><SupplierNameOptions /></>}</Field>
+            <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} /><NotInMaster kind="supplierName" value={lot.supplierName} /><SupplierNameOptions /></>}</Field>
             <Field label="Sample size" hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={lot.sampleSize} onChange={(e) => setLot((l) => ({ ...l, sampleSize: e.target.value }))} />}</Field>
             <Field label="Template" hint="Empty = the part category's default.">
               {(p) => (

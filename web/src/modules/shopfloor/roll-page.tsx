@@ -9,6 +9,7 @@ import { api, qs } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
 import { cn, formatDateTime, formatQty } from "@/lib/utils";
 import { RecordLabelDialog } from "@/modules/labels/record-label";
+import { LocationSelect } from "@/modules/master-data/reference-pickers";
 import { useAuth } from "@/stores/auth";
 
 /** Shopfloor › Roll Tracking: rolls a process made, where they are, and what they were split from or joined into. */
@@ -180,8 +181,8 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
           <Field label="Number of rolls" required error={field("count")}>
             {(p) => <Input {...p} inputMode="numeric" value={form.count} onChange={set("count")} />}
           </Field>
-          <Field label="Location" error={field("location")}>
-            {(p) => <Input {...p} value={form.location} onChange={set("location")} placeholder="e.g. WIP rack A1" />}
+          <Field label="Location" error={field("location")} hint="From the Warehouse Master">
+            {(p) => <LocationSelect {...p} value={form.location} onChange={(location) => setForm((f) => ({ ...f, location }))} />}
           </Field>
           <Field label="Remarks" error={field("remarks")}>
             {(p) => <Input {...p} value={form.remarks} onChange={set("remarks")} />}
@@ -211,7 +212,7 @@ function JoinDialog({ rolls, onClose, onDone }: { rolls: Roll[]; onClose: () => 
         <>
           {field("rollIds") && <p className="text-sm text-danger sm:col-span-2">{field("rollIds")}</p>}
           <Field label="Location of the new roll" error={field("location")}>
-            {(p) => <Input {...p} value={location} onChange={(e) => setLocation(e.target.value)} />}
+            {(p) => <LocationSelect {...p} value={location} emptyLabel="Same as the first roll" onChange={setLocation} />}
           </Field>
           <Field label="Note" error={field("note")}>
             {(p) => <Input {...p} value={note} onChange={(e) => setNote(e.target.value)} />}
@@ -357,7 +358,7 @@ function ActionDialog({ roll, action, onClose }: { roll: Roll; action: Action; o
         <>
           {action === "MOVE" && (
             <Field label="New location" required error={field("location")} hint={roll.location ? `Now at ${roll.location}` : undefined} className="sm:col-span-2">
-              {(p) => <Input {...p} value={location} onChange={(e) => setLocation(e.target.value)} />}
+              {(p) => <LocationSelect {...p} value={location} emptyLabel="Choose a location" onChange={setLocation} />}
             </Field>
           )}
           <Field label={action === "HOLD" ? "Reason" : "Note"} required={action === "HOLD"} error={field("note")} className="sm:col-span-2">
@@ -397,7 +398,7 @@ function SplitDialog({ roll, onClose }: { roll: Roll; onClose: () => void }) {
                     {(p) => <Input {...p} inputMode="decimal" value={x.qty} onChange={(e) => update({ qty: e.target.value })} />}
                   </Field>
                   <Field label="Location" error={field(`parts.${i}.location`)}>
-                    {(p) => <Input {...p} value={x.location} placeholder={roll.location ?? ""} onChange={(e) => update({ location: e.target.value })} />}
+                    {(p) => <LocationSelect {...p} value={x.location} emptyLabel={roll.location ? `Same (${roll.location})` : "No location"} onChange={(location) => update({ location })} />}
                   </Field>
                   <Button variant="ghost" className="mt-6" disabled={parts.length < 3} aria-label={`Remove roll ${i + 1}`} icon={<Trash2 className="size-4" />} onClick={() => setParts((l) => l.filter((y) => y.key !== x.key))} />
                 </div>

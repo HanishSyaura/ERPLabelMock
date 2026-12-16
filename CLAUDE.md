@@ -42,7 +42,12 @@ Run typecheck, test and build before declaring work done.
   active warehouse + location (`checkStorage()`); customer / supplier fields
   keep their text and suggest from the masters (`reference-pickers.tsx`); a
   Master Card customer code found in the Customer Master gives the product
-  the customer's name on release. Part Master is the `materials` table (Component Codes / MRS use it);
+  the customer's name on release. **Master links (2026-12-16):** die, print tool, ink batch
+  and roll locations are `WAREHOUSE/LOCATION` from the Warehouse Master (`LocationSelect`,
+  `checkLocationRef()`; a value typed before is kept until changed); every unit field is
+  `UomSelect` + `checkUoms()`; customer / supplier / end user text suggests from its master
+  and `NotInMaster` / `useMasterHint` warn when it is not there (still accepted); dies are
+  picked with `DieCutField` (search), never a capped list. Part Master is the `materials` table (Component Codes / MRS use it);
   a part's category kind decides its spec fields (`PART_KIND_FIELDS`,
   web/src/modules/master-data/api.ts). Die rules (repeat from 1/8" CP gear
   teeth, labels around fit the repeat) live in `die-cuts.routes.ts`. Old paths redirect in the router.
@@ -240,6 +245,11 @@ Run typecheck, test and build before declaring work done.
   rows for the card's artwork and colours. `products.require_sample` blocks a release without
   a golden sample of that exact revision (`sampleProblems()`). Stage = `stageOf()`.
   `server/tests/samples.test.ts`.
+- **Reason codes (2026-12-16, `planning/reasons.ts`):** categories ADDITIONAL_ISSUE, REJECT,
+  SCRAP, DOWNTIME, BREAKDOWN, MACHINE_CHANGE, HOLD, all kept in Master Data › Reason Code.
+  Breakdowns store the code (`checkReasonCode()`; the six old fixed reasons are inserted by
+  `db:seed` when missing, creator null); machine changes and holds take an optional
+  `reasonCodeId` (`checkReasonId()`) next to the required words. Never hard-code a reason list.
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

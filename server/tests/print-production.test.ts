@@ -185,7 +185,10 @@ describe("rolls", () => {
     const step = (await admin.get(`/rolls/job/${wo}`).expect(200)).body.data.steps[0];
     expect(step).toMatchObject({ process: "Printing", good: "500", unassigned: "500" });
     expect((await register({ woProcessId: step.id, qty: 300, count: 2 }).expect(422)).body.issues[0].path).toBe("qty");
-    const body = { woProcessId: step.id, qty: 200, count: 2, location: "A1", clientTxnId: txn() };
+    const wip = (await admin.post("/master-data/warehouses", { code: "WIP", name: "WIP area", kind: "WIP" }).expect(201)).body.data.id;
+    for (const code of ["A1", "QC-RACK"]) await admin.post(`/master-data/warehouses/${wip}/locations`, { code }).expect(201);
+    expect((await register({ woProcessId: step.id, qty: 200, count: 2, location: "A1" }).expect(422)).body.issues[0].path).toBe("location");
+    const body = { woProcessId: step.id, qty: 200, count: 2, location: "WIP/A1", clientTxnId: txn() };
     const [a, b] = (await admin.post("/rolls", body).expect(201)).body.data.rolls;
     expect((await admin.post("/rolls", body).expect(200)).body.data.rolls).toEqual([a, b]);
 
@@ -201,7 +204,8 @@ describe("rolls", () => {
     expect((await act(d.id, "HOLD").expect(422)).body.issues[0].path).toBe("note");
     await act(d.id, "HOLD", { note: "Scratches" }).expect(200);
     expect((await admin.post("/rolls/merge", { rollIds: [c.id, d.id], clientTxnId: txn() }).expect(422)).body.code).toBe("ROLL_NOT_OPEN");
-    await act(d.id, "MOVE", { location: "QC rack" }).expect(200);
+    expect((await act(d.id, "MOVE", { location: "QC rack" }).expect(422)).body.issues[0].path).toBe("location");
+    await act(d.id, "MOVE", { location: "WIP/QC-RACK" }).expect(200);
     await act(d.id, "RELEASE").expect(200);
     const m = (await admin.post("/rolls/merge", { rollIds: [c.id, d.id], clientTxnId: txn() }).expect(201)).body.data.rolls[0];
     const detail = (await admin.get(`/rolls/${m.id}`).expect(200)).body.data;

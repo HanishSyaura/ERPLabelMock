@@ -11,6 +11,7 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { rev } from "./api";
 import type { ApprovalView, CardView, ProductDetail } from "./product-api";
+import { CUSTOMER_NAMES_LIST, CustomerNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
 
 /** Master Card › Customer Approval: proofs and colours sent to the customer, and their answer. */
 
@@ -144,6 +145,7 @@ export function SendDialog({ product, start, onClose }: { product?: Picked; star
   const [sentNote, setNote] = useState("");
   const info = useQuery({ queryKey: ["products", "artwork", label?.id], queryFn: () => api.get<{ customerName: string | null; revisions: { id: string; revisionNo: number; labelDescription: string }[] }>(`/products/${label!.id}/artwork-revisions`), enabled: !!label });
   const customerName = customer ?? info.data?.customerName ?? "";
+  const customerHint = useMasterHint("customerName", customerName, "From the product; pick another from the Customer Master if needed.");
   const artworkRevisionId = artworkId || info.data?.revisions[0]?.id || "";
   return (
     <FormDialog<{ approvalNo: string }>
@@ -199,8 +201,13 @@ export function SendDialog({ product, start, onClose }: { product?: Picked; star
               )}
             </Field>
           )}
-          <Field label="Customer" required error={field("customerName")}>
-            {(p) => <Input {...p} value={customerName} onChange={(e) => setCustomer(e.target.value)} />}
+          <Field label="Customer" required error={field("customerName")} hint={customerHint}>
+            {(p) => (
+              <>
+                <Input {...p} list={CUSTOMER_NAMES_LIST} value={customerName} onChange={(e) => setCustomer(e.target.value)} />
+                <CustomerNameOptions />
+              </>
+            )}
           </Field>
           <Field label="Note" error={field("sentNote")} className="sm:col-span-2" hint="e.g. 2 printed samples by courier">
             {(p) => <Textarea {...p} rows={2} value={sentNote} onChange={(e) => setNote(e.target.value)} />}

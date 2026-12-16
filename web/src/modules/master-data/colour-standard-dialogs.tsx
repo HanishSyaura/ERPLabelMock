@@ -6,6 +6,7 @@ import { rev } from "@/modules/bom/api";
 import { MaterialPicker, type PickedMaterial } from "@/modules/bom/material-picker";
 import { useToast } from "@/stores/toast";
 import { useMasterMutation } from "./api";
+import { CUSTOMER_NAMES_LIST, CustomerNameOptions, useMasterHint } from "./reference-pickers";
 import { BACKINGS, GEOMETRIES, ILLUMINANTS, MEASURE_MODES, OBSERVERS, type ColourStandardDetail } from "./colour-api";
 
 /** Forms of the Colour Standard Master: target (new standard or new revision), details, retire. */
@@ -147,13 +148,19 @@ export function TargetDialog({ standard, onClose, onSaved }: { standard: ColourS
 }
 
 function HeadFields({ form, onChange, field }: { form: HeadForm; onChange: (patch: Partial<HeadForm>) => void; field: (k: string) => string | undefined }) {
+  const customerHint = useMasterHint("customerName", form.customerName);
   return (
     <>
       <Field label="Name" required error={field("name")}>
         {(p) => <Input {...p} value={form.name} onChange={(e) => onChange({ name: e.target.value })} />}
       </Field>
-      <Field label="Customer" error={field("customerName")}>
-        {(p) => <Input {...p} value={form.customerName} onChange={(e) => onChange({ customerName: e.target.value })} />}
+      <Field label="Customer" error={field("customerName")} hint={customerHint}>
+        {(p) => (
+          <>
+            <Input {...p} list={CUSTOMER_NAMES_LIST} value={form.customerName} onChange={(e) => onChange({ customerName: e.target.value })} />
+            <CustomerNameOptions />
+          </>
+        )}
       </Field>
       <Field label="Reference" error={field("reference")}>
         {(p) => <Input {...p} value={form.reference} onChange={(e) => onChange({ reference: e.target.value })} placeholder="e.g. Pantone or customer number" />}

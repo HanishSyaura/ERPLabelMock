@@ -13,6 +13,7 @@ import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
 import * as svc from "./inspection.service";
 import { LABEL_FIELDS, type ShippingField } from "./label-fields";
+import { checkUoms } from "../masterdata/references.routes";
 
 /**
  * IQC / OQC Check In / Check Out and Shipping Labels (mounted at /qc).
@@ -158,6 +159,7 @@ export function qcRoutes(deps: Deps) {
         remarks: text(500),
       }),
     );
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const insp = await db.$transaction((tx) => svc.checkInIqc(tx, actor(req), input, deps.now()));
     res.status(201).json(ok({ id: insp.id, inspNo: insp.inspNo }));
   });

@@ -24,11 +24,11 @@ import { cn, formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { useDieCuts } from "@/modules/master-data/api";
+import { DieCutField } from "@/modules/master-data/die-cut-field";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { fileUrl, rev, type FileInfo } from "./api";
 import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
-import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
+import { CustomerCodeOptions, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { ConversionPanel } from "./conversion-panel";
 import { MaterialNeedPanel } from "./material-need";
@@ -476,6 +476,7 @@ function DraftEditor({
                         }
                         disabled={!manage}
                       />
+                      {f.list && <NotInMaster kind={(f.list === "customer-codes" ? "customerCode" : "endUserName")} value={values[f.key]} />}
                       </>
                     )
                   }
@@ -1059,24 +1060,12 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number; process
 }
 
 function MaterialSpecEditor({ draft, steps, s, field, disabled }: { draft: CardView; steps: { seq: number; process: string }[]; s: ReturnType<typeof useCardStructures>; field: (p: string) => string | undefined; disabled: boolean }) {
-  const dies = useDieCuts({ page: 1, pageSize: 100, status: "ACTIVE" });
   const qpaOf = new Map(draft.qpa.map((l) => [l.sonCode, l]));
   const set = (i: number, k: keyof BomRow, v: string) => s.setBom((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   return (
     <fieldset className="space-y-3">
       <legend className="mb-2 text-[0.9375rem] font-semibold">Die and materials</legend>
-      <Field label="Die Cut Code" error={field("spec.dieCutId")} hint="From Die Cut Master. Feed length and Feed UPS default from the die (Die Cut Spec fields above override).">
-        {(props) => (
-          <Select {...props} value={s.dieCutId} disabled={disabled} onChange={(e) => s.setDieCutId(e.target.value)}>
-            <option value="">No die</option>
-            {dies.data?.data.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.code} – {d.description} ({d.labelWidthMm} × {d.labelHeightMm} mm, {d.across} × {d.around})
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
+      <DieCutField error={field("spec.dieCutId")} hint="From Die Cut Master. Feed length and Feed UPS default from the die (Die Cut Spec fields above override). Empty = no die." value={s.dieCutId} disabled={disabled} onChange={s.setDieCutId} />
       <DieSpecBlock card={draft} />
       <p className="text-sm font-semibold">BOM Detail</p>
       {!s.bom.length && <p className="text-sm text-muted">The Parent Code has no Component Codes yet.</p>}

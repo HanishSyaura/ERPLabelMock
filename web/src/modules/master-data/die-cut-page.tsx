@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
+import { LocationSelect, SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "./reference-pickers";
 import {
   DIE_CONDITION_LABEL,
   DIE_CUT_LABEL,
@@ -178,6 +178,7 @@ function DieDialog({ die, onClose }: { die: DieCut | null; onClose: () => void }
     return f;
   });
   const set = (k: keyof DieForm) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const supplierHint = useMasterHint("supplierName", form.supplierName);
   const rotary = form.dieType !== "FLATBED";
   const teethRepeat = form.gearTeeth && Number(form.gearTeeth) > 0 ? (Number(form.gearTeeth) * TOOTH_PITCH_MM).toFixed(3).replace(/\.?0+$/, "") : null;
   const fits = form.repeatMm || teethRepeat ? Number(form.labelHeightMm) * Number(form.around || 1) <= Number(form.repeatMm || teethRepeat) : null;
@@ -296,8 +297,8 @@ function DieDialog({ die, onClose }: { die: DieCut | null; onClose: () => void }
               </Select>
             )}
           </Field>
-          <Field label="Location" error={field("location")}>{(p) => <Input {...p} value={form.location} onChange={set("location")} placeholder="e.g. Rack B-3" />}</Field>
-          <Field label="Supplier" error={field("supplierName")}>{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
+          <Field label="Location" error={field("location")} hint="From the Warehouse Master">{(p) => <LocationSelect {...p} value={form.location} onChange={(location) => setForm((f) => ({ ...f, location }))} />}</Field>
+          <Field label="Supplier" error={field("supplierName")} hint={supplierHint}>{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-3">{(p) => <Textarea {...p} rows={2} value={form.remarks} onChange={set("remarks")} />}</Field>
         </div>
       </form>

@@ -116,7 +116,15 @@ describe("Die Cut Master", () => {
     expect((await admin.get("/die-cuts?width=80.2&height=50").expect(200)).body.data).toHaveLength(1);
     expect((await admin.get("/die-cuts?width=100").expect(200)).body.data).toHaveLength(0);
 
-    await admin.patch(`/die-cuts/${die.id}`, { condition: "WORN", location: "Rack B-3" }).expect(200);
+    // Location comes from the Warehouse Master (WAREHOUSE/LOCATION); a typed rack is refused.
+    expect((await admin.patch(`/die-cuts/${die.id}`, { location: "Rack B-3" }).expect(422)).body.issues[0].path).toBe("location");
+    const tools = (await admin.post("/master-data/warehouses", { code: "TOOL", name: "Tool room", kind: "OTHER" }).expect(201)).body.data.id;
+    await admin.post(`/master-data/warehouses/${tools}/locations`, { code: "R-B3" }).expect(201);
+    await admin.patch(`/die-cuts/${die.id}`, { condition: "WORN", location: "tool/r-b3" }).expect(200);
+    expect((await t.db.dieCut.findUniqueOrThrow({ where: { id: die.id } })).location).toBe("TOOL/R-B3");
+    // A location typed before the master stays until somebody changes it.
+    await t.db.dieCut.update({ where: { id: die.id }, data: { location: "Old rack" } });
+    await admin.patch(`/die-cuts/${die.id}`, { location: "Old rack", condition: "WORN" }).expect(200);
     await admin.put(`/die-cuts/${die.id}/status`, { status: "INACTIVE" }).expect(422);
     await admin.put(`/die-cuts/${die.id}/status`, { status: "INACTIVE", reason: "Blade damaged" }).expect(200);
     const audit = await t.db.auditLog.findMany({ where: { entityType: "die_cut" }, orderBy: { id: "asc" } });

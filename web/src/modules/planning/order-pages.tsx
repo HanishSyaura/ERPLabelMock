@@ -1,12 +1,14 @@
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
 import { Fragment, useCallback, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { RecordLabelDialog } from "@/modules/labels/record-label";
 import { DataTable, ErrorState, LoadingState, PageHeader, Paged, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge, statusLabel } from "@/components/status";
 import { Badge, Button, Card, Select } from "@/components/ui";
 import { api } from "@/lib/api";
+import type { ReasonOption } from "./reason-select";
 import { formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
@@ -444,6 +446,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "journey" ? "journey" : params.get("tab") === "conversion" ? "conversion" : "route";
   const [dialog, setDialog] = useState<WoDialog | null>(null);
+  const holdReasons = useQuery({ queryKey: ["planning", "hold-reasons"], queryFn: () => api.get<ReasonOption[]>("/planning/hold-reasons"), enabled: dialog?.kind === "hold" });
   const close = () => (setDialog(null), refetch());
   const workable = ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.status);
   const allDone = wo.processes.every((p) => p.status === "COMPLETED");
@@ -584,7 +587,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         <NoteConfirmDialog title={`Release ${wo.woNo}?`} message="Operators can then Check In on it with the handheld." confirmLabel="Release" noteLabel="Note" run={() => api.post(`/planning/work-orders/${wo.id}/release`)} success={`${wo.woNo} released to the shopfloor.`} onClose={close} />
       )}
       {dialog?.kind === "hold" && (
-        <NoteConfirmDialog title={`Put ${wo.woNo} on hold?`} message="No new Check In is accepted while it is on hold. All machines must be checked out first." confirmLabel="Put on hold" tone="danger" run={(reason) => api.post(`/planning/work-orders/${wo.id}/hold`, { reason })} success={`${wo.woNo} is on hold.`} onClose={close} />
+        <NoteConfirmDialog title={`Put ${wo.woNo} on hold?`} message="No new Check In is accepted while it is on hold. All machines must be checked out first." confirmLabel="Put on hold" tone="danger" reasons={holdReasons.data} run={(reason, reasonCodeId) => api.post(`/planning/work-orders/${wo.id}/hold`, { reason, reasonCodeId })} success={`${wo.woNo} is on hold.`} onClose={close} />
       )}
       {dialog?.kind === "unhold" && <NoteConfirmDialog title={`Release the hold on ${wo.woNo}?`} message="Operators can Check In again." confirmLabel="Release hold" run={(reason) => api.post(`/planning/work-orders/${wo.id}/unhold`, { reason })} success="Hold released." onClose={close} />}
       {dialog?.kind === "cancel" && <NoteConfirmDialog title={`Cancel ${wo.woNo}?`} message="Only possible before production starts. Its MRS that never moved material are cancelled too; an MRS with material out stays open so the unused material can be returned." confirmLabel="Cancel Job Order" tone="danger" run={(reason) => api.post(`/planning/work-orders/${wo.id}/cancel`, { reason })} success={`${wo.woNo} cancelled.`} onClose={close} />}

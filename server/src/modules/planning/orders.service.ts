@@ -9,6 +9,7 @@ import { productionSnapshot } from "../bom/bom.service";
 import { cardSnapshot, sampleCardSnapshot } from "../bom/product.service";
 import { rejectHold } from "../shopfloor/reject-limit";
 import { recomputeMachine, resumedStatus } from "../shopfloor/state";
+import { checkReasonId } from "./reasons";
 
 /**
  * Production Job Order (customer order for one Parent Code) -> Job Orders
@@ -310,7 +311,7 @@ export async function releaseWorkOrder(tx: Tx, a: Actor, id: string, now: Date) 
   return updated;
 }
 
-export async function holdWorkOrder(tx: Tx, a: Actor, id: string, hold: boolean, reason: string | null, now: Date) {
+export async function holdWorkOrder(tx: Tx, a: Actor, id: string, hold: boolean, reason: string | null, now: Date, reasonCodeId?: string | null) {
   const wo = await lockWo(tx, id);
   if (hold) {
     if (!["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.status)) throw errors.rule("WO_NOT_ACTIVE", "Only released or in-progress Job Orders can be put on hold.");
@@ -318,13 +319,14 @@ export async function holdWorkOrder(tx: Tx, a: Actor, id: string, hold: boolean,
       throw errors.rule("WO_RUNNING", "A machine is still running this Job Order. The operator must Check Out first.");
     }
     if (!reason) throw errors.validation([{ path: "reason", message: "Give the reason for the hold" }]);
-    const updated = await tx.workOrder.update({ where: { id }, data: { status: "ON_HOLD", holdReason: reason, updatedById: a.user.id } });
-    await audit(tx, a, "work_order", id, wo.woNo, "JOB_ORDER_ON_HOLD", { previous: { status: wo.status }, next: { status: "ON_HOLD" }, remarks: reason });
+    const code = await checkReasonId(tx, "HOLD", reasonCodeId);
+    const updated = await tx.workOrder.update({ where: { id }, data: { status: "ON_HOLD", holdReason: reason, holdReasonCodeId: code?.id ?? null, updatedById: a.user.id } });
+    await audit(tx, a, "work_order", id, wo.woNo, "JOB_ORDER_ON_HOLD", { previous: { status: wo.status }, next: { status: "ON_HOLD", reasonCode: code?.code ?? null }, remarks: reason });
     return updated;
   }
   if (wo.status !== "ON_HOLD") throw errors.rule("WO_NOT_ON_HOLD", "This Job Order is not on hold.");
   const status = await resumedStatus(tx, id);
-  const updated = await tx.workOrder.update({ where: { id }, data: { status, holdReason: null, updatedById: a.user.id } });
+  const updated = await tx.workOrder.update({ where: { id }, data: { status, holdReason: null, holdReasonCodeId: null, updatedById: a.user.id } });
   await audit(tx, a, "work_order", id, wo.woNo, "JOB_ORDER_RELEASED_FROM_HOLD", { previous: { status: "ON_HOLD" }, next: { status }, remarks: reason });
   for (const p of wo.processes) if (p.assignedMachineId) await recomputeMachine(tx, p.assignedMachineId, now);
   return updated;
