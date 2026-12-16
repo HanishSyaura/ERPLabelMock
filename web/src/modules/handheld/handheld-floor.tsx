@@ -78,7 +78,7 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
         {items.map((c, i) => {
           const a = answers[i] ?? {};
           const set = (patch: Answer) => setAnswers((all) => ({ ...all, [i]: { ...all[i], ...patch } }));
-          const limits = [c.min !== null ? `min ${c.min}` : null, c.max !== null ? `max ${c.max}` : null].filter(Boolean).join(", ");
+          const limits = [c.min != null ? `min ${c.min}` : null, c.max != null ? `max ${c.max}` : null].filter(Boolean).join(", ");
           return (
             <li key={i} className="rounded-md edge bg-surface p-3">
               <p className="text-lg font-semibold">
@@ -303,7 +303,7 @@ export function HandheldRolls() {
   const buttons: { a: "MOVE" | "HOLD" | "RELEASE" | "USE"; label: string; icon: typeof Play; show: boolean }[] = roll
     ? [
         { a: "MOVE", label: "Move", icon: MoveRight, show: roll.status === "OPEN" || roll.status === "HOLD" },
-        { a: "USE", label: "Used by the next process", icon: Play, show: roll.status === "OPEN" },
+        { a: "USE", label: "Use on next process", icon: Play, show: roll.status === "OPEN" },
         { a: "HOLD", label: "Hold", icon: Hand, show: roll.status === "OPEN" },
         { a: "RELEASE", label: "Release", icon: Unlock, show: roll.status === "HOLD" },
       ]
@@ -312,7 +312,7 @@ export function HandheldRolls() {
   return (
     <div className="space-y-4">
       <ModuleBand module="production" title="Rolls" onBack={() => navigate("/hh/module/production")} />
-      <ScanBox label="Scan the roll label, or type the roll number" placeholder="e.g. ROL-2026-00001" onScan={(c) => void find(c)} busy={busy} autoFocus />
+      <ScanBox label="Scan the roll label, or type the roll number" placeholder="e.g. ROL-2026-000001" onScan={(c) => void find(c)} busy={busy} autoFocus />
       {error && <Alert tone="danger">{error}</Alert>}
       {done && (
         <div role="status" className="alert alert-success text-base">
