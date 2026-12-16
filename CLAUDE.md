@@ -1,8 +1,10 @@
 # CLAUDE.md – Label MES
 
 Label printing Manufacturing ERP. Scope is fixed: **BOM, Planning, Shopfloor,
-QC** (TBS ERP structure), **Sample** (user request 2026-12-15) plus minimum
-supporting functions. Don't add other ERP modules. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
+QC**, **Sample** (user request 2026-12-15) plus minimum
+supporting functions. Don't add other ERP modules. TBS ERP was the starting
+point only (user decision 2026-12-16): this is an enhanced version, not bound to TBS
+names, menus or screens. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
 Database conventions: `docs/DATABASE_DESIGN.md`.
 
 ## Commands
@@ -26,8 +28,9 @@ Run typecheck, test and build before declaring work done.
 
 ## Rules
 
-- **Menu names are TBS names.** `web/src/config/navigation.ts` is the single
-  menu source (routes, sidebar, breadcrumbs). Don't rename or reorder items.
+- **Menu:** `web/src/config/navigation.ts` is the single menu source (routes,
+  sidebar, breadcrumbs). Names and order are ours to improve (no longer TBS names,
+  2026-12-16); keep old paths working with a redirect when a route moves.
   A page not built yet renders `NotBuiltPage`; set `built: true` and register
   the component in `PAGE_REGISTRY` (`web/src/app/router.tsx`) when done.
   Detail/create routes go in `MODULE_ROUTES`. All master data lists sit in
