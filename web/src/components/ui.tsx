@@ -18,23 +18,23 @@ import { InlineDialog } from "./embed";
 /* ---------- Button ---------- */
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg" | "xl";
+/* daisyUI buttons (btn). */
 const variants: Record<Variant, string> = {
-  primary: "press bg-action text-on-fill border-edge",
-  secondary: "press bg-surface text-text border-edge hover:bg-surface-2",
-  ghost: "bg-transparent text-text border-transparent hover:bg-neutral-soft",
-  danger: "press bg-danger-fill text-on-fill border-edge hover:opacity-90",
+  primary: "btn-primary",
+  secondary: "border-edge bg-base-100 hover:bg-base-200",
+  ghost: "btn-ghost",
+  danger: "btn-error",
 };
 const sizes: Record<Size, string> = {
   // Phones get 40–44px touch targets; desktop keeps the compact sizes.
-  sm: "h-10 sm:h-8 px-3 text-sm gap-1.5",
+  sm: "btn-sm h-10 sm:h-8 px-3 text-sm gap-1.5",
   md: "h-11 sm:h-9 px-4 text-sm gap-2",
-  lg: "h-11 px-5 text-base gap-2",
+  lg: "btn-lg h-11 px-5 text-base gap-2",
   // Handheld: large touch targets
-  xl: "h-14 px-6 text-lg gap-3",
+  xl: "btn-xl h-14 px-6 text-lg gap-3",
 };
 
-const buttonBase =
-  "inline-flex shrink-0 items-center justify-center rounded-md border-(length:--edge-w) font-medium whitespace-nowrap transition-[color,background-color,translate,box-shadow] duration-100 disabled:cursor-not-allowed disabled:opacity-50";
+const buttonBase = "btn shrink-0 font-medium whitespace-nowrap";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
@@ -75,20 +75,20 @@ export function LinkButton({ to, variant = "secondary", size = "md", className, 
 }
 
 /* ---------- Form controls ---------- */
-const control =
-  "w-full rounded-md edge bg-surface px-3 text-base sm:text-sm text-text placeholder:text-muted/70 focus:border-focus focus:outline-none focus:ring-2 focus:ring-focus/25 disabled:bg-surface-2 disabled:text-muted aria-[invalid=true]:border-danger";
+/* daisyUI form controls (input, select, textarea). */
+const control = "w-full text-base sm:text-sm placeholder:text-muted/70 aria-[invalid=true]:border-error";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
-  return <input ref={ref} className={cn(control, "h-11 sm:h-9", className)} {...rest} />;
+  return <input ref={ref} className={cn("input", control, "h-11 sm:h-9", className)} {...rest} />;
 });
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cn(control, "min-h-20 py-2", className)} {...rest} />;
+  return <textarea ref={ref} className={cn("textarea", control, "min-h-20 py-2", className)} {...rest} />;
 });
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select({ className, children, ...rest }, ref) {
   return (
-    <select ref={ref} className={cn(control, "h-11 sm:h-9 pr-8", className)} {...rest}>
+    <select ref={ref} className={cn("select", control, "h-11 sm:h-9", className)} {...rest}>
       {children}
     </select>
   );
@@ -131,7 +131,7 @@ export function Field({
 export function Checkbox({ label, description, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; description?: string }) {
   return (
     <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-      <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" {...rest} />
+      <input type="checkbox" className="checkbox checkbox-sm checkbox-primary mt-0.5 shrink-0" {...rest} />
       <span className="min-w-0">
         <span className="block">{label}</span>
         {description && <span className="block text-xs text-muted">{description}</span>}
@@ -142,21 +142,22 @@ export function Checkbox({ label, description, ...rest }: InputHTMLAttributes<HT
 
 /* ---------- Display ---------- */
 export type Tone = "neutral" | "primary" | "success" | "warning" | "danger" | "info";
+/* daisyUI soft badges. */
 const tones: Record<Tone, string> = {
-  neutral: "bg-neutral-soft text-muted",
-  primary: "bg-primary-soft text-primary",
-  success: "bg-success-soft text-success",
-  warning: "bg-warning-soft text-warning",
-  danger: "bg-danger-soft text-danger",
-  info: "bg-info-soft text-info",
+  neutral: "badge-neutral",
+  primary: "badge-primary",
+  success: "badge-success",
+  warning: "badge-warning",
+  danger: "badge-error",
+  info: "badge-info",
 };
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center gap-1 rounded-md border-(length:--badge-edge-w) border-edge px-2 py-0.5 text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cn("badge badge-soft badge-sm h-auto min-h-5 gap-1 py-0.5 font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 
 export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("min-w-0 rounded-lg edge lift bg-surface", className)}>
+    <section className={cn("card card-border min-w-0 border-edge bg-base-100 shadow-sm", className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-3 edge-b px-4 py-3">
           <h2 className="text-[0.9375rem] font-semibold">{title}</h2>
@@ -208,7 +209,7 @@ export function Dialog({
   }, [open, inline]);
   if (inline)
     return open ? (
-      <section className="min-w-0 rounded-md edge lift bg-surface">
+      <section className="card card-border min-w-0 border-edge bg-base-100 shadow-sm">
         <header className="edge-b px-5 py-4">
           <h2 className="text-lg leading-snug font-bold">{title}</h2>
           {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
@@ -228,18 +229,22 @@ export function Dialog({
         onClose();
       }}
       className={cn(
-        "m-auto w-[calc(100%-2rem)] rounded-xl edge bg-surface p-0 text-text backdrop:bg-black/50 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none",
-        size === "sm" ? "max-w-md" : size === "md" ? "max-w-xl" : size === "lg" ? "max-w-3xl" : "max-w-6xl",
+        "modal modal-bottom sm:modal-middle",
       )}
     >
       {open && (
-        <div className="flex max-h-[92dvh] flex-col sm:max-h-[85vh]">
+        <div
+          className={cn(
+            "modal-box flex max-h-[92dvh] w-full flex-col p-0 sm:max-h-[85vh] sm:w-[calc(100%-2rem)]",
+            size === "sm" ? "sm:max-w-md" : size === "md" ? "sm:max-w-xl" : size === "lg" ? "sm:max-w-3xl" : "sm:max-w-6xl",
+          )}
+        >
           <header className="flex items-start justify-between gap-4 edge-b px-5 py-4">
             <div className="min-w-0">
               <h2 className="text-lg leading-snug font-bold">{title}</h2>
               {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
             </div>
-            <button onClick={onClose} className="-m-1 rounded p-2 text-muted hover:bg-neutral-soft hover:text-text sm:m-0 sm:p-1" aria-label="Close">
+            <button onClick={onClose} className="btn btn-sm btn-circle btn-ghost -m-1 text-muted sm:m-0" aria-label="Close">
               <X className="size-4" />
             </button>
           </header>

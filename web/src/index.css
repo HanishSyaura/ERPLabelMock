@@ -2,164 +2,167 @@
 @import "@fontsource-variable/dm-sans";
 
 /*
- * Design tokens. Components use these (bg-surface, text-muted, border-line,
- * bg-action...) - never raw palette classes or hex values.
+ * daisyUI (github.com/saadeghi/daisyui, MIT) is the component library and the
+ * colour source: two themes, "light" and "dark" (data-theme on <html>, or the
+ * system setting when none is chosen). Use daisyUI components (btn, input,
+ * select, badge, card, menu, tabs, table, modal ...) with their theme colours.
  *
- * Neobrutalism style (after github.com/ekmas/neobrutalism-components, MIT):
- * strong edges, hard shadows, flat colour. Edges and shadows mark boxes and
- * buttons only; lines inside a box stay quiet (--c-line) so dense data is easy
- * to read.
+ * The app tokens below (bg-surface, text-muted, border-line, bg-action ...) are
+ * derived from the daisyUI theme, so every page follows it - never raw palette
+ * classes or hex values.
  */
-:root {
-  --c-bg: #e3edfd;
-  --c-surface: #ffffff;
-  --c-surface-2: #f3f7fe;
-  --c-line: #d3dceb;
-  --c-text: #000000;
-  --c-muted: #4b5568;
-  --c-primary: #1d4ed8;
-  --c-primary-hover: #1e40af;
-  --c-primary-soft: #cfe0ff;
-  --c-success: #0b5230;
-  --c-success-soft: #8df0bd;
-  --c-warning: #5c4300;
-  --c-warning-soft: #ffe066;
-  --c-danger: #a01216;
-  --c-danger-soft: #ffd0d1;
-  --c-info: #0b4f61;
-  --c-info-soft: #b5ecf8;
-  --c-neutral-soft: #e6ebf4;
-  --c-focus: #2563eb;
-  /* Outlines of boxes and buttons, and their hard shadows. */
-  --c-edge: #000000;
-  --edge-w: 2px;
-  --badge-edge-w: 1.5px;
-  --lift: 4px 4px 0 0 var(--c-edge);
-  --press: 3px 3px 0 0 var(--c-edge);
-  --press-x: 3px;
-  /* Filled areas (buttons, bars, status bands): always black text on them. */
-  --c-action: #5294ff;
-  --c-success-fill: #4fdb93;
-  --c-warning-fill: #ffc928;
-  --c-danger-fill: #ff7a7c;
-  --c-info-fill: #62d3ec;
-  --c-on-fill: #000000;
+@plugin "daisyui" {
+  themes: false;
+  logs: false;
+}
+
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  prefersdark: false;
   color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f3f5f9;
+  --color-base-300: #e4e8ef;
+  --color-base-content: #1c2433;
+  --color-primary: #1d4ed8;
+  --color-primary-content: #ffffff;
+  --color-secondary: #4f46e5;
+  --color-secondary-content: #ffffff;
+  --color-accent: #0f766e;
+  --color-accent-content: #ffffff;
+  --color-neutral: #263244;
+  --color-neutral-content: #f5f7fb;
+  --color-info: #0e7490;
+  --color-info-content: #ffffff;
+  --color-success: #15803d;
+  --color-success-content: #ffffff;
+  --color-warning: #b45309;
+  --color-warning-content: #ffffff;
+  --color-error: #b91c1c;
+  --color-error-content: #ffffff;
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --c-bg: #2a3650;
-    --c-surface: #1a2232;
-    --c-surface-2: #222c40;
-    --c-line: #3a4762;
-    --c-text: #f1f5fb;
-    --c-muted: #a9b6cc;
-    --c-primary: #8ab6ff;
-    --c-primary-hover: #b3cfff;
-    --c-primary-soft: #23365c;
-    --c-success: #6fe8ac;
-    --c-success-soft: #0f3d29;
-    --c-warning: #ffd84d;
-    --c-warning-soft: #453607;
-    --c-danger: #ff9c9c;
-    --c-danger-soft: #4d1d22;
-    --c-info: #7fdcf0;
-    --c-info-soft: #123f4c;
-    --c-neutral-soft: #2c374e;
-    --c-focus: #8ab6ff;
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
-  --c-bg: #2a3650;
-  --c-surface: #1a2232;
-  --c-surface-2: #222c40;
-  --c-line: #3a4762;
-  --c-text: #f1f5fb;
-  --c-muted: #a9b6cc;
-  --c-primary: #8ab6ff;
-  --c-primary-hover: #b3cfff;
-  --c-primary-soft: #23365c;
-  --c-success: #6fe8ac;
-  --c-success-soft: #0f3d29;
-  --c-warning: #ffd84d;
-  --c-warning-soft: #453607;
-  --c-danger: #ff9c9c;
-  --c-danger-soft: #4d1d22;
-  --c-info: #7fdcf0;
-  --c-info-soft: #123f4c;
-  --c-neutral-soft: #2c374e;
-  --c-focus: #8ab6ff;
+@plugin "daisyui/theme" {
+  name: "dark";
+  default: false;
+  prefersdark: true;
   color-scheme: dark;
+  --color-base-100: #1b2230;
+  --color-base-200: #151b26;
+  --color-base-300: #10151e;
+  --color-base-content: #e6ebf3;
+  --color-primary: #7aa7ff;
+  --color-primary-content: #0a1326;
+  --color-secondary: #a5b4fc;
+  --color-secondary-content: #0f1030;
+  --color-accent: #5eead4;
+  --color-accent-content: #04201d;
+  --color-neutral: #2b3547;
+  --color-neutral-content: #e6ebf3;
+  --color-info: #67d4ec;
+  --color-info-content: #05262e;
+  --color-success: #5fd98e;
+  --color-success-content: #05240f;
+  --color-warning: #fbbf4a;
+  --color-warning-content: #2a1a00;
+  --color-error: #ff8a8a;
+  --color-error-content: #2b0707;
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --press-x: 0;
-  }
+/* App tokens, all taken from the daisyUI theme in use. */
+:root,
+[data-theme] {
+  --c-bg: var(--color-base-200);
+  --c-surface: var(--color-base-100);
+  --c-surface-2: color-mix(in oklab, var(--color-base-content) 4%, var(--color-base-100));
+  --c-line: color-mix(in oklab, var(--color-base-content) 12%, var(--color-base-100));
+  --c-text: var(--color-base-content);
+  --c-muted: color-mix(in oklab, var(--color-base-content) 70%, var(--color-base-100));
+  --c-primary-hover: color-mix(in oklab, var(--color-primary) 85%, var(--color-base-content));
+  --c-primary-soft: color-mix(in oklab, var(--color-primary) 14%, var(--color-base-100));
+  --c-success-soft: color-mix(in oklab, var(--color-success) 14%, var(--color-base-100));
+  --c-warning-soft: color-mix(in oklab, var(--color-warning) 16%, var(--color-base-100));
+  --c-danger-soft: color-mix(in oklab, var(--color-error) 14%, var(--color-base-100));
+  --c-info-soft: color-mix(in oklab, var(--color-info) 14%, var(--color-base-100));
+  --c-neutral-soft: color-mix(in oklab, var(--color-base-content) 8%, var(--color-base-100));
+  /* Outlines of boxes and their shadow (daisyUI card look). */
+  --c-edge: color-mix(in oklab, var(--color-base-content) 16%, var(--color-base-100));
+  --edge-w: 1px;
+  --badge-edge-w: 1px;
+  --lift: 0 1px 2px 0 rgb(0 0 0 / 0.05), 0 1px 3px 0 rgb(0 0 0 / 0.04);
+  /* Text on filled areas (active choices, bars, status bands, toasts). */
+  --c-on-fill: var(--color-primary-content);
 }
 
 @theme inline {
+  /* primary, success, warning, info, error, neutral and base-* come from daisyUI. */
   --color-bg: var(--c-bg);
   --color-surface: var(--c-surface);
   --color-surface-2: var(--c-surface-2);
   --color-line: var(--c-line);
   --color-text: var(--c-text);
   --color-muted: var(--c-muted);
-  --color-primary: var(--c-primary);
   --color-primary-hover: var(--c-primary-hover);
   --color-primary-soft: var(--c-primary-soft);
-  --color-success: var(--c-success);
   --color-success-soft: var(--c-success-soft);
-  --color-warning: var(--c-warning);
   --color-warning-soft: var(--c-warning-soft);
-  --color-danger: var(--c-danger);
+  --color-danger: var(--color-error);
   --color-danger-soft: var(--c-danger-soft);
-  --color-info: var(--c-info);
   --color-info-soft: var(--c-info-soft);
   --color-neutral-soft: var(--c-neutral-soft);
-  --color-focus: var(--c-focus);
+  --color-focus: var(--color-primary);
   --color-edge: var(--c-edge);
-  --color-action: var(--c-action);
-  --color-success-fill: var(--c-success-fill);
-  --color-warning-fill: var(--c-warning-fill);
-  --color-danger-fill: var(--c-danger-fill);
-  --color-info-fill: var(--c-info-fill);
+  --color-action: var(--color-primary);
+  --color-success-fill: var(--color-success);
+  --color-warning-fill: var(--color-warning);
+  --color-danger-fill: var(--color-error);
+  --color-info-fill: var(--color-info);
   --color-on-fill: var(--c-on-fill);
 }
 
 @theme {
-  --radius-sm: 4px;
-  --radius-md: 5px;
-  --radius-lg: 5px;
-  --radius-xl: 5px;
-  --radius-2xl: 5px;
   --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
 }
 
 /*
- * Box treatment shared by buttons, inputs, cards, tables and dialogs.
+ * Boxes in page markup (panels, tables, tiles): a quiet border and a small
+ * shadow, like a daisyUI card.
  */
 @utility edge {
   border: var(--edge-w) solid var(--c-edge);
 }
 @utility edge-b {
-  border-bottom: var(--edge-w) solid var(--c-edge);
+  border-bottom: var(--edge-w) solid var(--c-line);
 }
 @utility edge-t {
-  border-top: var(--edge-w) solid var(--c-edge);
+  border-top: var(--edge-w) solid var(--c-line);
 }
 @utility lift {
   box-shadow: var(--lift);
 }
-/* Buttons: raised, and pushed into the page on hover / press. */
+/* Clickable boxes: a little more shadow on hover. */
 @utility press {
-  box-shadow: var(--press);
+  box-shadow: var(--lift);
+  transition: box-shadow 120ms, background-color 120ms;
   &:not(:disabled):hover {
-    translate: var(--press-x) var(--press-x);
-    box-shadow: none;
+    box-shadow: 0 4px 10px -2px rgb(0 0 0 / 0.12);
   }
 }
 
@@ -236,13 +239,13 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--c-focus);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
 /* Machine schedule: a cut-queue (urgent insert) bar is striped so it stands out from the normal plan. */
 .cut-queue-stripes {
-  background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--c-danger) 18%, transparent) 6px 12px);
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--color-error) 18%, transparent) 6px 12px);
 }
 
 

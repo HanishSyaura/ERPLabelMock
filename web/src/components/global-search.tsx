@@ -51,7 +51,7 @@ export function GlobalSearch() {
   const showing = open && q.trim().length > 0;
   return (
     <div ref={ref} className="relative w-full max-w-md min-w-0">
-      <label className="flex h-9 items-center gap-2 rounded-md edge bg-surface px-2.5 focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/30">
+      <label className="input h-9 w-full gap-2 px-2.5">
         <Search className="size-4 shrink-0 text-muted" />
         <input
           ref={input}
@@ -71,10 +71,10 @@ export function GlobalSearch() {
           aria-expanded={showing}
           aria-controls="global-search-list"
         />
-        {records.isFetching ? <Spinner className="size-4" /> : <kbd className="hidden rounded border border-line px-1 text-[10px] text-muted sm:block">Ctrl K</kbd>}
+        {records.isFetching ? <Spinner className="size-4" /> : <kbd className="kbd kbd-xs hidden sm:inline-flex">Ctrl K</kbd>}
       </label>
       {showing && (
-        <ul id="global-search-list" role="listbox" className="absolute top-10 left-0 z-40 max-h-[70vh] w-[min(28rem,calc(100vw-1rem))] overflow-auto rounded-md edge lift bg-surface p-1">
+        <ul id="global-search-list" role="listbox" className="absolute top-10 left-0 z-40 max-h-[70vh] w-[min(28rem,calc(100vw-1rem))] overflow-auto rounded-box border border-line bg-base-100 p-1 shadow-lg">
           {!records.isFetching && !list.length && <li className="px-3 py-2 text-sm text-muted">{debounced.length < 2 ? "Keep typing…" : `Nothing matches “${q.trim()}”.`}</li>}
           {list.map((h, i) => (
             <li key={`${h.type}-${h.path}`} role="option" aria-selected={i === active}>

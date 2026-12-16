@@ -148,10 +148,13 @@ Run typecheck, test and build before declaring work done.
   `total` / `onPage` for server paging (lists that keep growing), otherwise it
   pages the rows itself. Hand-written tables use `<Paged>`. Tables with form
   inputs or a line to pick stay on one page.
-- **Neobrutalism style (2026-12-08, whole app):** tokens and utilities in
-  `web/src/index.css`. `edge` + `lift` for page-level boxes; lines inside a box
-  stay `border-line`. Filled areas use `*-fill` / `action` with `on-fill` text
-  (always black). Sentence case, plain words. Quantities on screen go through
+- **daisyUI style (2026-12-16, user request, whole app; replaces neobrutalism):**
+  daisyUI 5 plugin with two themes, `light` and `dark` (`data-theme` on <html>, else the
+  system setting), in `web/src/index.css`. Use daisyUI components and theme colours
+  (`btn`, `input`, `select`, `badge`, `card`, `menu`, `tabs`, `table`, `modal`,
+  `alert`, `bg-base-100`, `text-primary` …). The app tokens (`bg-surface`, `text-muted`,
+  `border-line`, `edge`, `lift`, `bg-action`, `*-fill`, `text-on-fill`) are derived from the
+  theme and still valid. Sentence case, plain words. Quantities on screen go through
   `formatQty()` (not in inputs or printed labels). The Master Card page is
   read-only; `?mc=edit&step=` opens the draft form (moving on saves, leaving
   unsaved asks).
