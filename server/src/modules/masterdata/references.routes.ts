@@ -108,6 +108,7 @@ const MASTERS: MasterDef[] = [
       email,
       paymentTerms: text(60),
       packingNote: text(500),
+      salesMayApproveSample: z.preprocess((v) => (v === "true" ? true : v === "false" || v === "" ? false : v), z.boolean()).default(false),
       remarks: text(500),
     }),
   },

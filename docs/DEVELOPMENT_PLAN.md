@@ -411,6 +411,41 @@ already include sample Job Orders), RFID inlay / encoding / readability tests
 (need reader and encoder hardware, and the chip and EPC scheme on the Master Card),
 customer master.
 
+### Customer artwork, who confirms, colour variants (2026-12-16)
+
+User's flow: the customer gives a draft artwork or a sample → production reproduces
+it → sales (only when the customer leaves it to them) or the customer (photo, sample
+card with colour variations, signature) confirms → then the sales order.
+
+- **Files** on a request (customer's draft artwork, customer's sample, other) and on
+  a round (evidence of the answer). Kept once, never changed or removed
+  (`sample_files`, append-only). Anybody who may see samples may open them.
+- **Set up label** (request without a label): our artwork → new Parent Code, the
+  finished-good part (Artwork No. = Parent Code, unit = the request's unit), its first
+  Master Card draft (customer code filled in when the customer name or code is in the
+  Customer Master), linked to the request. Needs `sample.manage`, `bom.create` and
+  `bom.material.manage`.
+- **Who confirmed:** customer (name required) or sales for the customer – only for a
+  customer marked "Sales may confirm samples" in the Customer Master (user confirmed
+  2026-12-16); the sales person (a user who may manage samples) is required, a note is
+  optional. Evidence files optional (user confirmed).
+- **Variants on one Job Order** (user confirmed): the sample card with its colour
+  variations is printed in the round's one Job Order; the round says how many are
+  printed (planned, usually 3, suggested for colour samples), not enforced.
+- **Colour variants** per round (A, B, C … as on the sample card; L*a*b* per colour of
+  the round's card; ΔE00 to the frozen colour standard revision shown). Added only
+  while the round is open, never changed. A round with variants is approved with the
+  chosen one; its colours become new revisions of the colour standards (same
+  measurement conditions and tolerance, source "Sample … variant …"; none when the
+  target is equal). The Customer Approval of the colour is for that new revision.
+
+Decided (user, 2026-12-16):
+- The approved sample stays the golden sample of its frozen revision, which still
+  names the old colour revisions. A new draft takes the new colour targets when it is
+  frozen or released; it needs a new sample only when the customer asks for one
+  ("Approved sample needed before release" on the label, as before).
+- The sales order itself stays outside the system (no sales module in scope).
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed

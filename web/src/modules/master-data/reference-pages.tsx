@@ -257,8 +257,10 @@ export function CustomerMasterPage() {
       { key: "email", label: "E-mail" },
       { key: "paymentTerms", label: "Payment terms", hint: "As agreed, e.g. 30 days" },
       { key: "packingNote", label: "Packing / labelling requirements", kind: "textarea" },
+      { key: "salesMayApproveSample", label: "Sales may confirm samples", kind: "select", options: { false: "No, the customer confirms", true: "Yes, the customer lets sales decide" } },
       { key: "remarks", label: "Remarks", kind: "textarea" },
     ],
+    defaults: { salesMayApproveSample: "false" },
   };
   return <ReferenceMasterPage config={config} rows={rows} {...f} />;
 }

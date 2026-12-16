@@ -244,6 +244,12 @@ Run typecheck, test and build before declaring work done.
   customer answer; approved = golden sample, closes the request and writes Customer Approval
   rows for the card's artwork and colours. `products.require_sample` blocks a release without
   a golden sample of that exact revision (`sampleProblems()`). Stage = `stageOf()`.
+  **Customer files / who confirmed / variants (2026-12-16):** `sample_files` (request: customer
+  artwork or sample; round: evidence) and `sample_variants` are append-only; `setupLabel()` makes
+  Parent Code + part + first draft for a new label; an answer is by CUSTOMER (name) or
+  SALES_ON_BEHALF (sales user; only customers with `customers.sales_may_approve_sample`); a round
+  plans its colour variants (`planned_variants`, one Job Order, usually 3); a chosen variant becomes new
+  colour standard revisions (`adoptVariant()`), and the COLOUR approval points to them.
   `server/tests/samples.test.ts`.
 - **Reason codes (2026-12-16, `planning/reasons.ts`):** categories ADDITIONAL_ISSUE, REJECT,
   SCRAP, DOWNTIME, BREAKDOWN, MACHINE_CHANGE, HOLD, all kept in Master Data › Reason Code.

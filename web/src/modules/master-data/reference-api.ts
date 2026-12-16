@@ -35,6 +35,7 @@ export interface Customer extends Base {
   email: string | null;
   paymentTerms: string | null;
   packingNote: string | null;
+  salesMayApproveSample: boolean;
   remarks: string | null;
 }
 export interface EndUser extends Base {
