@@ -17,7 +17,7 @@ import { useMrs, useMrsList } from "./ops-api";
  * Issue material, start to end:
  *   1 MRS     pick an open Material Requisition Sheet
  *   2 Issue   quantity and lot / roll no. per line (defaults: what is still to issue);
- *             lots come from the part's Location Qty; Require-IQC parts need a lot that passed IQC
+ *             Require-IQC parts need a lot that passed IQC (stock is kept in the WMS)
  *   Done      what was issued, and next: run the Job Order
  * Each line is issued as its own movement (the server checks every limit).
  */
@@ -39,7 +39,7 @@ export function IssueMaterialJourney() {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ line: string; ok: boolean; text: string }[]>([]);
 
-  // Lots on hand per part (Location Qty) as suggestions.
+  // Part details: whether a lot must have passed IQC.
   const materialIds = [...new Set(lines.map((l) => l.materialId))];
   const partQueries = useQueries({ queries: materialIds.map((id) => ({ queryKey: ["materials", "detail", id], queryFn: () => api.get<PartDetail>(`/materials/${id}`) })) });
   const partOf = new Map(partQueries.filter((x) => x.data).map((x) => [x.data!.id, x.data!]));
@@ -114,8 +114,6 @@ export function IssueMaterialJourney() {
                 {lines.map((l) => {
                   const v = val(l.id, l.remainingToIssue);
                   const p = partOf.get(l.materialId);
-                  const lots = (p?.locations ?? []).filter((x) => x.lotNo);
-                  const listId = `lots-${l.id}`;
                   return (
                     <li key={l.id} className="rounded-lg border border-line p-3">
                       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-sm">
@@ -128,14 +126,8 @@ export function IssueMaterialJourney() {
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
-                        <Input value={v.lot} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, lot: e.target.value } }))} list={listId} aria-label={`${l.materialCode} lot`} placeholder="Lot / roll no." />
-                        <datalist id={listId}>
-                          {lots.map((x) => (
-                            <option key={x.id} value={x.lotNo!}>{`${x.warehouseCode}/${x.locationCode} · ${x.qty}`}</option>
-                          ))}
-                        </datalist>
+                        <Input value={v.lot} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, lot: e.target.value } }))} aria-label={`${l.materialCode} lot`} placeholder="Lot / roll no." />
                       </div>
-                      {lots.length > 0 && <p className="mt-1 text-xs text-muted">In stock: {lots.map((x) => `${x.lotNo} (${x.qty} at ${x.warehouseCode}/${x.locationCode})`).join(" · ")}</p>}
                     </li>
                   );
                 })}

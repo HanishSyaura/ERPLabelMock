@@ -582,17 +582,16 @@ try {
     if (code !== "KLC-ALOE200") await post(`/products/${part.product.id}/cards/${draftId}/release`);
     console.log(`  ${code}: Master Card sections ${code === "KLC-ALOE200" ? "added to the draft" : "released as a new revision"}`);
   }
-  // A few raw parts with TBS shipping data and manual Location Qty.
-  for (const [code, data, locs] of [
-    ["PPWG80-330", { nmiNo: "NMI-RM-0001", pcsPerRoll: 1, reorderLevel: 4000, reorderQty: 10000, maxQty: 30000, leadTimeDays: 21, overReceivePct: 5, customCode: "3919.90.9000", controlPoint: "Store A" }, [["WH1", "A-01-01", "R1", "AD-24-1187", 6600, 0], ["WH1", "A-01-02", "R2", "AD-24-1192", 3300, 330]]],
-    ["SGP80-330", { nmiNo: "NMI-RM-0002", reorderLevel: 3000, reorderQty: 8000, leadTimeDays: 14, overReceivePct: 3 }, [["WH1", "A-02-01", "R1", "UPM-55102", 4950, 0]]],
-    ["PEW85-250", { nmiNo: "NMI-RM-0003", requireIqc: true, reorderLevel: 2000, leadTimeDays: 28 }, []],
-    ["INK-UV-C", { nmiNo: "NMI-RM-0010", reorderLevel: 20, reorderQty: 50, leadTimeDays: 7 }, [["WH2", "INK-01", null, "FG-C-24101", 35, 0]]],
-  ] as [string, Body, [string, string, string | null, string, number, number][]][]) {
-    const part = await db.material.findUnique({ where: { code }, include: { locations: true } });
+  // A few raw parts with TBS shipping data (stock is kept in the WMS).
+  for (const [code, data] of [
+    ["PPWG80-330", { nmiNo: "NMI-RM-0001", pcsPerRoll: 1, leadTimeDays: 21, overReceivePct: 5, customCode: "3919.90.9000", controlPoint: "Store A" }],
+    ["SGP80-330", { nmiNo: "NMI-RM-0002", leadTimeDays: 14, overReceivePct: 3 }],
+    ["PEW85-250", { nmiNo: "NMI-RM-0003", requireIqc: true, leadTimeDays: 28 }],
+    ["INK-UV-C", { nmiNo: "NMI-RM-0010", leadTimeDays: 7 }],
+  ] as [string, Body][]) {
+    const part = await db.material.findUnique({ where: { code } });
     if (!part || part.nmiNo) continue;
     await patch(`/materials/${part.id}`, data);
-    if (!part.locations.length) for (const [warehouseCode, locationCode, shelfLocation, lotNo, qty, doHoldQty] of locs) await post(`/materials/${part.id}/locations`, { warehouseCode, locationCode, shelfLocation, lotNo, qty, doHoldQty });
     await call("put", `/materials/${part.id}/uom-conversions`, { items: code.startsWith("INK") ? [{ uom: "BOX", factor: 5, remark: "5 kg tin" }] : [{ uom: "ROLL", factor: Number(part.widthMm ?? 330) / 1000 * Number(part.lengthM ?? 1000), remark: "Full roll" }] });
   }
 
@@ -602,6 +601,79 @@ try {
   await loadVolume({ db, get, post, patch, setClock: (d) => (clock = d), artwork, speedOf, part, mcat, mach, proc, routine, defect, ctnLabel });
 
   await cutQueue();
+
+  // ===== Roll Tracking (run once): rolls named from recorded good output =====
+  // Registered, moved, held / released, split, joined and taken by the next process.
+  // Rolls only name output already recorded; quantities never change here.
+  if (!(await db.productionRoll.count())) {
+    clock = null;
+    const steps = await db.workOrderProcess.findMany({
+      where: { goodQty: { gt: 0 }, workOrder: { pjo: { kind: "PRODUCTION" } } },
+      orderBy: [{ workOrder: { woNo: "asc" } }, { seq: "asc" }],
+      include: { workOrder: { select: { id: true, woNo: true, uom: true, status: true } }, process: { select: { name: true } } },
+    });
+    const byJob = new Map<string, typeof steps>();
+    for (const x of steps) byJob.set(x.workOrderId, [...(byJob.get(x.workOrderId) ?? []), x]);
+    const jobs = [...byJob.values()].filter((js) => js[0]!.seq === Math.min(...js.map((y) => y.seq)) && Number(js[0]!.goodQty) >= 400);
+    const make = async (stepId: string, total: number, count: number, location: string, remarks?: string) => {
+      const qty = Math.floor(total / count);
+      return (await post<{ rolls: { id: string; rollNo: string }[] }>("/rolls", { woProcessId: stepId, qty, count, location, remarks: remarks ?? null, clientTxnId: txn() })).rolls;
+    };
+    const act = (id: string, action: string, b: object = {}) => post(`/rolls/${id}/action`, { action, ...b });
+    const story: string[] = [];
+    // 1. Printed rolls taken by the next process; the last one waits on the WIP rack.
+    const j1 = jobs[0];
+    if (j1) {
+      const [first, next] = j1;
+      const r = await make(first!.id, Number(first!.goodQty), 4, "WIP/A1");
+      if (next) for (const x of r.slice(0, 3)) await act(x.id, "USE", { note: `Loaded for ${next.process.name}` });
+      await act(r[3]!.id, "MOVE", { location: "WIP/A2", note: "Waits for the next shift" });
+      story.push(`${j1[0]!.workOrder.woNo}: 4 rolls of ${first!.process.name}${next ? `, 3 used by ${next.process.name}` : ""}, 1 moved to WIP/A2`);
+    }
+    // 2. A roll with an ink smear held in the QC hold area; another released after checking.
+    const j2 = jobs[1];
+    if (j2) {
+      const r = await make(j2[0]!.id, Number(j2[0]!.goodQty) * 0.9, 3, "WIP/A1");
+      await act(r[0]!.id, "HOLD", { note: "Ink smear on the edge, about 20 m. QC to check" });
+      await act(r[0]!.id, "MOVE", { location: "QA/HOLD-01", note: "Moved to the QC hold area" });
+      await act(r[1]!.id, "HOLD", { note: "Registration doubt at the splice" });
+      await act(r[1]!.id, "RELEASE", { note: "Checked by QC: registration within tolerance" });
+      story.push(`${j2[0]!.workOrder.woNo}: 3 rolls, 1 held in QA/HOLD-01, 1 held and released`);
+    }
+    // 3. A roll split for two slitters (a short piece removed at a splice), two small rolls joined.
+    const j3 = jobs[2];
+    if (j3) {
+      const r = await make(j3[0]!.id, Number(j3[0]!.goodQty) * 0.8, 3, "WIP/A2");
+      const big = (await get<{ qty: string }>(`/rolls/${r[0]!.id}`)).qty;
+      const half = Math.floor(Number(big) / 2);
+      await post(`/rolls/${r[0]!.id}/split`, { parts: [{ qty: half, location: "WIP/A2" }, { qty: half - 50, location: "WIP/A1" }], note: `${Number(big) - 2 * half + 50} removed at a splice`, clientTxnId: txn() });
+      await post("/rolls/merge", { rollIds: [r[1]!.id, r[2]!.id], location: "WIP/QC-RACK", note: "Two short rolls joined for the rewinder", clientTxnId: txn() });
+      story.push(`${j3[0]!.workOrder.woNo}: 1 roll split in two, 2 rolls joined`);
+    }
+    // 4. Rolls of a later process in the finished-goods area.
+    const j4 = jobs.find((js) => js.length > 1 && js !== j1 && js !== j2 && js !== j3);
+    if (j4) {
+      const last = j4[j4.length - 1]!;
+      await make(last.id, Number(last.goodQty), 2, "FG/FG-01", "Finished rolls before packing");
+      story.push(`${j4[0]!.workOrder.woNo}: 2 finished rolls of ${last.process.name} in FG/FG-01`);
+    }
+    console.log("  Roll Tracking:", story.length ? story.join("; ") : "no Job Order with enough good output");
+  }
+  // Rolls of a printed step taken by the next process (runs once).
+  if (!(await db.productionRoll.count({ where: { status: "USED" } }))) {
+    const step = await db.workOrderProcess.findFirst({
+      where: { goodQty: { gte: 400 }, rolls: { none: {} }, workOrder: { pjo: { kind: "PRODUCTION" }, processes: { some: { seq: { gt: 1 }, goodQty: { gt: 0 } } } }, seq: 1 },
+      orderBy: { workOrder: { woNo: "desc" } },
+      include: { workOrder: { select: { woNo: true, processes: { where: { seq: 2 }, include: { process: { select: { name: true } } } } } }, process: { select: { name: true } } },
+    });
+    if (step) {
+      const qty = Math.floor(Number(step.goodQty) / 3);
+      const r = (await post<{ rolls: { id: string }[] }>("/rolls", { woProcessId: step.id, qty, count: 3, location: "WIP/A1", clientTxnId: txn() })).rolls;
+      const next = step.workOrder.processes[0]?.process.name ?? "the next process";
+      for (const x of r.slice(0, 2)) await post(`/rolls/${x.id}/action`, { action: "USE", note: `Loaded for ${next}` });
+      console.log(`  Roll Tracking: ${step.workOrder.woNo}: 3 rolls of ${step.process.name}, 2 used by ${next}`);
+    }
+  }
 
   const counts = {
     parts: await db.material.count(),
@@ -615,6 +687,7 @@ try {
     inspections: await db.qcInspection.count(),
     labels: await db.shippingLabel.count(),
     dies: await db.dieCut.count(),
+    rolls: await db.productionRoll.count(),
   };
   console.log("Done.", counts);
 } finally {

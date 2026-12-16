@@ -38,8 +38,7 @@ Run typecheck, test and build before declaring work done.
   Master, Supplier Master,
   Warehouse Master (2026-12-15, `masterdata/references.routes.ts`,
   mounted at `/master-data`). Units are validated against the master with
-  `checkUoms()` (defaults seeded by `db:seed`); Location Qty must name an
-  active warehouse + location (`checkStorage()`); customer / supplier fields
+  `checkUoms()` (defaults seeded by `db:seed`); customer / supplier fields
   keep their text and suggest from the masters (`reference-pickers.tsx`); a
   Master Card customer code found in the Customer Master gives the product
   the customer's name on release. **Master links (2026-12-16):** die, print tool, ink batch
@@ -69,8 +68,11 @@ Run typecheck, test and build before declaring work done.
   Card sections live in the revisioned `spec` JSON (header, AFRF-CS, die cut
   spec, `bomDetail`, `processDetail`). QPA is computed only
   in `server/src/modules/bom/qpa.ts` and returned with its formula text – never
-  re-implement it in the web. Location Qty / reorder / DO hold are manual until
-  the WMS integration. `requireIqc` blocks issuing lots without a passed IQC.
+  re-implement it in the web. **No stock in this system (2026-12-16, user request):**
+  quantities per location, reorder and DO hold belong to the WMS (`part_locations` and the
+  reorder columns stay in the database, unused; no route, screen or IQC store step). The
+  Warehouse Master is only a list of places (die, print tool, ink, roll locations).
+  `requireIqc` blocks issuing lots without a passed IQC.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –
@@ -247,6 +249,12 @@ Run typecheck, test and build before declaring work done.
   customer answer; approved = golden sample, closes the request and writes Customer Approval
   rows for the card's artwork and colours. `products.require_sample` blocks a release without
   a golden sample of that exact revision (`sampleProblems()`). Stage = `stageOf()`.
+  **Customer files / who confirmed / variants (2026-12-16):** `sample_files` (request: customer
+  artwork or sample; round: evidence) and `sample_variants` are append-only; `setupLabel()` makes
+  Parent Code + part + first draft for a new label; an answer is by CUSTOMER (name) or
+  SALES_ON_BEHALF (sales user; only customers with `customers.sales_may_approve_sample`); a round
+  plans its colour variants (`planned_variants`, one Job Order, usually 3); a chosen variant becomes new
+  colour standard revisions (`adoptVariant()`), and the COLOUR approval points to them.
   `server/tests/samples.test.ts`.
 - **Reason codes (2026-12-16, `planning/reasons.ts`):** categories ADDITIONAL_ISSUE, REJECT,
   SCRAP, DOWNTIME, BREAKDOWN, MACHINE_CHANGE, HOLD, all kept in Master Data › Reason Code.

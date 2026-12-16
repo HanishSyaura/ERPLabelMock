@@ -257,8 +257,10 @@ export function CustomerMasterPage() {
       { key: "email", label: "E-mail" },
       { key: "paymentTerms", label: "Payment terms", hint: "As agreed, e.g. 30 days" },
       { key: "packingNote", label: "Packing / labelling requirements", kind: "textarea" },
+      { key: "salesMayApproveSample", label: "Sales may confirm samples", kind: "select", options: { false: "No, the customer confirms", true: "Yes, the customer lets sales decide" } },
       { key: "remarks", label: "Remarks", kind: "textarea" },
     ],
+    defaults: { salesMayApproveSample: "false" },
   };
   return <ReferenceMasterPage config={config} rows={rows} {...f} />;
 }
@@ -332,7 +334,7 @@ export function WarehouseMasterPage() {
     path: "warehouses",
     title: "Warehouse Master",
     noun: "warehouse",
-    description: "Warehouses and their storage locations. Location Qty on the Part Master and the store step of IQC receiving use these; quantities stay manual until the WMS integration.",
+    description: "Places where things are kept: dies, print tools, ink batches and rolls name one of these locations. Stock quantities are kept in the WMS, not here.",
     empty: "No warehouses yet.",
     columns: [
       { key: "code", header: "Warehouse", cell: (w) => <span className="font-medium">{w.code}</span> },
@@ -393,7 +395,7 @@ function LocationsDialog({ warehouse, onClose }: { warehouse: Warehouse; onClose
       : []),
   ];
   return (
-    <Dialog open onClose={onClose} size="lg" title={`${warehouse.code} locations`} description={`${warehouse.name}. New Location Qty rows can only use active locations.`} footer={<Button onClick={onClose}>Close</Button>}>
+    <Dialog open onClose={onClose} size="lg" title={`${warehouse.code} locations`} description={`${warehouse.name}. Only active locations can be picked.`} footer={<Button onClick={onClose}>Close</Button>}>
       {manage && (
         <form onSubmit={submit} className="mb-4 grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end" noValidate>
           <Field label="Location code" required error={field("code")}>{(p) => <Input {...p} value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} placeholder="A-01-01" />}</Field>

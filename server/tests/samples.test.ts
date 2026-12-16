@@ -51,7 +51,7 @@ const request = async (body: object = {}) => {
   return id;
 };
 const detail = async (id: string) => (await admin.get(`/samples/${id}`).expect(200)).body.data;
-const round = async (id: string, cardId: string) => (await planner.post(`/samples/${id}/rounds`, { cardId, quantity: 50 }).expect(201)).body.data as { id: string; workOrderId: string; woNo: string; pjoNo: string };
+const round = async (id: string, cardId: string, extra: object = {}) => (await planner.post(`/samples/${id}/rounds`, { cardId, quantity: 50, ...extra }).expect(201)).body.data as { id: string; workOrderId: string; woNo: string; pjoNo: string };
 const make = async (workOrderId: string, good: number) => {
   const s = (await op.post("/shopfloor/check-in", { machineId: press, workOrderId, clientTxnId: txn() }).expect(201)).body.data.sessionId;
   await op.post(`/shopfloor/sessions/${s}/outputs`, { goodQty: good, waste: [], clientTxnId: txn() }).expect(201);
@@ -201,5 +201,89 @@ describe("stage", () => {
     expect(stageOf("ACCEPTED", { status: "IN_PRODUCTION", made: D(0) })).toBe("PRODUCTION");
     expect(stageOf("ACCEPTED", { status: "CANCELLED", made: D(3) })).toBe("NEW_ROUND");
     expect(stageOf("APPROVED", { status: "APPROVED", made: D(3) })).toBe("APPROVED");
+  });
+});
+
+describe("customer files, label set-up, who confirmed and colour variants", () => {
+  const png = (bg: string) => sharp({ create: { width: 12, height: 12, channels: 3, background: bg } }).png().toBuffer();
+  const sent = async (id: string, cardId: string, extra: object = {}) => {
+    const r = await round(id, cardId, extra);
+    await make(r.workOrderId, 20);
+    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(200);
+    await planner.post(`/samples/rounds/${r.id}/dispatch`, { sentQty: 10, sentVia: "Courier" }).expect(200);
+    return r;
+  };
+
+  it("keeps the customer's files and sets up a new label from the request", async () => {
+    await admin.post("/master-data/customers", { code: "C-ACME", name: "ACME" }).expect(201);
+    const id = (await planner.post("/samples", { source: "CUSTOMER", reason: "NEW_PRODUCT", sampleType: "ARTWORK", description: "New lemon label", customerName: "ACME", quantity: 30, uom: "PCS" }).expect(201)).body.data.id;
+    const draftArt = (await planner.upload("customer-draft.png", await png("#ff0")).expect(201)).body.data.file.id;
+    await planner.post(`/samples/${id}/files`, { fileId: draftArt, kind: "CUSTOMER_ARTWORK", note: "From their designer" }).expect(201);
+    expect((await planner.post(`/samples/${id}/files`, { fileId: draftArt, kind: "OTHER" }).expect(422)).body.issues[0].path).toBe("fileId");
+    expect((await detail(id)).files).toEqual([expect.objectContaining({ kind: "CUSTOMER_ARTWORK", name: "customer-draft.png", note: "From their designer" })]);
+    // Kept with the request, so others who see samples may open it.
+    await qc.get(`/bom-files/${draftArt}/content`).expect(200);
+    // Our artwork becomes the Parent Code, the part, its Master Card draft (customer code from the Customer Master).
+    const art = (await planner.upload("lemon.png", await png("#0f0")).expect(201)).body.data.file.id;
+    await qc.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml", partCode: "fg-lemon" }).expect(403);
+    const out = (await planner.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml", partCode: "fg-lemon" }).expect(201)).body.data;
+    expect(out).toMatchObject({ partCode: "FG-LEMON", fatherCode: expect.any(String) });
+    const d = await detail(id);
+    expect(d.product).toMatchObject({ id: out.productId, productCode: "FG-LEMON" });
+    expect(d.cards).toEqual([expect.objectContaining({ id: out.cardId, status: "DRAFT" })]);
+    const p = (await admin.get(`/products/${out.productId}`).expect(200)).body.data;
+    expect(p.draft.spec).toMatchObject({ customerCode: "C-ACME" });
+    const again = (await planner.upload("lemon2.png", await png("#00f")).expect(201)).body.data.file.id;
+    expect((await planner.post(`/samples/${id}/setup-label`, { fileId: again, labelDescription: "Lemon", partCode: "FG-LEMON2" }).expect(422)).body.code).toBe("REQUEST_HAS_LABEL");
+  });
+
+  it("records whether the customer or sales confirmed, with evidence", async () => {
+    const id = await request();
+    const r = await sent(id, await draft());
+    const sales = await t.createUser("sales1", ["PRODUCTION_PLANNER"]);
+    expect((await planner.get("/samples/people").expect(200)).body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: sales.id })]));
+    expect((await answer(r.id, { decidedBy: null }).expect(422)).body.issues[0].path).toBe("decidedBy");
+    // Sales may answer only for a customer who let them (Customer Master).
+    const onBehalf = { approverType: "SALES_ON_BEHALF", salesUserId: sales.id };
+    expect((await answer(r.id, onBehalf).expect(422)).body.issues[0]).toMatchObject({ path: "approverType", message: expect.stringContaining("not in the Customer Master") });
+    const acme = (await admin.post("/master-data/customers", { code: "C-ACME", name: "ACME" }).expect(201)).body.data.id;
+    expect((await detail(id)).customer).toMatchObject({ code: "C-ACME", salesMayApproveSample: false });
+    expect((await answer(r.id, onBehalf).expect(422)).body.issues[0].message).toContain("has not let sales confirm");
+    await admin.patch(`/master-data/customers/${acme}`, { salesMayApproveSample: "true" }).expect(200);
+    expect((await answer(r.id, { approverType: "SALES_ON_BEHALF" }).expect(422)).body.issues[0].path).toBe("salesUserId");
+    const photo = (await planner.upload("signed-card.png", await png("#fff")).expect(201)).body.data.file.id;
+    await answer(r.id, { approverType: "SALES_ON_BEHALF", salesUserId: sales.id, decidedBy: "ignored", authorityRef: "E-mail from buyer 15 Dec", evidenceFileIds: [photo] }).expect(200);
+    const o = (await detail(id)).rounds[0];
+    expect(o.answer).toMatchObject({ approverType: "SALES_ON_BEHALF", salesUser: expect.any(String), authorityRef: "E-mail from buyer 15 Dec", decidedBy: expect.not.stringMatching("ignored") });
+    expect(o.files).toEqual([expect.objectContaining({ kind: "EVIDENCE", name: "signed-card.png" })]);
+  });
+
+  it("lets the customer choose a colour variant, which becomes the colour target", async () => {
+    const blue = await colour("BL");
+    const id = await request();
+    const r = await sent(id, await draft({ colourSpec: [{ name: "Blue", standardId: blue }] }), { plannedVariants: 3 });
+    expect((await detail(id)).rounds[0].plannedVariants).toBe(3);
+    const variant = (body: object) => planner.post(`/samples/rounds/${r.id}/variants`, body);
+    await variant({ code: "a", readings: [{ index: 0, labL: 55, labA: -37, labB: -50 }] }).expect(201);
+    await variant({ code: "B", description: "Slightly lighter", readings: [{ index: 0, labL: 57, labA: -36, labB: -48 }] }).expect(201);
+    expect((await variant({ code: "A", readings: [{ index: 0, labL: 1, labA: 0, labB: 0 }] }).expect(422)).body.issues[0].path).toBe("code");
+    expect((await variant({ code: "C", readings: [{ index: 3, labL: 1, labA: 0, labB: 0 }] }).expect(422)).body.issues[0].path).toBe("readings.0.index");
+    const v = (await detail(id)).rounds[0].variants;
+    expect(v.map((x: { code: string }) => x.code)).toEqual(["A", "B"]);
+    expect(v[0].readings[0]).toMatchObject({ colour: "Blue", standard: { code: "BL", revisionNo: 1 }, compare: { deltaE: 0, pass: true } });
+    expect(v[1].readings[0].compare.deltaE).toBeGreaterThan(0);
+    // Approving a round with variants names the chosen one.
+    expect((await answer(r.id).expect(422)).body.issues[0].path).toBe("chosenVariant");
+    expect((await answer(r.id, { chosenVariant: "Z" }).expect(422)).body.issues[0].path).toBe("chosenVariant");
+    await answer(r.id, { chosenVariant: "b" }).expect(200);
+    const std = (await admin.get(`/colour-standards/${blue}`).expect(200)).body.data;
+    expect(std.currentRevNo).toBe(2);
+    expect(std.revisions[0]).toMatchObject({ revisionNo: 2, changeNote: expect.stringContaining("variant B") });
+    expect(Number(std.revisions[0].labL)).toBe(57);
+    expect((await detail(id)).rounds[0]).toMatchObject({ answer: { chosenVariant: "B" }, variants: [expect.objectContaining({ chosen: false }), expect.objectContaining({ chosen: true })] });
+    // The colour approval is for the new target; variants are closed with the answer.
+    const approvals = (await admin.get(`/approvals?productId=${productId}`).expect(200)).body.data;
+    expect(approvals.some((x: { kind: string; colour?: { revisionNo: number } }) => x.kind === "COLOUR" && x.colour?.revisionNo === 2)).toBe(true);
+    expect((await variant({ code: "C", readings: [{ index: 0, labL: 50, labA: 0, labB: 0 }] }).expect(422)).body.code).toBe("ROUND_STATUS");
   });
 });

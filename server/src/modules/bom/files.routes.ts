@@ -5,7 +5,7 @@ import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
 import { detectArtworkType, ARTWORK_EXTENSIONS } from "../../lib/file-store";
 import { idParam, ok, params, query } from "../../lib/http";
-import { requireAnyPermission, requirePermission } from "../../middleware/auth";
+import { requireAnyPermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { duplicateWarnings } from "./duplicates";
 
@@ -19,7 +19,7 @@ export function bomFileRoutes(deps: Deps) {
   const r = Router();
   const { db, files, config } = deps;
 
-  r.post("/", requireAnyPermission("bom.create", "bom.artwork.upload", "bom.material.manage"), async (req, res) => {
+  r.post("/", requireAnyPermission("bom.create", "bom.artwork.upload", "bom.material.manage", "sample.manage"), async (req, res) => {
     const user = requireUser(req);
     const rawName = req.header("x-file-name");
     let fileName = "";
@@ -77,21 +77,21 @@ export function bomFileRoutes(deps: Deps) {
   });
 
   /** Original file (inline preview or ?download=1). */
-  r.get("/:id/content", requirePermission("bom.view"), async (req, res) => {
+  r.get("/:id/content", requireAnyPermission("bom.view", "sample.view"), async (req, res) => {
     const file = await visibleFile(req);
     const { download } = query(req, z.object({ download: z.enum(["0", "1"]).optional() }));
     const inline = download !== "1" && file.previewKind !== "none";
     sendStored(res, files.pathOf(file.storageKey), file.mimeType, file.originalName, inline, file.extension === "svg");
   });
 
-  r.get("/:id/thumbnail", requirePermission("bom.view"), async (req, res) => {
+  r.get("/:id/thumbnail", requireAnyPermission("bom.view", "sample.view"), async (req, res) => {
     const file = await visibleFile(req);
     if (!file.thumbnailKey) throw errors.notFound("Thumbnail");
     // Cached only when the file is sent (an error response must not be cached for a day).
     sendStored(res, files.pathOf(file.thumbnailKey), "image/png", `${file.originalName}.png`, true, false, { "Cache-Control": "private, max-age=86400, immutable" });
   });
 
-  /** Attached files are visible to anyone with bom.view; unattached uploads only to the uploader. */
+  /** Attached files are visible to anyone with bom.view or sample.view; unattached uploads only to the uploader. */
   async function visibleFile(req: Request) {
     const user = requireUser(req);
     const { id } = params(req, idParam);

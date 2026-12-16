@@ -6,7 +6,7 @@ import { Button, Spinner } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
+import { SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCandidates, type Disposition, type InspectionDetail, type QcType } from "@/modules/qc/api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
@@ -46,11 +46,10 @@ const BigButton = (p: React.ComponentProps<typeof Button>) => <Button size="xl" 
 // ---------------------------------------------------------------------------
 // IQC receive
 // ---------------------------------------------------------------------------
-type IqcStep = "part" | "lot" | "inspect" | "decide" | "store" | "done";
+type IqcStep = "part" | "lot" | "inspect" | "decide" | "done";
 const IQC_STEPS = ["Part", "Lot", "Inspect", "Decide", "Store"];
 
 export function HandheldIqc() {
-  const { can } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [step, setStep] = useState<IqcStep>("part");
@@ -60,7 +59,6 @@ export function HandheldIqc() {
   const [lot, setLot] = useState({ lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "" });
   const supplierHint = useMasterHint("supplierName", lot.supplierName, "Empty = the part's supplier.");
   const [inspId, setInspId] = useState<string | null>(null);
-  const [stored, setStored] = useState<string | null>(null);
   const toModule = () => navigate("/hh/module/quality");
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -125,33 +123,18 @@ export function HandheldIqc() {
         <DecideScreen
           type="IQC"
           inspId={inspId}
-          onNext={(accepted) => setStep(accepted > 0 && can("bom.material.manage") ? "store" : "done")}
-          nextLabel={(accepted) => (accepted > 0 && can("bom.material.manage") ? "Next: Store" : "Finish")}
-        />
-      )}
-
-      {step === "store" && inspId && part && (
-        <StoreScreen
-          inspId={inspId}
-          part={part}
-          lotRef={lot.lotRef}
-          onSkip={() => setStep("done")}
-          onStored={(s) => {
-            setStored(s);
-            setStep("done");
-          }}
+          onNext={() => setStep("done")}
+          nextLabel={() => "Finish"}
         />
       )}
 
       {step === "done" && inspId && (
         <IqcDone
           inspId={inspId}
-          stored={stored}
           onAnother={() => {
             setPart(null);
             setLot({ lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "" });
             setInspId(null);
-            setStored(null);
             setStep("part");
           }}
           onModule={toModule}
@@ -220,55 +203,12 @@ const PartCard = ({ part }: { part: PartOption }) => (
   </div>
 );
 
-function StoreScreen({ inspId, part, lotRef, onSkip, onStored }: { inspId: string; part: PartOption; lotRef: string; onSkip: () => void; onStored: (s: string) => void }) {
-  const insp = useInspectionDetail(inspId);
-  const [loc, setLoc] = useState({ warehouseCode: "", locationCode: "", shelfLocation: "" });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const i = insp.data;
-  if (!i) return <Centered><Spinner className="size-8" /></Centered>;
-  const accepted = acceptedQty(i);
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/materials/${part.id}/locations`, { ...loc, lotNo: lotRef, qty: accepted });
-      onStored(`${accepted.toLocaleString()} ${i.uom} in ${loc.warehouseCode.toUpperCase()} / ${loc.locationCode.toUpperCase()}${loc.shelfLocation ? ` / ${loc.shelfLocation}` : ""}`);
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl bg-surface-2 p-3">
-        <p className="text-xs text-muted">Accepted to store</p>
-        <p className="text-3xl font-bold tabular-nums">
-          {accepted.toLocaleString()} <span className="text-base font-normal text-muted">{i.uom}</span>
-        </p>
-        <p className="text-sm text-muted">Lot {lotRef}</p>
-      </div>
-      <StorageFields large value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
-      <TextInput label="Shelf" value={loc.shelfLocation} onChange={(v) => setLoc((l) => ({ ...l, shelfLocation: v }))} />
-      {error && <Alert tone="danger">{error}</Alert>}
-      <BigButton variant="primary" loading={busy} disabled={!loc.warehouseCode.trim() || !loc.locationCode.trim()} onClick={() => void save()}>
-        Save location
-      </BigButton>
-      <Button size="lg" variant="ghost" className="w-full" onClick={onSkip}>
-        Skip – store later
-      </Button>
-    </div>
-  );
-}
-
-function IqcDone({ inspId, stored, onAnother, onModule }: { inspId: string; stored: string | null; onAnother: () => void; onModule: () => void }) {
+function IqcDone({ inspId, onAnother, onModule }: { inspId: string; onAnother: () => void; onModule: () => void }) {
   const insp = useInspectionDetail(inspId);
   const i = insp.data;
   if (!i) return <Centered><Spinner className="size-8" /></Centered>;
   const ok = ["PASSED", "ACCEPTED"].includes(i.status);
   const lines = [`${i.inspNo} · ${i.part?.code ?? ""}`, statusLine(i)];
-  if (stored) lines.push(`Stored: ${stored}`);
   return (
     <div className="space-y-3">
       <ResultPanel ok={ok || i.status === "PENDING_DISPOSITION"} title={ok ? "Lot released" : i.status === "PENDING_DISPOSITION" ? "Lot on hold" : "Lot not released"} lines={lines} onDone={onAnother} />

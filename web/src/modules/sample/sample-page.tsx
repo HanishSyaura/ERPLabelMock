@@ -11,6 +11,8 @@ import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils
 import { useAuth } from "@/stores/auth";
 import { rev, useUoms } from "@/modules/bom/api";
 import { CUSTOMER_NAMES_LIST, CustomerNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
+import { type FileInfo } from "@/modules/bom/api";
+import { AddFileDialog, FileList, SetupLabelDialog, UploadPick, VariantDialog, VariantList, useSamplePeople, type SampleFile, type Variant } from "./sample-extras";
 
 /**
  * Sample › Sample Request: what somebody asked a sample for, and its rounds.
@@ -56,7 +58,10 @@ interface Round {
   roundNo: number;
   status: RoundStatus;
   golden: boolean;
-  card: { id: string; revisionNo: number; status: string };
+  card: { id: string; revisionNo: number; status: string; colours: { index: number; name: string }[] };
+  plannedVariants: number | null;
+  variants: Variant[];
+  files: SampleFile[];
   pjo: { id: string; pjoNo: string; status: string };
   workOrder: { id: string; woNo: string; status: string; steps: { seq: number; process: string; status: string; goodQty: string; rejectQty: string }[] };
   quantity: string;
@@ -69,7 +74,7 @@ interface Round {
   processInspections: { id: string; inspNo: string; kind: string; result: string }[];
   internal: { at: string; by: string | null; note: string | null; passed: boolean } | null;
   sent: { at: string; by: string | null; quantity: string; via: string | null; trackingNo: string | null; note: string | null; receivedOn: string | null; receivedBy: string | null } | null;
-  answer: { decision: RoundStatus; decidedBy: string | null; decidedOn: string | null; reference: string | null; feedback: string | null; evaluation: Aspect[] | null; recordedBy: string | null; recordedAt: string } | null;
+  answer: { decision: RoundStatus; approverType: "CUSTOMER" | "SALES_ON_BEHALF"; salesUser: string | null; authorityRef: string | null; chosenVariant: string | null; decidedBy: string | null; decidedOn: string | null; reference: string | null; feedback: string | null; evaluation: Aspect[] | null; recordedBy: string | null; recordedAt: string } | null;
   cancelled: { at: string; reason: string | null } | null;
 }
 interface RequestDetail extends RequestRow {
@@ -83,6 +88,8 @@ interface RequestDetail extends RequestRow {
   closeReason: string | null;
   cards: { id: string; revisionNo: number; status: "DRAFT" | "SAMPLE" | "RELEASED" }[];
   rounds: Round[];
+  files: SampleFile[];
+  customer: { id: string; code: string; name: string; salesMayApproveSample: boolean } | null;
 }
 
 const SOURCE: Record<Source, string> = { CUSTOMER: "Customer", INTERNAL: "Internal" };
@@ -359,8 +366,8 @@ function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; 
 // ---------------------------------------------------------------------------
 
 type DialogState =
-  | { kind: "edit" | "decide" | "cancel" | "round" }
-  | { kind: "internal" | "dispatch" | "received" | "answer" | "cancelRound"; round: Round }
+  | { kind: "edit" | "decide" | "cancel" | "round" | "file" | "setup" }
+  | { kind: "internal" | "dispatch" | "received" | "answer" | "cancelRound" | "variant" | "roundFile"; round: Round }
   | null;
 
 export function SampleDetailPage() {
@@ -423,12 +430,33 @@ export function SampleDetailPage() {
               </div>
             )}
           </Card>
+          <Card
+            title="From the customer"
+            actions={
+              manage && (
+                <span className="flex flex-wrap gap-2">
+                  {open && !r.product && can("bom.create") && can("bom.material.manage") && (
+                    <Button size="sm" variant="primary" onClick={() => setDialog({ kind: "setup" })}>
+                      Set up label
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => setDialog({ kind: "file" })}>
+                    Add file
+                  </Button>
+                </span>
+              )
+            }
+          >
+            <div className="text-sm">
+              <FileList files={r.files} empty="No draft artwork or sample from the customer kept yet." />
+            </div>
+          </Card>
         </div>
         <div className="min-w-0 space-y-5">
           {r.rounds.length === 0 && (
             <Card>
               <p className="py-6 text-center text-sm text-muted">
-                {r.status === "REQUESTED" ? "Rounds can be made once the request is accepted." : r.status === "ACCEPTED" ? (r.product ? "No round yet. Make the sample from a Master Card revision of the label." : "Choose the label (Edit) before the sample can be made.") : "No sample was made."}
+                {r.status === "REQUESTED" ? "Rounds can be made once the request is accepted." : r.status === "ACCEPTED" ? (r.product ? "No round yet. Make the sample from a Master Card revision of the label." : "Set up the label (new product) or choose it (Edit) before the sample can be made.") : "No sample was made."}
               </p>
             </Card>
           )}
@@ -454,6 +482,10 @@ export function SampleDetailPage() {
       {dialog?.kind === "decide" && <DecideDialog r={r} onClose={close} />}
       {dialog?.kind === "cancel" && <ReasonDialog title={`Cancel ${r.requestNo}?`} hint="The request is closed without an approved sample." confirm="Cancel request" url={`/samples/${r.id}/cancel`} done={`${r.requestNo} cancelled.`} onClose={close} />}
       {dialog?.kind === "round" && <RoundDialog r={r} onClose={close} />}
+      {dialog?.kind === "file" && <AddFileDialog requestId={r.id} onClose={close} />}
+      {dialog?.kind === "setup" && <SetupLabelDialog requestId={r.id} description={r.description} onClose={close} />}
+      {dialog?.kind === "roundFile" && <AddFileDialog requestId={r.id} roundId={dialog.round.id} onClose={close} />}
+      {dialog?.kind === "variant" && <VariantDialog roundId={dialog.round.id} roundNo={dialog.round.roundNo} colours={dialog.round.card.colours} taken={dialog.round.variants.map((v) => v.code)} onClose={close} />}
       {dialog?.kind === "internal" && <InternalDialog r={r} round={dialog.round} onClose={close} />}
       {dialog?.kind === "dispatch" && <DispatchDialog r={r} round={dialog.round} onClose={close} />}
       {dialog?.kind === "received" && <ReceivedDialog round={dialog.round} onClose={close} />}
@@ -503,7 +535,7 @@ function Flow({ r }: { r: RequestDetail }) {
   );
 }
 
-function RoundCard({ r, round: o, onAction }: { r: RequestDetail; round: Round; onAction: (kind: "internal" | "dispatch" | "received" | "answer" | "cancelRound") => void }) {
+function RoundCard({ r, round: o, onAction }: { r: RequestDetail; round: Round; onAction: (kind: "internal" | "dispatch" | "received" | "answer" | "cancelRound" | "variant" | "roundFile") => void }) {
   const { can } = useAuth();
   const manage = can("sample.manage");
   const open = OPEN_ROUND.includes(o.status);
@@ -593,6 +625,17 @@ function RoundCard({ r, round: o, onAction }: { r: RequestDetail; round: Round; 
           </ul>
         )}
       </Section>
+      {(o.variants.length > 0 || !!o.plannedVariants || (open && manage && o.card.colours.length > 0)) && (
+        <Section title="Colour variants">
+          {o.plannedVariants ? <p className="mb-1 text-muted">{o.variants.length} of {o.plannedVariants} measured</p> : null}
+          <VariantList variants={o.variants} />
+          {open && manage && o.card.colours.length > 0 && (
+            <Button size="sm" className="mt-2" onClick={() => onAction("variant")}>
+              Add variant
+            </Button>
+          )}
+        </Section>
+      )}
       {o.internal && (
         <Section title="Inside">
           <p>
@@ -614,9 +657,12 @@ function RoundCard({ r, round: o, onAction }: { r: RequestDetail; round: Round; 
       {o.answer && (
         <Section title="Customer answer">
           <p>
-            {o.answer.decision === "APPROVED" ? "Approved" : "Rejected"} by {o.answer.decidedBy} on {o.answer.decidedOn ? formatDate(o.answer.decidedOn) : "—"}
+            {o.answer.decision === "APPROVED" ? "Approved" : "Rejected"} by {o.answer.decidedBy}
+            {o.answer.approverType === "SALES_ON_BEHALF" ? " (sales, for the customer)" : " (customer)"} on {o.answer.decidedOn ? formatDate(o.answer.decidedOn) : "—"}
             {o.answer.reference ? ` (${o.answer.reference})` : ""}
           </p>
+          {o.answer.approverType === "SALES_ON_BEHALF" && o.answer.authorityRef && <p className="text-muted">{o.answer.authorityRef}</p>}
+          {o.answer.chosenVariant && <p>Chosen colour variant: {o.answer.chosenVariant}</p>}
           {o.answer.feedback && <p className="whitespace-pre-wrap">{o.answer.feedback}</p>}
           {!!o.answer.evaluation?.length && (
             <ul className="mt-1 flex flex-wrap gap-2">
@@ -630,6 +676,16 @@ function RoundCard({ r, round: o, onAction }: { r: RequestDetail; round: Round; 
                 </li>
               ))}
             </ul>
+          )}
+        </Section>
+      )}
+      {(o.files.length > 0 || manage) && (
+        <Section title="Files">
+          <FileList files={o.files} empty="No photo, signed sample card or e-mail kept yet." />
+          {manage && (
+            <Button size="sm" className="mt-2" onClick={() => onAction("roundFile")}>
+              Add file
+            </Button>
           )}
         </Section>
       )}
@@ -691,7 +747,7 @@ function ReasonDialog({ title, hint, confirm, url, done, onClose }: { title: str
 const CARD_TEXT = { DRAFT: "draft, frozen for this sample", SAMPLE: "frozen for a sample", RELEASED: "released" } as const;
 function RoundDialog({ r, onClose }: { r: RequestDetail; onClose: () => void }) {
   const [cardId, setCardId] = useState(r.cards[0]?.id ?? "");
-  const [form, setForm] = useState({ quantity: r.quantity, plannedDate: "", note: "" });
+  const [form, setForm] = useState({ quantity: r.quantity, plannedDate: "", note: "", plannedVariants: r.sampleType === "COLOUR_PROOF" || r.reason === "COLOUR_MATCHING" ? "3" : "" });
   const card = r.cards.find((c) => c.id === cardId);
   return (
     <FormDialog<{ woNo: string; roundNo: number }>
@@ -701,7 +757,7 @@ function RoundDialog({ r, onClose }: { r: RequestDetail; onClose: () => void }) 
       refresh={REFRESH}
       onClose={onClose}
       done={(x) => `Round ${x.roundNo}: ${x.woNo} released to the shopfloor.`}
-      onSave={() => api.post(`/samples/${r.id}/rounds`, { cardId, quantity: form.quantity, plannedDate: form.plannedDate || null, note: form.note })}
+      onSave={() => api.post(`/samples/${r.id}/rounds`, { cardId, quantity: form.quantity, plannedDate: form.plannedDate || null, note: form.note, plannedVariants: form.plannedVariants || null })}
     >
       {(field) => (
         <>
@@ -722,6 +778,9 @@ function RoundDialog({ r, onClose }: { r: RequestDetail; onClose: () => void }) 
           </Field>
           <Field label="Planned date" error={field("plannedDate")}>
             {(p) => <Input {...p} type="date" value={form.plannedDate} onChange={(e) => setForm((f) => ({ ...f, plannedDate: e.target.value }))} />}
+          </Field>
+          <Field label="Colour variants on the sample card" error={field("plannedVariants")} hint="Printed in this one Job Order, usually 3. Leave empty when there are none.">
+            {(p) => <Input {...p} inputMode="numeric" value={form.plannedVariants} onChange={(e) => setForm((f) => ({ ...f, plannedVariants: e.target.value }))} />}
           </Field>
           <Field label="Note" error={field("note")} className="sm:col-span-2" hint="What this round tries, e.g. new red, other adhesive">
             {(p) => <Textarea {...p} rows={2} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />}
@@ -808,7 +867,12 @@ function ReceivedDialog({ round: o, onClose }: { round: Round; onClose: () => vo
 }
 
 function AnswerDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round; onClose: () => void }) {
-  const [form, setForm] = useState({ decision: "", decidedOn: "", decidedBy: "", reference: "", feedback: "" });
+  const { session } = useAuth();
+  const [form, setForm] = useState({ decision: "", approverType: "CUSTOMER", decidedOn: "", decidedBy: "", salesUserId: session?.user.id ?? "", authorityRef: "", reference: "", feedback: "", chosenVariant: "" });
+  const [evidence, setEvidence] = useState<FileInfo[]>([]);
+  const salesAllowed = !!r.customer?.salesMayApproveSample;
+  const sales = salesAllowed && form.approverType === "SALES_ON_BEHALF";
+  const people = useSamplePeople(sales);
   const [judged, setJudged] = useState<Record<string, { ok: "" | "yes" | "no"; comment: string }>>({});
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const evaluation = Object.entries(judged)
@@ -823,7 +887,18 @@ function AnswerDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round
       done="Answer saved."
       refresh={REFRESH}
       onClose={onClose}
-      onSave={() => api.post(`/samples/rounds/${o.id}/decision`, { ...form, evaluation })}
+      onSave={() =>
+        api.post(`/samples/rounds/${o.id}/decision`, {
+          ...form,
+          approverType: sales ? "SALES_ON_BEHALF" : "CUSTOMER",
+          decidedBy: sales ? null : form.decidedBy,
+          salesUserId: sales ? form.salesUserId : null,
+          authorityRef: sales ? form.authorityRef : null,
+          chosenVariant: form.chosenVariant || null,
+          evidenceFileIds: evidence.map((f) => f.id),
+          evaluation,
+        })
+      }
     >
       {(field) => (
         <>
@@ -839,12 +914,75 @@ function AnswerDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round
           <Field label="Date of the answer" required error={field("decidedOn")}>
             {(p) => <Input {...p} type="date" value={form.decidedOn} onChange={set("decidedOn")} />}
           </Field>
-          <Field label="Answered by (customer)" required error={field("decidedBy")}>
-            {(p) => <Input {...p} value={form.decidedBy} onChange={set("decidedBy")} />}
+          <Field
+            label="Confirmed by"
+            required
+            error={field("approverType")}
+            hint={salesAllowed ? (sales ? "Sales decided: the customer lets sales confirm samples" : "The customer decided (photo, sample card, sign-off)") : "Only the customer: sales may confirm only for customers marked so in the Customer Master"}
+          >
+            {(p) => (
+              <Select {...p} value={sales ? "SALES_ON_BEHALF" : "CUSTOMER"} onChange={set("approverType")}>
+                <option value="CUSTOMER">Customer</option>
+                {salesAllowed && <option value="SALES_ON_BEHALF">Sales, for the customer</option>}
+              </Select>
+            )}
           </Field>
-          <Field label="Reference" error={field("reference")} hint="E-mail, signed sample card …">
+          {sales ? (
+            <>
+              <Field label="Sales person" required error={field("salesUserId")}>
+                {(p) => (
+                  <Select {...p} value={form.salesUserId} onChange={set("salesUserId")}>
+                    <option value="">Choose…</option>
+                    {people.data?.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.fullName}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field label="Note on the decision" error={field("authorityRef")} hint="Optional, e.g. discussed with the buyer by phone">
+                {(p) => <Input {...p} value={form.authorityRef} onChange={set("authorityRef")} />}
+              </Field>
+            </>
+          ) : (
+            <Field label="Answered by (customer)" required error={field("decidedBy")}>
+              {(p) => <Input {...p} value={form.decidedBy} onChange={set("decidedBy")} />}
+            </Field>
+          )}
+          <Field label="Reference" error={field("reference")} hint="E-mail, signed sample card no. …">
             {(p) => <Input {...p} value={form.reference} onChange={set("reference")} />}
           </Field>
+          {o.variants.length > 0 && (
+            <Field label="Colour variant chosen" required={form.decision === "APPROVED"} error={field("chosenVariant")} hint="Approved: its measured colours become the new colour standard targets">
+              {(p) => (
+                <Select {...p} value={form.chosenVariant} onChange={set("chosenVariant")}>
+                  <option value="">{form.decision === "APPROVED" ? "Choose…" : "None"}</option>
+                  {o.variants.map((v) => (
+                    <option key={v.code} value={v.code}>
+                      Variant {v.code}
+                      {v.description ? ` – ${v.description}` : ""}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          <div className="sm:col-span-2">
+            <UploadPick label="Evidence" value={null} onChange={(f) => f && setEvidence((x) => [...x, f])} error={field("evidenceFileIds")} hint="Photo of the signed sample card, the e-mail as PDF … (more than one allowed)" />
+            {evidence.length > 0 && (
+              <ul className="mt-1 text-sm">
+                {evidence.map((f) => (
+                  <li key={f.id} className="flex items-center gap-2">
+                    {f.originalName}
+                    <Button size="sm" variant="ghost" onClick={() => setEvidence((x) => x.filter((y) => y.id !== f.id))}>
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <fieldset className="sm:col-span-2">
             <legend className="mb-1 text-sm font-medium">What the customer judged</legend>
             <div className="divide-y divide-line rounded-md border border-line">
