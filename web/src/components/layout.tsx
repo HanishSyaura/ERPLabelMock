@@ -38,21 +38,22 @@ function useTheme() {
   return { isDark, toggle: () => setTheme(isDark ? "light" : "dark") };
 }
 
-/** The handheld link sits with Shopfloor, before these modules. */
-const AFTER_HANDHELD = new Set(["qc"]);
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const modules = useVisibleModules();
   const { can } = useAuth();
   const { pathname } = useLocation();
-  const [open, setOpen] = useState<Record<string, boolean>>({});
   const business = modules.filter((m) => !m.supporting);
   const supporting = modules.filter((m) => m.supporting);
 
   // Only the most specific menu item is active (e.g. /planning/job-order/123 highlights Job Order only).
   const active = locateNav(pathname)?.page;
   const activeId = active?.id;
-  const isOpen = (m: NavModule) => open[m.id] ?? m.pages.some((p) => pathname === p.path || pathname.startsWith(p.path + "/"));
+  // One module open at a time: the one of the page on screen, until another is opened.
+  const here = modules.find((m) => m.pages.some((p) => p.id === activeId))?.id ?? null;
+  const [openId, setOpenId] = useState<string | null>(here);
+  useEffect(() => setOpenId(here), [here]);
+  const isOpen = (m: NavModule) => openId === m.id;
   const linkClass = ({ isActive }: { isActive: boolean }) => cn("gap-2", isActive && "menu-active font-semibold");
 
   // daisyUI menu: one <li> per module, its pages in a nested list.
@@ -67,8 +68,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     ) : (
       <li key={m.id}>
         <button
-          onClick={() => setOpen((o) => ({ ...o, [m.id]: !isOpen(m) }))}
-          className={cn("menu-dropdown-toggle gap-2 font-semibold", isOpen(m) && "menu-dropdown-show")}
+          onClick={() => setOpenId(isOpen(m) ? null : m.id)}
+          className={cn("menu-dropdown-toggle gap-2 font-semibold", isOpen(m) && "menu-dropdown-show", here === m.id && "text-primary")}
           aria-expanded={isOpen(m)}
         >
           <m.icon className="size-4 shrink-0" />
@@ -81,7 +82,6 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <li key={p.id}>
                 <NavLink to={p.path} className={() => linkClass({ isActive: p.id === activeId || (!!p.group && p.group === active?.group) })} onClick={onNavigate}>
                   <span className="min-w-0 flex-1 truncate">{p.group ?? p.label}</span>
-                  {!p.built && <span className="badge badge-ghost badge-xs">P{p.phase}</span>}
                 </NavLink>
               </li>
             ))}
@@ -109,19 +109,18 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             </NavLink>
           </li>
           <li className="my-1" aria-hidden />
-          {business.filter((m) => !AFTER_HANDHELD.has(m.id)).map(group)}
-          {can("shopfloor.handheld") && (
-            <li>
-              <a href="/hh" target="_blank" rel="noreferrer" className="gap-2 font-semibold">
-                <ScanLine className="size-4 shrink-0" /> Handheld app
-              </a>
-            </li>
-          )}
-          {business.filter((m) => AFTER_HANDHELD.has(m.id)).map(group)}
+          {business.map(group)}
           {supporting.length > 0 && <li className="my-1" aria-hidden />}
           {supporting.map(group)}
         </ul>
       </div>
+      {can("shopfloor.handheld") && (
+        <div className="shrink-0 border-t border-line p-3">
+          <a href="/hh" target="_blank" rel="noreferrer" className="btn btn-sm btn-block justify-start gap-2 font-semibold">
+            <ScanLine className="size-4 shrink-0" /> Handheld app
+          </a>
+        </div>
+      )}
     </nav>
   );
 }

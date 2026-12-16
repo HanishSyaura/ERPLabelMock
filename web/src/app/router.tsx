@@ -68,6 +68,7 @@ const HandheldMachine = lazyNamed(handheld, "HandheldMachine");
 const HandheldWorkOrder = lazyNamed(handheld, "HandheldWorkOrder");
 const HandheldChangeMachine = lazyNamed(handheld, "HandheldChangeMachine");
 const HandheldChanges = lazyNamed(() => import("@/modules/handheld/handheld-changes"), "HandheldChanges");
+const HandheldRolls = lazyNamed(() => import("@/modules/handheld/handheld-floor"), "HandheldRolls");
 const HandheldMaterial = lazyNamed(() => import("@/modules/handheld/handheld-material"), "HandheldMaterial");
 const AuditPage = lazyNamed(audit, "AuditPage");
 const DocumentTemplatesPage = lazyNamed(() => import("@/modules/documents/templates-page"), "DocumentTemplatesPage");
@@ -246,6 +247,7 @@ export const router = createBrowserRouter([
       { path: "qc/iqc", element: <HandheldIqc /> },
       { path: "qc/oqc", element: <HandheldOqc /> },
       { path: "changes", element: <HandheldChanges /> },
+      { path: "rolls", element: <HandheldRolls /> },
       { path: "m/:machineId", element: <HandheldMachine /> },
       { path: "m/:machineId/wo/:woNo", element: <HandheldWorkOrder /> },
       { path: "m/:machineId/change/:woProcessId", element: <HandheldChangeMachine /> },
