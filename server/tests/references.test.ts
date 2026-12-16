@@ -72,7 +72,7 @@ describe("Customer and Supplier", () => {
 });
 
 describe("Warehouse and locations", () => {
-  it("holds locations per warehouse and only lets Location Qty use active ones", async () => {
+  it("holds locations per warehouse, active or not", async () => {
     const wh = (await admin.post("/master-data/warehouses", { code: "wh1", name: "Main store", kind: "RAW_MATERIAL" }).expect(201)).body.data;
     expect(wh).toMatchObject({ code: "WH1", locations: [] });
     const a1 = (await admin.post(`/master-data/warehouses/${wh.id}/locations`, { code: "a-01-01", description: "Rack A, level 1" }).expect(201)).body.data;
@@ -84,19 +84,11 @@ describe("Warehouse and locations", () => {
     const listed = (await qc.get("/master-data/warehouses").expect(200)).body.data;
     expect(listed.find((w: { code: string }) => w.code === "WH1").locations).toEqual([expect.objectContaining({ code: "A-01-01", status: "ACTIVE" })]);
 
-    const part = (await admin.post("/materials", { code: "PP80", description: "PP 80", uom: "M2" }).expect(201)).body.data;
-    const row = (await admin.post(`/materials/${part.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01-01", lotNo: "L1", qty: 100 }).expect(201)).body.data.id;
-
-    // An inactive location can't take new stock rows; the existing row stays editable.
     await admin.patch(`/master-data/locations/${a1.id}`, { status: "INACTIVE" }).expect(200);
-    expect((await admin.post(`/materials/${part.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01-01", lotNo: "L2", qty: 5 }).expect(422)).body.issues[0].message).toContain("inactive");
-    await admin.patch(`/materials/${part.id}/locations/${row}`, { qty: 90 }).expect(200);
-    // Moving the row to another warehouse checks the target.
-    expect((await admin.patch(`/materials/${part.id}/locations/${row}`, { warehouseCode: "NOPE" }).expect(422)).body.issues[0].path).toBe("warehouseCode");
-    await admin.patch(`/materials/${part.id}/locations/${row}`, { warehouseCode: "QA" }).expect(200);
-
     await admin.put(`/master-data/warehouses/${wh2.id}/status`, { status: "INACTIVE" }).expect(200);
-    expect((await admin.post(`/materials/${part.id}/locations`, { warehouseCode: "QA", locationCode: "A-01-01", lotNo: "L3", qty: 1 }).expect(422)).body.issues[0].message).toContain("inactive");
+    const after = (await qc.get("/master-data/warehouses").expect(200)).body.data;
+    expect(after.find((w: { code: string }) => w.code === "WH1").locations[0].status).toBe("INACTIVE");
+    expect(after.find((w: { code: string }) => w.code === "QA").status).toBe("INACTIVE");
     await op.post(`/master-data/warehouses/${wh.id}/locations`, { code: "B-01" }).expect(403);
   });
 });

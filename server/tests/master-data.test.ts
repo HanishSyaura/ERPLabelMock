@@ -136,31 +136,25 @@ describe("Die Cut Master", () => {
 });
 
 describe("Part Master TBS sections", () => {
-  it("raises the revision on technical changes, keeps UOM conversions and manual Location Qty, and obsoletes parts", async () => {
+  it("raises the revision on technical changes, keeps UOM conversions, leaves stock to the WMS, and obsoletes parts", async () => {
     const p = (await admin.post("/materials", { code: "PP80", description: "PP 80", uom: "M2", nmiNo: "NMI-1", source: "Purchased", pcsPerRoll: 1000, reorderLevel: 500, leadTimeDays: 14, overReceivePct: 5, requireIqc: true }).expect(201)).body.data;
-    expect(p).toMatchObject({ revisionNo: 0, nmiNo: "NMI-1", pcsPerRoll: "1000", reorderLevel: "500", overReceivePct: 5, requireIqc: true });
+    expect(p).toMatchObject({ revisionNo: 0, nmiNo: "NMI-1", pcsPerRoll: "1000", leadTimeDays: 14, overReceivePct: 5, requireIqc: true });
+    // Stock (reorder, quantities per location) is kept in the WMS, not here.
+    expect(p).not.toHaveProperty("reorderLevel");
     expect((await admin.post("/materials", { code: "PP81", description: "x", uom: "M2", nmiNo: "NMI-1" }).expect(422)).body.issues[0].path).toBe("nmiNo");
     // Shipping data doesn't revise the part; specification does.
-    expect((await admin.patch(`/materials/${p.id}`, { reorderQty: 2000 }).expect(200)).body.data.revisionNo).toBe(0);
+    expect((await admin.patch(`/materials/${p.id}`, { leadTimeDays: 21 }).expect(200)).body.data.revisionNo).toBe(0);
     const r1 = (await admin.patch(`/materials/${p.id}`, { specification: "PP white gloss 80 µm" }).expect(200)).body.data;
     expect(r1.revisionNo).toBe(1);
     expect(r1.revisedAt).toBeTruthy();
 
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: 330 }, { uom: "M2", factor: 1 }] }).expect(422);
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: "330.5" }] }).expect(200);
-    // Location Qty names a warehouse / location from the Warehouse master.
-    expect((await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", qty: 1 }).expect(422)).body.issues[0].path).toBe("warehouseCode");
-    const wh = (await admin.post("/master-data/warehouses", { code: "WH1", name: "Main store" }).expect(201)).body.data;
-    expect((await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", qty: 1 }).expect(422)).body.issues[0].path).toBe("locationCode");
-    await admin.post(`/master-data/warehouses/${wh.id}/locations`, { code: "a-01" }).expect(201);
-    const loc = (await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "wh1", locationCode: "a-01", lotNo: "L1", qty: 1200, doHoldQty: 200 }).expect(201)).body.data.id;
-    await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", lotNo: "L1", qty: 1 }).expect(422);
-    await admin.patch(`/materials/${p.id}/locations/${loc}`, { qty: 1100 }).expect(200);
     const detail = (await admin.get(`/materials/${p.id}`).expect(200)).body.data;
     expect(detail.uomConversions).toEqual([expect.objectContaining({ uom: "ROLL", factor: "330.5" })]);
-    expect(detail.locations).toEqual([expect.objectContaining({ warehouseCode: "WH1", locationCode: "A-01", qty: "1100", doHoldQty: "200" })]);
-    const list = (await admin.get("/materials?q=PP80").expect(200)).body.data;
-    expect(list[0]).toMatchObject({ stockQty: "1100", holdQty: "200" });
+    expect(detail).not.toHaveProperty("locations");
+    expect((await admin.get("/materials?q=PP80").expect(200)).body.data[0]).not.toHaveProperty("stockQty");
+    await admin.post(`/materials/${p.id}/locations`, { warehouseCode: "WH1", locationCode: "A-01", qty: 1 }).expect(404);
 
     const obs = (await admin.patch(`/materials/${p.id}`, { obsolete: true }).expect(200)).body.data;
     expect(obs).toMatchObject({ obsolete: true, status: "INACTIVE" });
@@ -168,6 +162,6 @@ describe("Part Master TBS sections", () => {
     const back = (await admin.patch(`/materials/${p.id}`, { obsolete: false }).expect(200)).body.data;
     expect(back).toMatchObject({ obsolete: false, status: "ACTIVE", obsoleteAt: null });
     const actions = (await t.db.auditLog.findMany({ where: { entityId: p.id }, orderBy: { id: "asc" } })).map((a) => a.action);
-    expect(actions).toEqual(expect.arrayContaining(["PART_CREATED", "PART_UPDATED", "PART_UOM_CONVERSIONS_SET", "PART_LOCATION_ADDED", "PART_LOCATION_UPDATED"]));
+    expect(actions).toEqual(expect.arrayContaining(["PART_CREATED", "PART_UPDATED", "PART_UOM_CONVERSIONS_SET"]));
   });
 });

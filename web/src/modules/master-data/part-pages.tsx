@@ -6,12 +6,12 @@ import { ConfirmDialog, DataTable, ErrorState, LoadingState, PageHeader, SearchI
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
+import { formatDate, formatDateTime } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useUoms } from "@/modules/bom/api";
-import { StorageFields, NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
+import { NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { ArtworkDropzone, ArtworkPreview, ArtworkThumb, type UploadResult } from "@/modules/bom/artwork";
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, specSummary, useMasterMutation, usePart, useParts, usePartCategories, usePartGroups, type Part, type PartCategory, type PartDetail, type PartGroup, type PartKind, type PartType, type RecordStatus, type SpecKey } from "./api";
 
@@ -356,18 +356,6 @@ export function PartMasterPage() {
         ),
     },
     { key: "nmi", header: "NMI No.", hideOnMobile: true, cell: (m) => m.nmiNo ?? "—" },
-    {
-      key: "stock",
-      header: "Location qty",
-      className: "text-right",
-      hideOnMobile: true,
-      cell: (m) => (
-        <span className="whitespace-nowrap tabular-nums">
-          {m.stockQty ?? "0"} {m.uom}
-          {m.holdQty && m.holdQty !== "0" && <span className="block text-xs text-warning">DO hold {m.holdQty}</span>}
-        </span>
-      ),
-    },
     { key: "rev", header: "Rev", hideOnMobile: true, cell: (m) => <span className="tabular-nums">{m.revisionNo}</span> },
     { key: "status", header: "Status", cell: (m) => (m.obsolete ? <Badge tone="neutral">Obsolete</Badge> : <StatusBadge kind="record" value={m.status} />) },
     ...toggleColumn<Part>(manage, setToggling, (m) => m.status),
@@ -700,10 +688,10 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
 }
 
 // ---------------------------------------------------------------------------
-// Part detail: General | Engineering | Shipping | UOM Conversion | Location Qty | Others
+// Part detail: General | Engineering | Shipping | UOM Conversion | Others
 // ---------------------------------------------------------------------------
 
-type PartTab = "general" | "engineering" | "shipping" | "uom" | "location" | "others";
+type PartTab = "general" | "engineering" | "shipping" | "uom" | "others";
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div className="contents">
@@ -771,12 +759,6 @@ export function PartDetailPage() {
               <span className="block text-xs text-muted">{formatDateTime(p.updatedAt)}</span>
             </dd>
           </div>
-          <div>
-            <dt className="text-xs text-muted">Location qty</dt>
-            <dd className="tabular-nums">
-              {p.locations.reduce((s, l) => s + Number(l.qty), 0).toLocaleString()} {p.uom}
-            </dd>
-          </div>
         </dl>
       </div>
       <Tabs<PartTab>
@@ -787,7 +769,6 @@ export function PartDetailPage() {
           { id: "engineering", label: "Engineering" },
           { id: "shipping", label: "Shipping" },
           { id: "uom", label: `UOM Conversion (${p.uomConversions.length})` },
-          { id: "location", label: `Location Qty (${p.locations.length})` },
           { id: "others", label: "Others" },
         ]}
       />
@@ -835,11 +816,8 @@ export function PartDetailPage() {
         <SectionForm
           part={p}
           title="Shipping"
-          note="Keyed in by hand until the WMS / purchasing integration. Obsolete deactivates the part; Require IQC means only lots that passed IQC can be issued."
+          note="Stock levels are kept in the WMS, not here. Obsolete deactivates the part; Require IQC means only lots that passed IQC can be issued."
           fields={[
-            ["reorderLevel", `Reorder level (${p.uom})`, "decimal"],
-            ["reorderQty", `Reorder qty (${p.uom})`, "decimal"],
-            ["maxQty", `Max qty (${p.uom})`, "decimal"],
             ["leadTimeDays", "Lead time (days)", "int"],
             ["overReceivePct", "Over receive tolerance (%)", "decimal"],
             ["customCode", "Custom code", "text"],
@@ -852,7 +830,6 @@ export function PartDetailPage() {
         />
       )}
       {tab === "uom" && <UomConversions part={p} readOnly={!manage} />}
-      {tab === "location" && <Locations part={p} readOnly={!manage} />}
       {tab === "others" && <Others part={p} readOnly={!manage} />}
       {editing && <PartDialog part={p} categories={categories.data ?? []} onClose={() => setEditing(false)} />}
       {kind && null}
@@ -946,119 +923,6 @@ function UomConversions({ part, readOnly }: { part: PartDetail; readOnly: boolea
         </div>
       )}
     </Card>
-  );
-}
-
-type Loc = PartDetail["locations"][number];
-function Locations({ part, readOnly }: { part: PartDetail; readOnly: boolean }) {
-  const toast = useToast();
-  const [editing, setEditing] = useState<Loc | "new" | null>(null);
-  const [removing, setRemoving] = useState<Loc | null>(null);
-  const remove = useMasterMutation((l: Loc) => api.delete(`/materials/${part.id}/locations/${l.id}`));
-  const total = part.locations.reduce((s, l) => s + Number(l.qty), 0);
-  const hold = part.locations.reduce((s, l) => s + Number(l.doHoldQty), 0);
-  const columns: Column<Loc>[] = [
-    { key: "wh", header: "Warehouse", cell: (l) => <span className="font-medium">{l.warehouseCode}</span> },
-    { key: "loc", header: "Location", cell: (l) => l.locationCode },
-    { key: "shelf", header: "Shelf", cell: (l) => l.shelfLocation ?? "—" },
-    { key: "lot", header: "Lot no.", cell: (l) => l.lotNo ?? "—" },
-    { key: "hold", header: "DO hold qty", className: "text-right", cell: (l) => <span className="tabular-nums">{l.doHoldQty}</span> },
-    { key: "qty", header: "Location qty", className: "text-right", cell: (l) => <span className="font-medium tabular-nums">{formatQty(l.qty)}</span> },
-    { key: "upd", header: "Updated", hideOnMobile: true, cell: (l) => <span className="text-xs">{l.updatedBy} · {formatDateTime(l.updatedAt)}</span> },
-    ...(readOnly
-      ? []
-      : [
-          {
-            key: "actions",
-            header: "",
-            className: "text-right",
-            cell: (l: Loc) => (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Trash2 className="size-4" />}
-                aria-label="Remove"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRemoving(l);
-                }}
-              />
-            ),
-          },
-        ]),
-  ];
-  return (
-    <>
-      <p className="mb-3 rounded-md bg-surface-2 px-3 py-2 text-sm text-muted">
-        Keyed in by hand for now (the WMS integration will feed it later). MRS issues don't change these quantities. Total {total.toLocaleString()} {part.uom}
-        {hold ? ` · DO hold ${hold.toLocaleString()}` : ""}.
-      </p>
-      <DataTable
-        columns={columns}
-        rows={part.locations}
-        rowKey={(l) => l.id}
-        onRowClick={readOnly ? undefined : setEditing}
-        toolbar={
-          !readOnly && (
-            <>
-              <div className="flex-1" />
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>
-                Add location
-              </Button>
-            </>
-          )
-        }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">No locations recorded.</p>}
-      />
-      {editing && <LocationDialog part={part} loc={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
-      {removing && (
-        <ConfirmDialog
-          open
-          onClose={() => setRemoving(null)}
-          title={`Remove ${removing.warehouseCode} / ${removing.locationCode}?`}
-          message="The row is removed; the audit trail keeps what it held."
-          confirmLabel="Remove"
-          tone="danger"
-          busy={remove.isPending}
-          onConfirm={() => remove.mutate(removing, { onSuccess: () => (toast.success("Location removed."), setRemoving(null)), onError: (e) => toast.error(e) })}
-        />
-      )}
-    </>
-  );
-}
-
-function LocationDialog({ part, loc, onClose }: { part: PartDetail; loc: Loc | null; onClose: () => void }) {
-  const toast = useToast();
-  const { field, handle } = useFormError();
-  const [form, setForm] = useState({ warehouseCode: loc?.warehouseCode ?? "", locationCode: loc?.locationCode ?? "", shelfLocation: loc?.shelfLocation ?? "", lotNo: loc?.lotNo ?? "", doHoldQty: loc?.doHoldQty ?? "0", qty: loc?.qty ?? "" });
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const save = useMasterMutation(() => (loc ? api.patch(`/materials/${part.id}/locations/${loc.id}`, form) : api.post(`/materials/${part.id}/locations`, form)));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    save.mutate(undefined, { onSuccess: () => (toast.success("Location saved."), onClose()), onError: handle });
-  };
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={loc ? "Edit location" : "Add location"}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="loc-form" loading={save.isPending}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form id="loc-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
-        <StorageFields value={form} onChange={(v) => setForm((f) => ({ ...f, ...v }))} errors={{ warehouseCode: field("warehouseCode"), locationCode: field("locationCode") }} />
-        <Field label="Shelf location" error={field("shelfLocation")}>{(p) => <Input {...p} value={form.shelfLocation} onChange={set("shelfLocation")} />}</Field>
-        <Field label="Lot no." error={field("lotNo")}>{(p) => <Input {...p} value={form.lotNo} onChange={set("lotNo")} />}</Field>
-        <Field label={`DO hold qty (${part.uom})`} error={field("doHoldQty")}>{(p) => <Input {...p} inputMode="decimal" value={form.doHoldQty} onChange={set("doHoldQty")} />}</Field>
-        <Field label={`Location qty (${part.uom})`} required error={field("qty")}>{(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} />}</Field>
-      </form>
-    </Dialog>
   );
 }
 

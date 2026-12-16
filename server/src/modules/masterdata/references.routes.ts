@@ -307,19 +307,6 @@ export async function checkUoms(db: DbOrTx, entries: { path: string; uom: string
 }
 
 /**
- * Location Qty rows name a warehouse and a location from the Warehouse master.
- * New rows (or a row moved to another place) need both to exist and be active.
- */
-export async function checkStorage(db: DbOrTx, warehouseCode: string, locationCode: string) {
-  const wh = await db.warehouse.findUnique({ where: { code: warehouseCode.toUpperCase() }, include: { locations: { where: { code: locationCode.toUpperCase() } } } });
-  if (!wh) throw errors.validation([{ path: "warehouseCode", message: `Warehouse ${warehouseCode} is not in the Warehouse master` }]);
-  if (wh.status !== "ACTIVE") throw errors.validation([{ path: "warehouseCode", message: `Warehouse ${wh.code} is inactive` }]);
-  const loc = wh.locations[0];
-  if (!loc) throw errors.validation([{ path: "locationCode", message: `${wh.code} has no location ${locationCode}` }]);
-  if (loc.status !== "ACTIVE") throw errors.validation([{ path: "locationCode", message: `Location ${wh.code}/${loc.code} is inactive` }]);
-}
-
-/**
  * One-field location of a die, print tool, ink batch or roll: "WAREHOUSE/LOCATION"
  * from the Warehouse master, active. Empty = no location. A value equal to
  * `previous` is kept as it is, so records typed before the master stay valid

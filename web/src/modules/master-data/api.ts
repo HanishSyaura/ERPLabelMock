@@ -86,9 +86,6 @@ export interface Part {
   measureLMm: string | null;
   decisionCost: string | null;
   tariffCode: string | null;
-  reorderLevel: string | null;
-  reorderQty: string | null;
-  maxQty: string | null;
   leadTimeDays: number | null;
   overReceivePct: number | null;
   customCode: string | null;
@@ -101,8 +98,6 @@ export interface Part {
   image: FileInfo | null;
   updatedAt: string;
   updatedBy: string | null;
-  stockQty?: string;
-  holdQty?: string;
   categoryId: string | null;
   groupId: string | null;
   category: { id: string; code: string; name: string; kind: PartKind; status: RecordStatus } | null;
@@ -128,7 +123,6 @@ export interface Part {
 }
 export interface PartDetail extends Part {
   uomConversions: { id: string; uom: string; factor: string; remark: string | null }[];
-  locations: { id: string; warehouseCode: string; locationCode: string; shelfLocation: string | null; lotNo: string | null; doHoldQty: string; qty: string; updatedAt: string; updatedBy: string | null }[];
 }
 
 const ALL_SPECS: SpecKey[] = ["stockForm", "widthMm", "lengthM", "thicknessMicron", "gsm", "faceFinish", "adhesive", "liner", "coreIdMm", "colour", "system", "shelfLifeDays", "certifications"];

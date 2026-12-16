@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { StorageFields, NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
+import { NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspectionTemplates, type CheckResult, type Disposition, type InspectionDetail } from "./api";
 
 /**
@@ -17,12 +17,11 @@ import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspectionTemplates, ty
  *   1 Lot      part, lot / roll no., DO, supplier, quantity → Check In (lot on QC hold)
  *   2 Inspect  template checks, defects, reject quantity → Check Out
  *   3 Decide   passed = released; failed = supervisor disposition
- *   4 Store    put the accepted quantity into a location (manual Location Qty)
  *   Done       next: issue it on an MRS
- * Each step saves as it goes (Check In, Check Out, disposition, location).
+ * Each step saves as it goes (Check In, Check Out, disposition). Stock is kept in the WMS.
  */
-type StepId = "lot" | "inspect" | "decide" | "store" | "done";
-const ORDER: StepId[] = ["lot", "inspect", "decide", "store", "done"];
+type StepId = "lot" | "inspect" | "decide" | "done";
+const ORDER: StepId[] = ["lot", "inspect", "decide", "done"];
 interface PartOption {
   id: string;
   code: string;
@@ -56,12 +55,8 @@ export function IqcReceivingJourney() {
   // 3
   const [disposition, setDisposition] = useState<Disposition | "">("");
   const [note, setNote] = useState("");
-  // 4
-  const [loc, setLoc] = useState({ warehouseCode: "", locationCode: "", shelfLocation: "" });
-  const [stored, setStored] = useState<string | null>(null);
 
   const i = insp.data;
-  const accepted = i ? (i.status === "PASSED" ? Number(i.goodQty ?? i.qty) : i.status === "ACCEPTED" ? Number(i.qty) : 0) : 0;
   const index = ORDER.indexOf(step);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -100,24 +95,16 @@ export function IqcReceivingJourney() {
       await api.post(`/qc/inspections/${inspId}/disposition`, { disposition, note });
       await insp.refetch();
     });
-  const store = () =>
-    run(async () => {
-      await api.post(`/materials/${lot.materialId}/locations`, { ...loc, lotNo: lot.lotRef, qty: accepted });
-      setStored(`${accepted.toLocaleString()} ${i?.uom} in ${loc.warehouseCode.toUpperCase()} / ${loc.locationCode.toUpperCase()}`);
-      setStep("done");
-    });
-
   const steps: JourneyStep<StepId>[] = [
     { id: "lot", label: "Lot", hint: "Check In", state: inspId ? "done" : undefined },
     { id: "inspect", label: "Inspect", hint: "Checks & defects", state: i && i.status !== "IN_INSPECTION" ? "done" : undefined },
     { id: "decide", label: "Decide", hint: "Release / disposition", state: i?.status === "PENDING_DISPOSITION" ? "error" : i && ["PASSED", "ACCEPTED", "REJECTED", "RETURNED"].includes(i.status) ? "done" : undefined },
-    { id: "store", label: "Store", hint: "Location Qty", state: stored ? "done" : i && !accepted && i.status !== "IN_INSPECTION" && i.status !== "PENDING_DISPOSITION" ? "skipped" : undefined },
     { id: "done", label: "Done", hint: "Ready to issue", state: step === "done" ? "done" : undefined },
   ];
 
   return (
     <>
-      <PageHeader title="Receive a lot (IQC)" description="From a delivered lot to inspected, released material in its location." crumbs={[{ label: "QC" }, { label: "IQC Check In/Check Out", to: "/qc/iqc-check-in-out" }, { label: "Receive" }]} />
+      <PageHeader title="Receive a lot (IQC)" description="From a delivered lot to inspected, released material." crumbs={[{ label: "QC" }, { label: "IQC Check In/Check Out", to: "/qc/iqc-check-in-out" }, { label: "Receive" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} />
       </Card>
@@ -257,24 +244,6 @@ export function IqcReceivingJourney() {
         </Card>
       )}
 
-      {step === "store" && i && (
-        <Card title="4. Put into stock">
-          {accepted > 0 ? (
-            <>
-              <p className="mb-3 text-sm text-muted">
-                {accepted.toLocaleString()} {i.uom} of lot {i.lotRef} is released. Record where it is kept (Location Qty, keyed in by hand until the WMS integration).
-              </p>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <StorageFields value={loc} onChange={(v) => setLoc((l) => ({ ...l, ...v }))} />
-                <Field label="Shelf">{(p) => <Input {...p} value={loc.shelfLocation} onChange={(e) => setLoc((l) => ({ ...l, shelfLocation: e.target.value }))} />}</Field>
-              </div>
-            </>
-          ) : (
-            <p className="text-sm text-muted">Nothing was released, so nothing goes into stock.</p>
-          )}
-        </Card>
-      )}
-
       {step === "done" && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="Lot received">
@@ -288,7 +257,6 @@ export function IqcReceivingJourney() {
                   <StatusBadge kind="qc" value={i.status} />
                 </li>
               )}
-              {stored && <li>Stored: {stored}</li>}
             </ul>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => window.location.reload()}>
@@ -300,7 +268,6 @@ export function IqcReceivingJourney() {
           <NextJourney
             items={[
               { label: "Issue it to production", detail: "The store issues it on the Job Order's MRS by this lot no. (required when the part needs IQC).", action: <Link to="/planning/material-requisition-sheet/issue" className="text-xs text-primary hover:underline">Issue material</Link> },
-              { label: "Check the stock", detail: "Location Qty on the part in Part Master.", action: lot.materialId ? <Link to={`/master-data/part-master/${lot.materialId}?tab=location`} className="text-xs text-primary hover:underline">Part</Link> : undefined },
             ]}
           />
         </div>
@@ -323,21 +290,11 @@ export function IqcReceivingJourney() {
             </Button>
           )}
           {step === "decide" && i && i.status !== "PENDING_DISPOSITION" && (
-            <Button variant="primary" onClick={() => setStep(accepted > 0 && can("bom.material.manage") ? "store" : "done")}>
-              {accepted > 0 && can("bom.material.manage") ? "Next: Store" : "Finish"}
+            <Button variant="primary" onClick={() => setStep("done")}>
+              Finish
             </Button>
           )}
           {step === "decide" && i?.status === "PENDING_DISPOSITION" && !can("qc.iqc.disposition") && <Button onClick={() => setStep("done")}>Finish (on hold)</Button>}
-          {step === "store" && (
-            <>
-              <Button onClick={() => setStep("done")}>Skip</Button>
-              {accepted > 0 && (
-                <Button variant="primary" loading={busy} onClick={() => void store()}>
-                  Save location
-                </Button>
-              )}
-            </>
-          )}
         </div>
       )}
     </>

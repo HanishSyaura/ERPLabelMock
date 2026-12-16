@@ -565,7 +565,7 @@ export function ProductOnboardingPage() {
           <NextJourney
             items={[
               { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Component Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
-              { label: "Part data", detail: "Shipping, UOM conversion and Location Qty in Part Master." },
+              { label: "Part data", detail: "Shipping and UOM conversion in Part Master." },
               { label: "Create a Production Job Order", detail: "Order quantity, Job Orders and MRS in one journey.", action: <Link to="/planning/production-job-order/new" className="text-xs text-primary hover:underline">New PJO</Link> },
             ]}
           />
