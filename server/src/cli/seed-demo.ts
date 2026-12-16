@@ -9,6 +9,7 @@ import { createLogger } from "../lib/logger";
 import { createPrisma } from "../lib/prisma";
 import { loadBreakdown } from "./seed-demo-breakdown";
 import { loadCutQueue } from "./seed-demo-cut-queue";
+import { loadFloor } from "./seed-demo-floor";
 import { loadVolume } from "./seed-demo-volume";
 
 /**
@@ -674,6 +675,11 @@ try {
       console.log(`  Roll Tracking: ${step.workOrder.woNo}: 3 rolls of ${step.process.name}, 2 used by ${next}`);
     }
   }
+
+  // ===== Floor, quality and tooling pages (each part once) =====================
+  console.log("Floor, quality and tooling…");
+  clock = null;
+  await loadFloor({ ...story, artwork });
 
   const counts = {
     parts: await db.material.count(),
