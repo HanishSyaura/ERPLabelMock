@@ -13,6 +13,8 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
+import { checkLocationRef, checkUoms } from "../masterdata/references.routes";
+import { uomCode } from "../bom/uom";
 import { judgeReadings } from "../qc/process-inspection.service";
 import { readingInclude, readingSchema, readingView } from "../qc/process-inspection.routes";
 import { idempotent, type Actor } from "../shopfloor/session.service";
@@ -29,7 +31,7 @@ const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
 const batchSchema = z.object({
   name: z.string().trim().min(1, "Enter the ink name").max(120),
   colourStandardId: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.uuid().nullable()),
-  uom: z.string().trim().min(1, "Enter the unit").max(10).transform((s) => s.toUpperCase()),
+  uom: uomCode,
   components: z.array(z.object({ materialId: z.uuid({ message: "Choose the part" }), lotRef: text(80), qty: positive })).min(1, "Add at least one component").max(30),
   expiryDate: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.string().regex(DAY_KEY, "Enter a date").nullable()),
   location: text(60),
@@ -109,6 +111,8 @@ export function inkRoutes(deps: Deps) {
     const { clientTxnId, components, expiryDate, colourStandardId, ...input } = body(req, batchSchema);
     const now = deps.now();
     if (expiryDate && expiryDate < dayKey(now)) throw errors.validation([{ path: "expiryDate", message: "The expiry date is in the past" }]);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
+    input.location = (await checkLocationRef(db, input.location)) ?? null;
     const result = await idempotent(db, a, clientTxnId, "INK_BATCH", async (tx) => {
       const parts = await tx.material.findMany({ where: { id: { in: components.map((c) => c.materialId) }, status: "ACTIVE", partType: { not: "FINISHED_GOOD" } } });
       const standard = colourStandardId ? await tx.colourStandard.findUnique({ where: { id: colourStandardId }, include: { revisions: { orderBy: { revisionNo: "desc" }, take: 1 } } }) : null;

@@ -317,3 +317,21 @@ export async function checkStorage(db: DbOrTx, warehouseCode: string, locationCo
   if (!loc) throw errors.validation([{ path: "locationCode", message: `${wh.code} has no location ${locationCode}` }]);
   if (loc.status !== "ACTIVE") throw errors.validation([{ path: "locationCode", message: `Location ${wh.code}/${loc.code} is inactive` }]);
 }
+
+/**
+ * One-field location of a die, print tool, ink batch or roll: "WAREHOUSE/LOCATION"
+ * from the Warehouse master, active. Empty = no location. A value equal to
+ * `previous` is kept as it is, so records typed before the master stay valid
+ * until somebody changes them. Returns the stored form (upper case).
+ */
+export async function checkLocationRef(db: DbOrTx, value: string | null | undefined, path = "location", previous?: string | null) {
+  if (value === undefined) return undefined;
+  if (!value) return null;
+  if (value === previous) return value;
+  const [wh, loc, ...rest] = value.split("/").map((x) => x.trim().toUpperCase());
+  if (!wh || !loc || rest.length) throw errors.validation([{ path, message: "Choose a location from the Warehouse Master" }]);
+  const row = await db.storageLocation.findFirst({ where: { code: loc, warehouse: { code: wh } }, include: { warehouse: true } });
+  if (!row) throw errors.validation([{ path, message: `${wh}/${loc} is not in the Warehouse Master` }]);
+  if (row.warehouse.status !== "ACTIVE" || row.status !== "ACTIVE") throw errors.validation([{ path, message: `Location ${wh}/${loc} is inactive` }]);
+  return `${wh}/${loc}`;
+}

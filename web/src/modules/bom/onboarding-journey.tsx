@@ -7,10 +7,11 @@ import { Journey, NextJourney, type JourneyStep } from "@/components/journey";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { PART_KIND_LABEL, useDieCuts, usePartCategories, usePartGroups } from "@/modules/master-data/api";
+import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/master-data/api";
+import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
 import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
-import { CustomerCodeOptions, EndUserOptions } from "@/modules/master-data/reference-pickers";
+import { CustomerCodeOptions, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
@@ -60,7 +61,6 @@ export function ProductOnboardingPage() {
   const qc = useQueryClient();
   const uoms = useUoms();
   const routines = useRoutines();
-  const dies = useDieCuts({ page: 1, pageSize: 100, status: "ACTIVE" });
   const cats = useMachineCategories();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("artwork");
@@ -98,7 +98,7 @@ export function ProductOnboardingPage() {
   const newSons = sons.filter((s) => s.material);
   const routine = routines.data?.find((r) => r.id === routineId);
   const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) ?? [], [routine]);
-  const die = dies.data?.data.find((d) => d.id === dieCutId);
+  const die = useDieCut(dieCutId).data;
 
   const check = (s: StepId): Record<string, string> => {
     const e: Record<string, string> = {};
@@ -252,6 +252,7 @@ export function ProductOnboardingPage() {
             <Input {...p} list={f.list} inputMode={f.kind === "text" ? undefined : f.kind === "int" ? "numeric" : "decimal"} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
             {f.list === "customer-codes" && <CustomerCodeOptions />}
             {f.list === "end-users" && <EndUserOptions />}
+            {f.list && <NotInMaster kind={(f.list === "customer-codes" ? "customerCode" : "endUserName")} value={spec[f.key]} />}
           </>
         )
       }
@@ -424,18 +425,7 @@ export function ProductOnboardingPage() {
           <fieldset className="mb-5">
             <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Field label="Die Cut Code" className="sm:col-span-2" hint="Feed length and Feed UPS default from the die.">
-                {(p) => (
-                  <Select {...p} value={dieCutId} onChange={(e) => setDieCutId(e.target.value)}>
-                    <option value="">No die yet</option>
-                    {dies.data?.data.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.code} – {d.labelWidthMm} × {d.labelHeightMm} mm, {d.across} × {d.around}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
+              <DieCutField className="sm:col-span-2" hint="Feed length and Feed UPS default from the die. Leave empty when there is no die yet." value={dieCutId} onChange={setDieCutId} />
               {group("Die Cut Spec").fields.map(specField)}
             </div>
             {die && (

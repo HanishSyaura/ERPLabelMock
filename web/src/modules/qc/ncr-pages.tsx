@@ -10,6 +10,7 @@ import { api, qs } from "@/lib/api";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import type { Severity } from "./api";
+import { CUSTOMER_NAMES_LIST, CustomerNameOptions, UomSelect, useMasterHint } from "@/modules/master-data/reference-pickers";
 
 /** QC › NCR / CAPA: non-conformances and customer complaints with their corrective and preventive actions. */
 
@@ -163,6 +164,7 @@ export function NcrDialog({ ncr, from, onClose, onDone }: { ncr?: Ncr; from?: Nc
   const [wo, setWo] = useState<Picked | null>(from?.workOrder ?? null);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const customer = form.source === "CUSTOMER";
+  const customerHint = useMasterHint("customerName", form.customerName);
   return (
     <FormDialog<Ncr>
       title={ncr ? `Edit ${ncr.ncrNo}` : "New NCR"}
@@ -208,8 +210,13 @@ export function NcrDialog({ ncr, from, onClose, onDone }: { ncr?: Ncr; from?: Nc
           </Field>
           {customer && (
             <>
-              <Field label="Customer" required error={field("customerName")}>
-                {(p) => <Input {...p} value={form.customerName} onChange={set("customerName")} />}
+              <Field label="Customer" required error={field("customerName")} hint={customerHint}>
+                {(p) => (
+                  <>
+                    <Input {...p} list={CUSTOMER_NAMES_LIST} value={form.customerName} onChange={set("customerName")} />
+                    <CustomerNameOptions />
+                  </>
+                )}
               </Field>
               <Field label="Customer's reference" error={field("customerRef")}>
                 {(p) => <Input {...p} value={form.customerRef} onChange={set("customerRef")} />}
@@ -217,12 +224,12 @@ export function NcrDialog({ ncr, from, onClose, onDone }: { ncr?: Ncr; from?: Nc
             </>
           )}
           {!ncr && <JobOrderField value={wo} onChange={setWo} error={field("workOrderId")} hint="When it is about one job" />}
-          <div className="grid grid-cols-[1fr_6rem] gap-2">
+          <div className="grid grid-cols-[1fr_9rem] gap-2">
             <Field label="Quantity affected" error={field("qty")}>
               {(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} />}
             </Field>
             <Field label="Unit" error={field("uom")}>
-              {(p) => <Input {...p} value={form.uom} onChange={set("uom")} />}
+              {(p) => <UomSelect {...p} value={form.uom} placeholder="—" onChange={(uom) => setForm((f) => ({ ...f, uom }))} />}
             </Field>
           </div>
           <Field label="Done at once" hint="What was stopped, held or sorted straight away" error={field("containment")} className="sm:col-span-2">

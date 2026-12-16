@@ -8,6 +8,7 @@ import { q } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
+import { checkLocationRef } from "./references.routes";
 import { code, dec, measure, requiredMeasure, statusSchema, text, wholeNumber } from "./fields";
 
 /**
@@ -118,6 +119,7 @@ export function dieCutRoutes(deps: Deps) {
     const repeatMm = input.repeatMm ?? (input.gearTeeth ? repeatFromTeeth(input.gearTeeth) : null);
     checkDie({ dieType: input.dieType, shape: input.shape ?? "RECTANGLE", labelWidthMm: input.labelWidthMm, labelHeightMm: input.labelHeightMm, cornerRadiusMm: input.cornerRadiusMm ?? null, around: input.around ?? 1, gearTeeth: input.gearTeeth ?? null, repeatMm });
     const row = await db.$transaction(async (tx) => {
+      input.location = (await checkLocationRef(tx, input.location)) ?? null;
       if (await tx.dieCut.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This die no. already exists" }]);
       const d = await tx.dieCut.create({ data: { ...input, repeatMm, createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "masterdata", action: "DIE_CUT_CREATED", entityType: "die_cut", entityId: d.id, recordRef: d.code, next: { ...input, repeatMm } });
@@ -134,6 +136,7 @@ export function dieCutRoutes(deps: Deps) {
       const found = await tx.dieCut.findUnique({ where: { id } });
       if (!found) throw errors.notFound("Die");
       const before = view(found);
+      input.location = await checkLocationRef(tx, input.location, "location", found.location);
       if (input.gearTeeth && input.repeatMm === undefined && input.gearTeeth !== before.gearTeeth) input.repeatMm = repeatFromTeeth(input.gearTeeth);
       const merged = { ...before, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as typeof before;
       checkDie(merged);

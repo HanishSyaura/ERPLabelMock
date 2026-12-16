@@ -10,6 +10,8 @@ import { useToast } from "@/stores/toast";
 import { useUoms, type BomRow } from "@/modules/bom/api";
 import { ArtworkThumb } from "@/modules/bom/artwork";
 import { PRIORITIES, usePlanningMutation, useProcesses, useRoutines, type PjoDetail, type WoProcess, type WoView } from "./api";
+import { ReasonCodeSelect } from "./reason-select";
+import { useShopfloorReference } from "@/modules/shopfloor/waste";
 
 const footer = (form: string, busy: boolean, onClose: () => void, label: string) => (
   <>
@@ -349,9 +351,11 @@ export function ChangeMachineDialog({ step, canApprove, suggested = "", why = ""
   const alts = useQuery({ queryKey: ["shopfloor", "alts", step.id], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${step.id}/alternative-machines`) });
   const [to, setTo] = useState(suggested);
   const [reason, setReason] = useState(why);
+  const [reasonCodeId, setReasonCodeId] = useState("");
+  const changeReasons = useShopfloorReference().data?.machineChangeReasons;
   const [txn] = useState(newTxnId);
   const { field, handle } = useFormError();
-  const save = usePlanningMutation(() => api.post<{ status: string }>("/shopfloor/machine-changes", { woProcessId: step.id, toMachineId: to, reason, clientTxnId: txn }));
+  const save = usePlanningMutation(() => api.post<{ status: string }>("/shopfloor/machine-changes", { woProcessId: step.id, toMachineId: to, reason, reasonCodeId: reasonCodeId || null, clientTxnId: txn }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, {
@@ -384,6 +388,7 @@ export function ChangeMachineDialog({ step, canApprove, suggested = "", why = ""
             {alts.data?.length === 0 && <p className="text-sm text-muted">No other machine can do {step.process.name}.</p>}
           </div>
         </fieldset>
+        <ReasonCodeSelect reasons={changeReasons} value={reasonCodeId} error={field("reasonCodeId")} onPick={(r) => (setReasonCodeId(r?.id ?? ""), r && !reason.trim() && setReason(r.description))} />
         <Field label="Reason" required error={field("reason")}>{(p) => <Input {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
         {!canApprove && <p className="text-xs text-muted">Your request waits for a supervisor's approval before anyone can Check In on the new machine.</p>}
       </form>

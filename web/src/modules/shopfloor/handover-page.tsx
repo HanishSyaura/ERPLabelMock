@@ -7,6 +7,7 @@ import { Badge, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Textare
 import { api, qs } from "@/lib/api";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
+import { useProcesses } from "@/modules/planning/api";
 
 /** Shopfloor › Shift Handover: what the next shift must know, with the floor as it was then. */
 
@@ -127,6 +128,7 @@ function FloorList({ floor }: { floor: Floor }) {
 function WriteDialog({ onClose }: { onClose: () => void }) {
   const now = useQuery({ queryKey: ["handovers", "floor"], queryFn: () => api.get<Floor & { day: string; shifts: { id: string; name: string }[] }>("/shopfloor/handovers/floor"), staleTime: 0 });
   const [form, setForm] = useState({ day: "", shiftId: "", area: "", notes: "" });
+  const processes = useProcesses("ACTIVE");
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const day = form.day || now.data?.day || "";
   const shiftId = form.shiftId || (now.data?.shifts.length === 1 ? now.data.shifts[0]!.id : "");
@@ -149,8 +151,21 @@ function WriteDialog({ onClose }: { onClose: () => void }) {
           <Field label="Day the shift started" required error={field("day")}>
             {(p) => <Input {...p} type="date" value={day} onChange={set("day")} />}
           </Field>
-          <Field label="Area" error={field("area")} hint="Empty means the whole floor" className="sm:col-span-2">
-            {(p) => <Input {...p} value={form.area} onChange={set("area")} placeholder="e.g. Printing" />}
+          <Field label="Area" error={field("area")} hint="A process from the Process master, or the whole floor" className="sm:col-span-2">
+            {(p) =>
+              processes.isError ? (
+                <Input {...p} value={form.area} onChange={set("area")} placeholder="e.g. Printing" />
+              ) : (
+                <Select {...p} value={form.area} onChange={set("area")}>
+                  <option value="">Whole floor</option>
+                  {processes.data?.map((x) => (
+                    <option key={x.id} value={x.name}>
+                      {x.name}
+                    </option>
+                  ))}
+                </Select>
+              )
+            }
           </Field>
           <Field label="What the next shift must know" required error={field("notes")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={5} value={form.notes} onChange={set("notes")} />}

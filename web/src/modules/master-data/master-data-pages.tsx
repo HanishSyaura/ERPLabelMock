@@ -8,6 +8,9 @@ const CATEGORIES: { id: ReasonCategory; label: string; hint: string }[] = [
   { id: "REJECT", label: "Material reject", hint: "Why issued material was rejected (damage, defects)." },
   { id: "SCRAP", label: "Scrap", hint: "Why material was scrapped during production." },
   { id: "DOWNTIME", label: "Machine stop", hint: "Why a machine stands still while its job stays checked in, e.g. waiting for ink or a plate change. Breakdowns are reported separately." },
+  { id: "BREAKDOWN", label: "Breakdown", hint: "Why a machine broke down. The handheld offers these when a breakdown is reported." },
+  { id: "MACHINE_CHANGE", label: "Machine change", hint: "Why a Job Order step moves to another machine. Optional on the request; the words are still recorded." },
+  { id: "HOLD", label: "Job Order hold", hint: "Why a Job Order is put on hold. Optional when holding; the words are still recorded." },
 ];
 
 /** Master Data › Reason Code: one place for the reasons material movements and machine stops use. */

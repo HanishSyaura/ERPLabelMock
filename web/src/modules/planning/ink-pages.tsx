@@ -12,6 +12,7 @@ import { useAuth } from "@/stores/auth";
 import { MaterialPicker, type PickedMaterial } from "@/modules/bom/material-picker";
 import { useToast } from "@/stores/toast";
 import { Formulas, useFormulas } from "./ink-formulas";
+import { LocationSelect, UomSelect } from "@/modules/master-data/reference-pickers";
 import { asNumber, LabInputs, ReadingsTable, ResultBadge, type Reading } from "@/modules/qc/process-inspection-pages";
 
 /** Material › Ink Batch: what was mixed, how close the colour is, and which Job Orders got it. */
@@ -232,13 +233,13 @@ function MixDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: stri
             </div>
           </fieldset>
           <Field label="Unit" required error={field("uom")} hint="The same unit for every component">
-            {(p) => <Input {...p} value={form.uom} onChange={set("uom")} />}
+            {(p) => <UomSelect {...p} value={form.uom} onChange={(uom) => setForm((f) => ({ ...f, uom }))} />}
           </Field>
           <Field label="Expires" error={field("expiryDate")}>
             {(p) => <Input {...p} type="date" value={form.expiryDate} onChange={set("expiryDate")} />}
           </Field>
-          <Field label="Location" error={field("location")}>
-            {(p) => <Input {...p} value={form.location} onChange={set("location")} />}
+          <Field label="Location" error={field("location")} hint="From the Warehouse Master">
+            {(p) => <LocationSelect {...p} value={form.location} onChange={(location) => setForm((f) => ({ ...f, location }))} />}
           </Field>
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={2} value={form.remarks} onChange={set("remarks")} />}

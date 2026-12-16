@@ -13,6 +13,8 @@ export interface WasteTypeInfo {
 }
 export interface ShopfloorReference {
   breakdownReasons: { code: string; label: string }[];
+  /** Reason Code master, category MACHINE_CHANGE (optional pick). */
+  machineChangeReasons: { id: string; code: string; description: string }[];
   wasteTypes: WasteTypeInfo[];
   productionDefects: { id: string; code: string; name: string }[];
 }

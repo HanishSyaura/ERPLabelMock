@@ -409,3 +409,41 @@ describe("planning rules", () => {
     expect(scan.body.data).toMatchObject({ code: "FX-01", blockers: [] });
   });
 });
+
+describe("reasons from the Reason Code master (breakdown, machine change, hold)", () => {
+  const addReason = async (category: string, code: string) => (await w.admin.post("/material/reasons", { category, code, description: `${code} reason` }).expect(201)).body.data.id as string;
+
+  it("offers the seeded breakdown reasons and only accepts active master codes", async () => {
+    const ref = (await w.op.get("/shopfloor/reference").expect(200)).body.data;
+    expect(ref.breakdownReasons.map((r: { code: string }) => r.code)).toEqual(["ELECTRICAL", "MATERIAL_JAM", "MECHANICAL", "OTHER", "SENSOR_CONTROL", "SETUP_ISSUE"]);
+    const bad = await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "COFFEE", clientTxnId: txn() }).expect(422);
+    expect(bad.body.issues[0].path).toBe("reason");
+    // A deactivated reason is refused and no longer offered; a new one is offered and accepted.
+    const electrical = await t.db.reasonCode.findUniqueOrThrow({ where: { category_code: { category: "BREAKDOWN", code: "ELECTRICAL" } } });
+    await w.admin.patch(`/material/reasons/${electrical.id}`, { status: "INACTIVE" }).expect(200);
+    await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "ELECTRICAL", clientTxnId: txn() }).expect(422);
+    await addReason("BREAKDOWN", "HYDRAULIC");
+    const offered = (await w.op.get("/shopfloor/reference").expect(200)).body.data.breakdownReasons.map((r: { code: string }) => r.code);
+    expect(offered).toContain("HYDRAULIC");
+    expect(offered).not.toContain("ELECTRICAL");
+    await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "hydraulic", clientTxnId: txn() }).expect(201);
+    expect((await t.db.machineBreakdown.findFirstOrThrow()).reason).toBe("HYDRAULIC");
+  });
+
+  it("stores an optional machine change and hold reason code of the right category", async () => {
+    const busy = await addReason("MACHINE_CHANGE", "BUSY");
+    const query = await addReason("HOLD", "ARTWORK");
+    expect((await w.op.get("/shopfloor/reference").expect(200)).body.data.machineChangeReasons).toEqual([expect.objectContaining({ id: busy, code: "BUSY" })]);
+    const change = { woProcessId: w.printStep, toMachineId: w.machines.fx2, reason: "FX-01 is busy", clientTxnId: txn() };
+    expect((await w.op.post("/shopfloor/machine-changes", { ...change, reasonCodeId: query }).expect(422)).body.issues[0].path).toBe("reasonCodeId");
+    const req = (await w.op.post("/shopfloor/machine-changes", { ...change, clientTxnId: txn(), reasonCodeId: busy }).expect(201)).body.data;
+    expect((await t.db.machineChange.findUniqueOrThrow({ where: { id: req.id } })).reasonCodeId).toBe(busy);
+
+    expect((await w.sup.get("/planning/hold-reasons").expect(200)).body.data).toEqual([expect.objectContaining({ id: query, code: "ARTWORK" })]);
+    await w.sup.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Artwork query", reasonCodeId: busy }).expect(422);
+    await w.sup.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Artwork query", reasonCodeId: query }).expect(200);
+    expect(await t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } })).toMatchObject({ status: "ON_HOLD", holdReasonCodeId: query });
+    await w.sup.post(`/planning/work-orders/${w.wo.id}/unhold`, { reason: "Answered" }).expect(200);
+    expect((await t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } })).holdReasonCodeId).toBeNull();
+  });
+});

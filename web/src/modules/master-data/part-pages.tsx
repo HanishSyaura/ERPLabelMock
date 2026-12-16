@@ -11,7 +11,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useUoms } from "@/modules/bom/api";
-import { StorageFields, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
+import { StorageFields, NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { ArtworkDropzone, ArtworkPreview, ArtworkThumb, type UploadResult } from "@/modules/bom/artwork";
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, specSummary, useMasterMutation, usePart, useParts, usePartCategories, usePartGroups, type Part, type PartCategory, type PartDetail, type PartGroup, type PartKind, type PartType, type RecordStatus, type SpecKey } from "./api";
 
@@ -691,7 +691,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
           </fieldset>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Supplier" error={field("supplierName")} hint="From the Supplier Master, or type a name">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><SupplierNameOptions /></>}</Field>
+          <Field label="Supplier" error={field("supplierName")} hint="From the Supplier Master, or type a name">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><NotInMaster kind="supplierName" value={form.supplierName} /><SupplierNameOptions /></>}</Field>
           <Field label="Supplier part no." error={field("supplierPartNo")}>{(p) => <Input {...p} value={form.supplierPartNo} onChange={set("supplierPartNo")} />}</Field>
         </div>
       </form>

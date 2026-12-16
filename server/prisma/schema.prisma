@@ -1001,26 +1001,29 @@ model ProductionJobOrder {
 /// TBS "Job Order" = the Work Order: the primary production reference. Its
 /// number is the value printed in the Work Order barcode.
 model WorkOrder {
-  id             String             @id @default(uuid()) @db.Char(36)
-  woNo           String             @unique @map("wo_no") @db.VarChar(30)
-  pjoId          String             @map("pjo_id") @db.Char(36)
-  quantity       Decimal            @db.Decimal(18, 4)
-  uom            String             @db.VarChar(10)
-  plannedDate    DateTime?          @map("planned_date") @db.Date
-  priority       Priority           @default(NORMAL)
-  status         WorkOrderStatus    @default(PLANNED)
-  remarks        String?            @db.VarChar(500)
-  holdReason     String?            @map("hold_reason") @db.VarChar(500)
-  releasedAt     DateTime?          @map("released_at") @db.DateTime(3)
-  releasedById   String?            @map("released_by") @db.Char(36)
-  completedAt    DateTime?          @map("completed_at") @db.DateTime(3)
-  completedById  String?            @map("completed_by") @db.Char(36)
-  completionNote String?            @map("completion_note") @db.VarChar(500)
-  createdAt      DateTime           @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById    String             @map("created_by") @db.Char(36)
-  updatedById    String             @map("updated_by") @db.Char(36)
-  pjo            ProductionJobOrder @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+  id               String             @id @default(uuid()) @db.Char(36)
+  woNo             String             @unique @map("wo_no") @db.VarChar(30)
+  pjoId            String             @map("pjo_id") @db.Char(36)
+  quantity         Decimal            @db.Decimal(18, 4)
+  uom              String             @db.VarChar(10)
+  plannedDate      DateTime?          @map("planned_date") @db.Date
+  priority         Priority           @default(NORMAL)
+  status           WorkOrderStatus    @default(PLANNED)
+  remarks          String?            @db.VarChar(500)
+  holdReason       String?            @map("hold_reason") @db.VarChar(500)
+  /// Reason Code (category HOLD) of the current hold, when one was picked.
+  holdReasonCodeId String?            @map("hold_reason_code_id") @db.Char(36)
+  releasedAt       DateTime?          @map("released_at") @db.DateTime(3)
+  releasedById     String?            @map("released_by") @db.Char(36)
+  completedAt      DateTime?          @map("completed_at") @db.DateTime(3)
+  completedById    String?            @map("completed_by") @db.Char(36)
+  completionNote   String?            @map("completion_note") @db.VarChar(500)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById      String             @map("created_by") @db.Char(36)
+  updatedById      String             @map("updated_by") @db.Char(36)
+  pjo              ProductionJobOrder @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+  holdReasonCode   ReasonCode?        @relation(fields: [holdReasonCodeId], references: [id], onDelete: Restrict)
 
   processes          WorkOrderProcess[]
   sessions           ProductionSession[]
@@ -1296,6 +1299,8 @@ model MachineChange {
   prevMachineReject Decimal             @map("prev_machine_reject") @db.Decimal(18, 4)
   outstandingQty    Decimal             @map("outstanding_qty") @db.Decimal(18, 4)
   reason            String              @db.VarChar(500)
+  /// Optional Reason Code (category MACHINE_CHANGE); reason keeps the words.
+  reasonCodeId      String?             @map("reason_code_id") @db.Char(36)
   status            MachineChangeStatus
   requestedById     String              @map("requested_by") @db.Char(36)
   requestedAt       DateTime            @map("requested_at") @db.DateTime(3)
@@ -1303,6 +1308,7 @@ model MachineChange {
   decidedAt         DateTime?           @map("decided_at") @db.DateTime(3)
   decisionNote      String?             @map("decision_note") @db.VarChar(500)
   woProcess         WorkOrderProcess    @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  reasonCode        ReasonCode?         @relation(fields: [reasonCodeId], references: [id], onDelete: Restrict)
 
   @@index([woProcessId, status])
   @@index([requestedAt])
@@ -1510,9 +1516,17 @@ enum ReasonCategory {
   SCRAP
   /// Why a machine stood still while a job was on it (not a breakdown).
   DOWNTIME
+  /// Why a machine broke down (Check Out as breakdown). Defaults inserted by db:seed.
+  BREAKDOWN
+  /// Why a Job Order step moves to another machine.
+  MACHINE_CHANGE
+  /// Why a Job Order is put on hold.
+  HOLD
 }
 
-/// Reasons for additional issue, reject and scrap. Maintained by the factory; none are shipped.
+/// Reasons for additional issue, reject, scrap, machine stops, breakdowns, machine
+/// changes and holds. Maintained by the factory; only the breakdown reasons the
+/// handheld always had are inserted by db:seed (creator null).
 model ReasonCode {
   id          String         @id @default(uuid()) @db.Char(36)
   category    ReasonCategory
@@ -1522,11 +1536,13 @@ model ReasonCode {
   status      RecordStatus   @default(ACTIVE)
   createdAt   DateTime       @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String         @map("created_by") @db.Char(36)
-  updatedById String         @map("updated_by") @db.Char(36)
+  createdById String?        @map("created_by") @db.Char(36)
+  updatedById String?        @map("updated_by") @db.Char(36)
 
-  transactions MaterialTransaction[]
-  downtimes    MachineDowntime[]
+  transactions   MaterialTransaction[]
+  downtimes      MachineDowntime[]
+  machineChanges MachineChange[]
+  holds          WorkOrder[]
 
   @@unique([category, code])
   @@map("reason_codes")
@@ -2734,26 +2750,26 @@ model UnitOfMeasure {
 
 /// Customer Master: Master Card header (customer code, end user), products, shipping labels.
 model Customer {
-  id            String       @id @default(uuid()) @db.Char(36)
-  code          String       @unique @db.VarChar(20)
-  name          String       @db.VarChar(200)
-  shortName     String?      @map("short_name") @db.VarChar(60)
-  address       String?      @db.VarChar(500)
-  country       String?      @db.VarChar(60)
-  contactName   String?      @map("contact_name") @db.VarChar(120)
-  phone         String?      @db.VarChar(40)
-  email         String?      @db.VarChar(120)
+  id           String       @id @default(uuid()) @db.Char(36)
+  code         String       @unique @db.VarChar(20)
+  name         String       @db.VarChar(200)
+  shortName    String?      @map("short_name") @db.VarChar(60)
+  address      String?      @db.VarChar(500)
+  country      String?      @db.VarChar(60)
+  contactName  String?      @map("contact_name") @db.VarChar(120)
+  phone        String?      @db.VarChar(40)
+  email        String?      @db.VarChar(120)
   /// Free text as agreed with the customer, e.g. "30 days".
-  paymentTerms  String?      @map("payment_terms") @db.VarChar(60)
+  paymentTerms String?      @map("payment_terms") @db.VarChar(60)
   /// Packing / labelling requirements shown to planners and QC.
-  packingNote   String?      @map("packing_note") @db.VarChar(500)
-  remarks       String?      @db.VarChar(500)
-  status        RecordStatus @default(ACTIVE)
-  createdAt     DateTime     @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt     DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById   String?      @map("created_by") @db.Char(36)
-  updatedById   String?      @map("updated_by") @db.Char(36)
-  endUsers      EndUser[]
+  packingNote  String?      @map("packing_note") @db.VarChar(500)
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+  endUsers     EndUser[]
 
   @@index([name])
   @@map("customers")
@@ -2762,21 +2778,21 @@ model Customer {
 /// End User Master: who finally uses the labelled product (Master Card header
 /// "End user"), optionally under one customer.
 model EndUser {
-  id          String       @id @default(uuid()) @db.Char(36)
-  code        String       @unique @db.VarChar(20)
-  name        String       @db.VarChar(120)
-  customerId  String?      @map("customer_id") @db.Char(36)
+  id           String       @id @default(uuid()) @db.Char(36)
+  code         String       @unique @db.VarChar(20)
+  name         String       @db.VarChar(120)
+  customerId   String?      @map("customer_id") @db.Char(36)
   /// e.g. Food & beverage, Pharmaceutical, Logistics.
-  industry    String?      @db.VarChar(60)
+  industry     String?      @db.VarChar(60)
   /// Requirements that follow the end user (regulations, label rules).
-  requirements String?     @db.VarChar(500)
-  remarks     String?      @db.VarChar(500)
-  status      RecordStatus @default(ACTIVE)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String?      @map("created_by") @db.Char(36)
-  updatedById String?      @map("updated_by") @db.Char(36)
-  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  requirements String?      @db.VarChar(500)
+  remarks      String?      @db.VarChar(500)
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String?      @map("created_by") @db.Char(36)
+  updatedById  String?      @map("updated_by") @db.Char(36)
+  customer     Customer?    @relation(fields: [customerId], references: [id], onDelete: Restrict)
 
   @@index([customerId])
   @@map("end_users")
@@ -2844,4 +2860,3 @@ model StorageLocation {
   @@unique([warehouseId, code])
   @@map("storage_locations")
 }
-

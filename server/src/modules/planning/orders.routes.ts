@@ -19,6 +19,7 @@ import { isStanding, processQuantities, qtyView } from "../shopfloor/state";
 import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
 import * as svc from "./orders.service";
+import { activeReasons } from "./reasons";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
 const text = (max: number) =>
@@ -124,6 +125,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
     priority: wo.priority,
     remarks: wo.remarks,
     holdReason: wo.holdReason,
+    holdReasonCodeId: wo.holdReasonCodeId,
     releasedAt: wo.releasedAt,
     completedAt: wo.completedAt,
     completionNote: wo.completionNote,
@@ -520,10 +522,14 @@ export function orderRoutes(deps: Deps) {
     const wo = await db.$transaction((tx) => svc.setWorkOrderPriority(tx, actor(req), id, input.priority, input.reason));
     res.json(ok({ priority: wo.priority }));
   });
+  /** Reason Code master entries offered when putting a Job Order on hold. */
+  r.get("/hold-reasons", requirePermission("planning.jo.release"), async (_req, res) => {
+    res.json(ok(await activeReasons(db, "HOLD")));
+  });
   r.post("/work-orders/:id/hold", requirePermission("planning.jo.release"), async (req, res) => {
     const { id } = params(req, idParam);
-    const { reason } = body(req, reasonSchema);
-    const wo = await db.$transaction((tx) => svc.holdWorkOrder(tx, actor(req), id, true, reason, deps.now()));
+    const { reason, reasonCodeId } = body(req, reasonSchema.extend({ reasonCodeId: z.uuid().nullish() }));
+    const wo = await db.$transaction((tx) => svc.holdWorkOrder(tx, actor(req), id, true, reason, deps.now(), reasonCodeId));
     res.json(ok({ status: wo.status }));
   });
   r.post("/work-orders/:id/unhold", requirePermission("planning.jo.release"), async (req, res) => {

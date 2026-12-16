@@ -10,6 +10,7 @@ import { newTxnId } from "@/lib/use-form-error";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { DIE_CONDITION_LABEL, type DieCondition } from "./api";
+import { LocationSelect, SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "./reference-pickers";
 
 /** Master Data › Print Tooling Master: plates, cylinders, screens and anilox rollers, checked by pre-press against their artwork. */
 
@@ -184,6 +185,7 @@ function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }
   const [toolType, setType] = useState<ToolType>(tool?.toolType ?? "PLATE");
   const [condition, setCondition] = useState<DieCondition>(tool?.condition ?? "GOOD");
   const [form, setForm] = useState(() => Object.fromEntries(KEYS.map((k) => [k, tool?.[k] == null ? "" : String(tool[k])])) as Record<(typeof KEYS)[number], string>);
+  const supplierHint = useMasterHint("supplierName", form.supplierName);
   const [bom, setBom] = useState<Picked | null>(tool?.bom ? { id: tool.bom.id, label: tool.bom.fatherCode, hint: tool.artworkRevision?.labelDescription } : null);
   const [artworkId, setArtworkId] = useState(tool?.artworkRevision?.id ?? "");
   const [colour, setColour] = useState<Picked | null>(tool?.colour ? { id: tool.colour.id, label: `${tool.colour.code} – ${tool.colour.name}`, hint: rev(tool.colour.revisionNo) } : null);
@@ -272,8 +274,17 @@ function ToolDialog({ tool, onClose }: { tool?: PrintTool; onClose: () => void }
               </Select>
             )}
           </Field>
-          {text("location", "Location", field)}
-          {text("supplierName", "Supplier", field)}
+          <Field label="Location" error={field("location")} hint="From the Warehouse Master">
+            {(p) => <LocationSelect {...p} value={form.location} onChange={(location) => setForm((f) => ({ ...f, location }))} />}
+          </Field>
+          <Field label="Supplier" error={field("supplierName")} hint={supplierHint}>
+            {(p) => (
+              <>
+                <Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={(e) => setForm((f) => ({ ...f, supplierName: e.target.value }))} />
+                <SupplierNameOptions />
+              </>
+            )}
+          </Field>
           {text("maxImpressions", "Expected life (impressions)", field, { decimal: true, hint: "Warns at 90%. Empty means no limit." })}
           <Field label="Remarks" error={field("remarks")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={2} value={form.remarks} onChange={(e) => setForm((f) => ({ ...f, remarks: e.target.value }))} />}

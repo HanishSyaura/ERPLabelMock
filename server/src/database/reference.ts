@@ -2,6 +2,7 @@ import type { Db } from "../lib/prisma";
 import { NUMBER_SEQUENCES } from "../lib/numbering";
 import { ADMIN_ROLE_CODE, PERMISSIONS, ROLE_TEMPLATES } from "../modules/access/catalog";
 import { DEFAULT_UOMS } from "../modules/bom/uom";
+import { DEFAULT_BREAKDOWN_REASONS } from "../modules/planning/reasons";
 
 /**
  * Idempotent reference data, safe in every environment:
@@ -13,7 +14,7 @@ import { DEFAULT_UOMS } from "../modules/bom/uom";
  * - default units of measure inserted when missing (never changed afterwards).
  */
 export async function syncReferenceData(db: Db) {
-  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0, uoms: 0 };
+  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0, uoms: 0, breakdownReasons: 0 };
   await db.$transaction(async (tx) => {
     const existing = new Set((await tx.permission.findMany({ select: { key: true } })).map((p) => p.key));
     const newKeys = new Set<string>();
@@ -63,6 +64,14 @@ export async function syncReferenceData(db: Db) {
     if (missing.length) {
       await tx.unitOfMeasure.createMany({ data: missing.map((u) => ({ ...u })) });
       summary.uoms += missing.length;
+    }
+
+    // Breakdown reasons were a fixed list before the Reason Code master took them over.
+    const breakdown = new Set((await tx.reasonCode.findMany({ where: { category: "BREAKDOWN" }, select: { code: true } })).map((r) => r.code));
+    const newReasons = DEFAULT_BREAKDOWN_REASONS.filter((r) => !breakdown.has(r.code));
+    if (newReasons.length) {
+      await tx.reasonCode.createMany({ data: newReasons.map((r) => ({ category: "BREAKDOWN" as const, code: r.code, description: r.description })) });
+      summary.breakdownReasons += newReasons.length;
     }
   });
   return summary;

@@ -18,6 +18,7 @@ import { useDowntimeReasons, type OpenStop } from "@/modules/shopfloor/downtime"
 import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
 import { SetupForm } from "./setup-form";
 import { WasteEditor } from "./waste-editor";
+import { ReasonCodeSelect } from "@/modules/planning/reason-select";
 
 /**
  * Handheld app (/hh). Mobile-first, scanner-first. Same API and server rules
@@ -626,6 +627,8 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
   const [remarks, setRemarks] = useState(cut ? `Cut queue by ${cut.urgentWoNo}` : "");
   const [toMachineId, setTo] = useState("");
   const [changeReason, setChangeReason] = useState("");
+  const [changeReasonCodeId, setChangeReasonCodeId] = useState("");
+  const changeReasons = useShopfloorReference().data?.machineChangeReasons;
   const [breakdownReason, setBreakdownReason] = useState("");
   const reasons = useReference();
   const alts = useQuery({
@@ -641,7 +644,7 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
   const submit = () =>
     tx.run(
       `/shopfloor/sessions/${session.sessionId}/check-out`,
-      { type, totalGood: good || 0, recordedGood, waste: wastePayload(waste), remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, breakdownReason: breakdownReason || null },
+      { type, totalGood: good || 0, recordedGood, waste: wastePayload(waste), remarks: remarks || null, toMachineId: toMachineId || null, changeReason: changeReason || null, changeReasonCodeId: type === "MACHINE_CHANGE" ? changeReasonCodeId || null : null, breakdownReason: breakdownReason || null },
       (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null; rejectLimit: RejectLimit }) =>
         onDone("Production ended", [
           `${session.workOrder.woNo} – ${checkoutLabel(type)}`,
@@ -692,6 +695,7 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
             </button>
           ))}
           {alts.data?.length === 0 && <Alert tone="warning">No other machine can do this process.</Alert>}
+          <ReasonCodeSelect large reasons={changeReasons} value={changeReasonCodeId} onPick={(r) => (setChangeReasonCodeId(r?.id ?? ""), r && !changeReason.trim() && setChangeReason(r.description))} />
           <TextInput label="Reason for machine change" value={changeReason} onChange={setChangeReason} />
         </div>
       )}
@@ -742,12 +746,15 @@ export function BreakdownForm({ machine, session, onCancel, onDone }: { machine:
 function RunHere({ woNo, woProcessId, machineId, onDone }: { woNo: string; woProcessId: string; machineId: string; onDone: () => void }) {
   const { can } = useAuth();
   const [reason, setReason] = useState("");
+  const [reasonCodeId, setReasonCodeId] = useState("");
+  const changeReasons = useShopfloorReference().data?.machineChangeReasons;
   const tx = useTransaction();
   const approver = can("shopfloor.machine.change.approve");
-  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: machineId, reason }, onDone);
+  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: machineId, reason, reasonCodeId: reasonCodeId || null }, onDone);
   return (
     <section className="space-y-3 rounded-md edge lift bg-surface p-4">
       <p className="text-lg font-bold">Run {woNo} here instead?</p>
+      <ReasonCodeSelect large reasons={changeReasons} value={reasonCodeId} onPick={(r) => (setReasonCodeId(r?.id ?? ""), r && !reason.trim() && setReason(r.description))} />
       <TextInput label="Reason" value={reason} onChange={setReason} />
       <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!reason.trim()} onClick={submit}>
         {approver ? "Move it to this machine" : "Request machine change"}
@@ -769,9 +776,11 @@ export function HandheldChangeMachine() {
   const alts = useQuery({ queryKey: ["hh", "alts", woProcessId], queryFn: () => api.get<AltMachine[]>(`/shopfloor/work-order-processes/${woProcessId}/alternative-machines`) });
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
+  const [reasonCodeId, setReasonCodeId] = useState("");
+  const changeReasons = useShopfloorReference().data?.machineChangeReasons;
   const tx = useTransaction();
   const [done, setDone] = useState<string | null>(null);
-  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: to, reason }, (r: { status: string }) => setDone(r.status));
+  const submit = () => tx.run("/shopfloor/machine-changes", { woProcessId, toMachineId: to, reason, reasonCodeId: reasonCodeId || null }, (r: { status: string }) => setDone(r.status));
   if (done) {
     return (
       <ResultPanel
@@ -791,6 +800,7 @@ export function HandheldChangeMachine() {
         </button>
       ))}
       {alts.data?.length === 0 && <Alert tone="warning">No other machine can do this process.</Alert>}
+      <ReasonCodeSelect large reasons={changeReasons} value={reasonCodeId} onPick={(r) => (setReasonCodeId(r?.id ?? ""), r && !reason.trim() && setReason(r.description))} />
       <TextInput label="Reason" value={reason} onChange={setReason} />
       <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!to || !reason.trim()} onClick={submit}>
         {can("shopfloor.machine.change.approve") ? "Change machine" : "Request change"}
@@ -937,11 +947,12 @@ export function QtyInput({ label, value, onChange, unit, autoFocus }: { label: s
   );
 }
 
-export function TextInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function TextInput({ label, value, onChange, list, hint }: { label: string; value: string; onChange: (v: string) => void; list?: string; hint?: string }) {
   return (
     <label className="block">
       <span className="mb-1 block text-base font-medium">{label}</span>
-      <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
+      <input value={value} list={list} onChange={(e) => onChange(e.target.value)} maxLength={500} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
+      {hint && <span className="mt-1 block text-sm text-muted">{hint}</span>}
     </label>
   );
 }

@@ -9,6 +9,7 @@ import { useToast } from "@/stores/toast";
 import { useUoms, type BomDetail, type ComponentLine, type DuplicateWarning } from "./api";
 import { ArtworkDropzone, ArtworkPreview, DuplicateWarnings, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
+import { ReasonCodeSelect, type ReasonOption } from "@/modules/planning/reason-select";
 
 /** Refresh every BOM query (list, detail, revisions, history). */
 function useBomMutation<V, R>(fn: (v: V) => Promise<R>) {
@@ -403,19 +404,23 @@ export function NoteConfirmDialog({
   run,
   success,
   onClose,
+  reasons,
 }: {
   title: string;
   message: string;
   confirmLabel: string;
   tone?: "primary" | "danger";
   noteLabel?: string;
-  run: (note: string | null) => Promise<unknown>;
+  run: (note: string | null, reasonCodeId: string | null) => Promise<unknown>;
   success: string;
   onClose: () => void;
+  /** Reason Code master entries to pick from (optional). */
+  reasons?: ReasonOption[];
 }) {
   const toast = useToast();
   const [note, setNote] = useState("");
-  const m = useBomMutation((n: string | null) => run(n));
+  const [reasonCodeId, setReasonCodeId] = useState("");
+  const m = useBomMutation((n: string | null) => run(n, reasonCodeId || null));
   return (
     <Dialog
       open
@@ -444,6 +449,18 @@ export function NoteConfirmDialog({
       }
     >
       <p className="mb-4 text-sm">{message}</p>
+      {!!reasons?.length && (
+        <div className="mb-3">
+        <ReasonCodeSelect
+          reasons={reasons}
+          value={reasonCodeId}
+          onPick={(r) => {
+            setReasonCodeId(r?.id ?? "");
+            if (r && !note.trim()) setNote(r.description);
+          }}
+        />
+        </div>
+      )}
       <NoteField value={note} onChange={setNote} label={noteLabel} hint="Optional. Recorded in the history." />
     </Dialog>
   );

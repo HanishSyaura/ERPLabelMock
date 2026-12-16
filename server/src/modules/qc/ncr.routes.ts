@@ -13,6 +13,8 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
 import { dec, text } from "../masterdata/fields";
+import { checkUoms } from "../masterdata/references.routes";
+import { uomCode } from "../bom/uom";
 
 /**
  * Non-conformance reports with corrective / preventive actions (mounted at
@@ -29,7 +31,7 @@ const fields = {
   title: requiredText(160, "Enter a short title"),
   description: requiredText(2000, "Describe what is wrong"),
   qty: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.union([z.number(), z.string()]).refine(isQtyInput, "Enter a quantity (max 4 decimals)").nullable()),
-  uom: text(10),
+  uom: z.preprocess((v) => (v === "" ? null : v), uomCode.nullish()),
   customerName: text(200),
   customerRef: text(120),
   containment: text(1000),
@@ -118,6 +120,7 @@ export function ncrRoutes(deps: Deps) {
   r.post("/", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { qty, ...input } = body(req, createSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const issues: FieldIssue[] = [];
     if (input.source === "CUSTOMER" && !input.customerName) issues.push({ path: "customerName", message: "Enter the customer" });
     if (qty !== null && !input.uom) issues.push({ path: "uom", message: "Enter the unit" });
@@ -140,6 +143,7 @@ export function ncrRoutes(deps: Deps) {
   r.patch("/:id", MANAGE, async (req, res) => {
     const { id } = params(req, idParam);
     const parsed = body(req, updateSchema);
+    await checkUoms(db, [{ path: "uom", uom: parsed.uom }], { allowInactive: true });
     const input = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in (req.body as object))) as typeof parsed;
     await db.$transaction(async (tx) => {
       const before = await lock(tx, id);

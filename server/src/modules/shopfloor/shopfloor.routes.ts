@@ -17,6 +17,7 @@ import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import { openStops } from "./downtime.service";
 import { setupState } from "./setup.routes";
 import { firstArticleState } from "../qc/process-inspection.service";
+import { activeReasons } from "../planning/reasons";
 import * as svc from "./session.service";
 import { BLOCKED_MACHINE, processQuantities, STANDING, WORKABLE_WO } from "./state";
 import { WASTE_TYPES, wasteLines } from "./waste";
@@ -51,7 +52,7 @@ export function shopfloorRoutes(deps: Deps) {
 
   r.get("/reference", requireAnyPermission("shopfloor.handheld", "shopfloor.output.view"), async (_req, res) => {
     const productionDefects = await db.defectCode.findMany({ where: { status: "ACTIVE", appliesProduction: true }, orderBy: [{ category: "asc" }, { code: "asc" }], select: { id: true, code: true, name: true, category: true } });
-    res.json(ok({ breakdownReasons: svc.BREAKDOWN_REASONS, wasteTypes: WASTE_TYPES, productionDefects }));
+    res.json(ok({ breakdownReasons: (await activeReasons(db, "BREAKDOWN")).map((r) => ({ code: r.code, label: r.description })), machineChangeReasons: await activeReasons(db, "MACHINE_CHANGE"), wasteTypes: WASTE_TYPES, productionDefects }));
   });
 
   // ----- Handheld: device + machine ------------------------------------------
@@ -259,7 +260,8 @@ export function shopfloorRoutes(deps: Deps) {
         remarks: text(500),
         toMachineId: z.uuid().optional().nullable(),
         changeReason: text(500),
-        breakdownReason: z.enum(svc.BREAKDOWN_CODES).optional().nullable(),
+        changeReasonCodeId: z.uuid().nullish(),
+        breakdownReason: z.string().trim().max(30).optional().nullable(),
         clientTxnId: txnId,
       }),
     );
@@ -272,7 +274,7 @@ export function shopfloorRoutes(deps: Deps) {
 
   r.post("/machines/:id/breakdowns", requirePermission("shopfloor.breakdown.report"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ reason: z.enum(svc.BREAKDOWN_CODES, { message: "Choose the breakdown reason" }), remarks: text(500), totalGood: qtyIn.optional(), totalReject: qtyIn.optional(), recordedGood: qtyIn.optional(), waste: wasteLines, clientTxnId: txnId }));
+    const input = body(req, z.object({ reason: z.string({ message: "Choose the breakdown reason" }).trim().min(1, "Choose the breakdown reason").max(30), remarks: text(500), totalGood: qtyIn.optional(), totalReject: qtyIn.optional(), recordedGood: qtyIn.optional(), waste: wasteLines, clientTxnId: txnId }));
     const result = await svc.idempotent(db, actor(req), input.clientTxnId, "BREAKDOWN", (tx) => svc.reportBreakdown(tx, actor(req), id, input, deps.now()));
     res.status(result.replayed ? 200 : 201).json(ok(result));
   });
@@ -305,7 +307,7 @@ export function shopfloorRoutes(deps: Deps) {
     res.json(ok(await svc.alternativeMachines(db, id)));
   });
   r.post("/machine-changes", requirePermission("shopfloor.machine.change"), async (req, res) => {
-    const input = body(req, z.object({ woProcessId: z.uuid(), toMachineId: z.uuid({ message: "Choose the new machine" }), reason: z.string().trim().min(1, "Give the reason").max(500), clientTxnId: txnId }));
+    const input = body(req, z.object({ woProcessId: z.uuid(), toMachineId: z.uuid({ message: "Choose the new machine" }), reason: z.string().trim().min(1, "Give the reason").max(500), reasonCodeId: z.uuid().nullish(), clientTxnId: txnId }));
     const result = await svc.idempotent(db, actor(req), input.clientTxnId, "MACHINE_CHANGE", (tx) => svc.requestMachineChange(tx, actor(req), input, deps.now()));
     res.status(result.replayed ? 200 : 201).json(ok(result));
   });

@@ -8,7 +8,7 @@ import type { PjoStatus, Priority, WoStatus } from "./api";
 export type MaterialState = "NONE" | "PARTIAL" | "ISSUED";
 export type MrsStatus = "OPEN" | "PARTIALLY_ISSUED" | "ISSUED" | "CLOSED" | "CANCELLED";
 export type MovementType = "ISSUE" | "ADDITIONAL_ISSUE" | "RETURN" | "REJECT" | "SCRAP";
-export type ReasonCategory = "ADDITIONAL_ISSUE" | "REJECT" | "SCRAP" | "DOWNTIME";
+export type ReasonCategory = "ADDITIONAL_ISSUE" | "REJECT" | "SCRAP" | "DOWNTIME" | "BREAKDOWN" | "MACHINE_CHANGE" | "HOLD";
 
 export interface DailyJob {
   stage: "PLANNED" | "IN_PROGRESS" | "COMPLETED";

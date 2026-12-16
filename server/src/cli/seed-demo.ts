@@ -291,6 +291,8 @@ try {
     ["WH2", "Ink room", "RAW_MATERIAL", ["INK-01", "INK-02"]],
     ["QA", "QC hold area", "QUARANTINE", ["HOLD-01"]],
     ["FG", "Finished goods", "FINISHED_GOODS", ["FG-01", "FG-02"]],
+    ["TOOL", "Tool room (dies, plates, anilox)", "OTHER", ["RACK-A1", "RACK-A2", "RACK-A3", "RACK-A4", "MAG-M1", "MAG-M2", "MAG-M3", "STORE-B", "PLATE-01", "ANILOX-01"]],
+    ["WIP", "WIP area", "WIP", ["A1", "A2", "QC-RACK"]],
   ] as [string, string, string, string[]][]) {
     const found = warehouses.find((w) => w.code === code);
     const id = found?.id ?? (await post<{ id: string }>("/master-data/warehouses", { code, name, kind })).id;
@@ -299,14 +301,14 @@ try {
 
   const dies = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   for (const d of [
-    { code: "D-1001", description: "80 × 120 rounded, 3 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 80, labelHeightMm: 120, cornerRadiusMm: 3, across: 3, around: 2, gapAcrossMm: 3, gapAroundMm: 3.175, gearTeeth: 80, location: "Rack A-1", supplierName: "Rotometrics" },
-    { code: "D-1002", description: "100 × 150 shipping, 1 across", dieType: "FLEXIBLE", shape: "ROUNDED_RECTANGLE", labelWidthMm: 100, labelHeightMm: 150, cornerRadiusMm: 2, across: 1, around: 2, gapAcrossMm: 0, gapAroundMm: 3, gearTeeth: 96, location: "Magnetic rack M-2", supplierName: "Kocher+Beck" },
-    { code: "D-1003", description: "Ø 60 round, 4 across", dieType: "ROTARY_SOLID", shape: "CIRCLE", labelWidthMm: 60, labelHeightMm: 60, across: 4, around: 4, gapAcrossMm: 3, gapAroundMm: 3, gearTeeth: 80, location: "Rack A-2" },
-    { code: "D-1004", description: "50 × 200 tube wrap, 2 across", dieType: "FLEXIBLE", shape: "RECTANGLE", labelWidthMm: 200, labelHeightMm: 50, across: 1, around: 5, gapAroundMm: 3.5, gearTeeth: 88, location: "Magnetic rack M-1", condition: "WORN" },
-    { code: "D-0907", description: "70 × 40 rounded (old pharma)", dieType: "FLATBED", shape: "ROUNDED_RECTANGLE", labelWidthMm: 70, labelHeightMm: 40, cornerRadiusMm: 2, across: 4, around: 6, location: "Store B" },
-    { code: "D-1005", description: "50 × 30 rounded, 6 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 50, labelHeightMm: 30, cornerRadiusMm: 2, across: 6, around: 8, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "Rack A-3", supplierName: "Rotometrics" },
-    { code: "D-1006", description: "100 × 50 rectangle, 3 across", dieType: "ROTARY_SOLID", shape: "RECTANGLE", labelWidthMm: 100, labelHeightMm: 50, across: 3, around: 5, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "Rack A-4", supplierName: "Rotometrics" },
-    { code: "D-1007", description: "Ø 40 round, 7 across", dieType: "FLEXIBLE", shape: "CIRCLE", labelWidthMm: 40, labelHeightMm: 40, across: 7, around: 6, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 82, location: "Magnetic rack M-3", supplierName: "Kocher+Beck" },
+    { code: "D-1001", description: "80 × 120 rounded, 3 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 80, labelHeightMm: 120, cornerRadiusMm: 3, across: 3, around: 2, gapAcrossMm: 3, gapAroundMm: 3.175, gearTeeth: 80, location: "TOOL/RACK-A1", supplierName: "Rotometrics" },
+    { code: "D-1002", description: "100 × 150 shipping, 1 across", dieType: "FLEXIBLE", shape: "ROUNDED_RECTANGLE", labelWidthMm: 100, labelHeightMm: 150, cornerRadiusMm: 2, across: 1, around: 2, gapAcrossMm: 0, gapAroundMm: 3, gearTeeth: 96, location: "TOOL/MAG-M2", supplierName: "Kocher+Beck" },
+    { code: "D-1003", description: "Ø 60 round, 4 across", dieType: "ROTARY_SOLID", shape: "CIRCLE", labelWidthMm: 60, labelHeightMm: 60, across: 4, around: 4, gapAcrossMm: 3, gapAroundMm: 3, gearTeeth: 80, location: "TOOL/RACK-A2" },
+    { code: "D-1004", description: "50 × 200 tube wrap, 2 across", dieType: "FLEXIBLE", shape: "RECTANGLE", labelWidthMm: 200, labelHeightMm: 50, across: 1, around: 5, gapAroundMm: 3.5, gearTeeth: 88, location: "TOOL/MAG-M1", condition: "WORN" },
+    { code: "D-0907", description: "70 × 40 rounded (old pharma)", dieType: "FLATBED", shape: "ROUNDED_RECTANGLE", labelWidthMm: 70, labelHeightMm: 40, cornerRadiusMm: 2, across: 4, around: 6, location: "TOOL/STORE-B" },
+    { code: "D-1005", description: "50 × 30 rounded, 6 across", dieType: "ROTARY_SOLID", shape: "ROUNDED_RECTANGLE", labelWidthMm: 50, labelHeightMm: 30, cornerRadiusMm: 2, across: 6, around: 8, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "TOOL/RACK-A3", supplierName: "Rotometrics" },
+    { code: "D-1006", description: "100 × 50 rectangle, 3 across", dieType: "ROTARY_SOLID", shape: "RECTANGLE", labelWidthMm: 100, labelHeightMm: 50, across: 3, around: 5, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 84, location: "TOOL/RACK-A4", supplierName: "Rotometrics" },
+    { code: "D-1007", description: "Ø 40 round, 7 across", dieType: "FLEXIBLE", shape: "CIRCLE", labelWidthMm: 40, labelHeightMm: 40, across: 7, around: 6, gapAcrossMm: 3, gapAroundMm: 3.3, gearTeeth: 82, location: "TOOL/MAG-M3", supplierName: "Kocher+Beck" },
   ]) {
     if (!dies.find((x) => x.code === d.code)) await post("/die-cuts", d);
   }
@@ -319,6 +321,12 @@ try {
     ["SCRAP", "MKR", "Make-ready waste"],
     ["SCRAP", "WEB", "Web break"],
     ["SCRAP", "REG", "Out of register, cut out"],
+    ["MACHINE_CHANGE", "BUSY", "Planned machine busy with an urgent job"],
+    ["MACHINE_CHANGE", "DOWN", "Planned machine broken down"],
+    ["MACHINE_CHANGE", "QUALITY", "Better print quality on another press"],
+    ["HOLD", "ARTWORK", "Artwork query with the customer"],
+    ["HOLD", "MATERIAL", "Material not available or failed IQC"],
+    ["HOLD", "CUSTOMER", "Customer asked to wait"],
   ] as const) {
     const existing = await get<{ code: string }[]>(`/material/reasons?category=${category}`);
     if (!existing.find((r) => r.code === code)) await post("/material/reasons", { category, code, description });
