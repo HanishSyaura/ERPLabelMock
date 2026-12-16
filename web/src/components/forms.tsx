@@ -147,7 +147,7 @@ export function LookupField({
           <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
             <Input {...p} value={text} placeholder={placeholder} autoComplete="off" onFocus={() => setOpen(true)} onChange={(e) => (setText(e.target.value), setOpen(true))} />
             {open && (
-              <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-md edge lift bg-surface">
+              <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-box border border-line bg-base-100 shadow-lg">
                 {found.isPending ? (
                   <div className="p-3">
                     <Spinner />

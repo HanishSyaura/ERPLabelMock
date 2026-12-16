@@ -50,8 +50,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={t.id}
             role={t.tone === "error" ? "alert" : "status"}
             className={cn(
-              "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-md edge lift p-3 text-sm font-medium text-on-fill",
-              t.tone === "success" ? "bg-success-fill" : "bg-danger-fill",
+              "alert pointer-events-auto flex w-full max-w-sm items-start gap-3 p-3 text-sm font-medium shadow-lg",
+              t.tone === "success" ? "alert-success" : "alert-error",
             )}
           >
             {t.tone === "success" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}

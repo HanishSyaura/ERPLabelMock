@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -143,6 +144,8 @@ function sendStored(
   sandbox: boolean,
   extraHeaders: Record<string, string> = {},
 ) {
+  // A record whose file is gone from the store (e.g. another upload folder): not found, not a crash.
+  if (!existsSync(absPath)) throw errors.notFound("File");
   const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
   res.setHeader("Content-Type", mimeType);
   res.setHeader("X-Content-Type-Options", "nosniff");

@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { diffLines, normQty, type LineState } from "../src/modules/bom/bom.rules";
@@ -46,6 +47,15 @@ describe("artwork upload", () => {
     expect(thumb.headers["content-type"]).toBe("image/png");
     const svg = await admin.get(`/bom-files/${s.file.id}/content`).expect(200);
     expect(svg.headers["content-security-policy"]).toContain("sandbox");
+  });
+
+  it("answers not found when a stored file is gone from the store", async () => {
+    const p = await upload(admin, "gone.png", await png("#0f0"));
+    const row = await t.db.storedFile.findUniqueOrThrow({ where: { id: p.file.id } });
+    rmSync(t.files.pathOf(row.thumbnailKey!));
+    rmSync(t.files.pathOf(row.storageKey));
+    await admin.get(`/bom-files/${p.file.id}/thumbnail`).expect(404);
+    await admin.get(`/bom-files/${p.file.id}/content`).expect(404);
   });
 
   it("rejects unsupported extensions, renamed files, oversize files and empty files", async () => {

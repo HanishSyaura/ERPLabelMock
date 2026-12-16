@@ -36,13 +36,14 @@ function GroupTabs() {
   const pages = groupTabs(pathname, can);
   if (pages.length < 2) return null;
   return (
-    <nav aria-label={pages[0]!.group} className="mb-4 flex max-w-full gap-2 overflow-x-auto pb-0.5">
+    <nav aria-label={pages[0]!.group} role="tablist" className="tabs tabs-box mb-4 w-fit max-w-full flex-nowrap overflow-x-auto bg-base-300/60">
       {pages.map((p) => (
         <Link
           key={p.id}
           to={p.path}
           aria-current={p.path === pathname ? "page" : undefined}
-          className={cn("shrink-0 rounded-md border-(length:--edge-w) px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors", p.path === pathname ? "border-edge bg-action text-on-fill" : "border-transparent text-text hover:bg-surface")}
+          role="tab"
+          className={cn("tab shrink-0 font-medium whitespace-nowrap", p.path === pathname && "tab-active")}
         >
           {p.tab ?? p.label}
         </Link>
@@ -92,17 +93,14 @@ function FullPageHeader({
 /* ---------- Tabs (state kept by the caller, usually in the URL) ---------- */
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (id: T) => void }) {
   return (
-    <div role="tablist" className="relative mb-4 flex gap-2 overflow-x-auto pb-0.5">
+    <div role="tablist" className="tabs tabs-box mb-4 w-fit max-w-full flex-nowrap overflow-x-auto bg-base-300/60">
       {tabs.map((t) => (
         <button
           key={t.id}
           role="tab"
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
-          className={cn(
-            "shrink-0 rounded-md border-(length:--edge-w) px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors max-sm:min-h-11",
-            value === t.id ? "border-edge bg-action text-on-fill" : "border-transparent text-text hover:bg-surface",
-          )}
+          className={cn("tab shrink-0 font-medium whitespace-nowrap max-sm:min-h-11", value === t.id && "tab-active")}
         >
           {t.label}
         </button>
@@ -392,12 +390,12 @@ export function DataTable<T>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pastEnd, pageCount]);
   return (
-    <div className="min-w-0 rounded-lg edge lift bg-surface">
+    <div className="card card-border min-w-0 border-edge bg-base-100 shadow-sm">
       {toolbar && <div onChange={() => local.setPage(1)} className="flex flex-col gap-2 edge-b p-3 sm:flex-row sm:flex-wrap sm:items-center">{toolbar}</div>}
       {!loading && !error && rows && rows.length > 0 && <MobileRows columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />}
       <div className="relative overflow-x-auto">
-        <table className="hidden w-full text-left text-sm sm:table">
-          <thead className="bg-surface-2 text-xs font-medium text-muted">
+        <table className="table hidden w-full text-left text-sm sm:table">
+          <thead className="bg-base-200/70 text-xs font-medium text-muted">
             <tr>
               {columns.map((c) => {
                 const active = sort?.field === c.sortKey;
@@ -420,13 +418,13 @@ export function DataTable<T>({
               })}
             </tr>
           </thead>
-          <tbody className="divide-y divide-line">
+          <tbody>
             {!loading &&
               !error &&
               rows?.map((row) => (
                 <tr
                   key={rowKey(row)}
-                  className={cn(onRowClick && "cursor-pointer hover:bg-surface-2 focus:bg-surface-2 focus:outline-none")}
+                  className={cn("border-line", onRowClick && "cursor-pointer hover:bg-base-200 focus:bg-base-200 focus:outline-none")}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(row) : undefined}
                   tabIndex={onRowClick ? 0 : undefined}

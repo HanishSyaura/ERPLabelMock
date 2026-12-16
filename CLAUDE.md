@@ -1,8 +1,10 @@
 # CLAUDE.md – Label MES
 
 Label printing Manufacturing ERP. Scope is fixed: **BOM, Planning, Shopfloor,
-QC** (TBS ERP structure), **Sample** (user request 2026-12-15) plus minimum
-supporting functions. Don't add other ERP modules. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
+QC**, **Sample** (user request 2026-12-15) plus minimum
+supporting functions. Don't add other ERP modules. TBS ERP was the starting
+point only (user decision 2026-12-16): this is an enhanced version, not bound to TBS
+names, menus or screens. Plan, open questions, assumptions: `docs/DEVELOPMENT_PLAN.md`.
 Database conventions: `docs/DATABASE_DESIGN.md`.
 
 ## Commands
@@ -26,8 +28,9 @@ Run typecheck, test and build before declaring work done.
 
 ## Rules
 
-- **Menu names are TBS names.** `web/src/config/navigation.ts` is the single
-  menu source (routes, sidebar, breadcrumbs). Don't rename or reorder items.
+- **Menu:** `web/src/config/navigation.ts` is the single menu source (routes,
+  sidebar, breadcrumbs). Names and order are ours to improve (no longer TBS names,
+  2026-12-16); keep old paths working with a redirect when a route moves.
   A page not built yet renders `NotBuiltPage`; set `built: true` and register
   the component in `PAGE_REGISTRY` (`web/src/app/router.tsx`) when done.
   Detail/create routes go in `MODULE_ROUTES`. All master data lists sit in
@@ -150,10 +153,13 @@ Run typecheck, test and build before declaring work done.
   `total` / `onPage` for server paging (lists that keep growing), otherwise it
   pages the rows itself. Hand-written tables use `<Paged>`. Tables with form
   inputs or a line to pick stay on one page.
-- **Neobrutalism style (2026-12-08, whole app):** tokens and utilities in
-  `web/src/index.css`. `edge` + `lift` for page-level boxes; lines inside a box
-  stay `border-line`. Filled areas use `*-fill` / `action` with `on-fill` text
-  (always black). Sentence case, plain words. Quantities on screen go through
+- **daisyUI style (2026-12-16, user request, whole app; replaces neobrutalism):**
+  daisyUI 5 plugin with two themes, `light` and `dark` (`data-theme` on <html>, else the
+  system setting), in `web/src/index.css`. Use daisyUI components and theme colours
+  (`btn`, `input`, `select`, `badge`, `card`, `menu`, `tabs`, `table`, `modal`,
+  `alert`, `bg-base-100`, `text-primary` …). The app tokens (`bg-surface`, `text-muted`,
+  `border-line`, `edge`, `lift`, `bg-action`, `*-fill`, `text-on-fill`) are derived from the
+  theme and still valid. Sentence case, plain words. Quantities on screen go through
   `formatQty()` (not in inputs or printed labels). The Master Card page is
   read-only; `?mc=edit&step=` opens the draft form (moving on saves, leaving
   unsaved asks).
@@ -227,6 +233,13 @@ Run typecheck, test and build before declaring work done.
   processes together; add a report to `REPORTS`. Traceability = `trace.service.ts`.
   Web: `FormDialog`, `LookupField`, `useUrlFilters` in `components/forms.tsx`.
   `server/tests/floor-control.test.ts`.
+- **Shift handover (2026-12-16, user request):** `handover.routes.ts` `snapshot()` stores the floor
+  (v2) with record ids: running jobs (first article), machines down, the shift summary (output
+  per machine and unit, stops, breakdowns), floor items of the writer's notification pane, rolls
+  on hold and the applied plan of the next shift. Which shift leaves / comes next only in
+  `handover.rules.ts` (Shift Calendar, breaks included); a shift that has not started can't
+  hand over. Shown by `HandoverFloorView` (desktop with links, handheld `/hh/handover` without);
+  older handovers have running + down only. `server/tests/handover-rules.test.ts`.
 - **Print production follow-up (2026-12-14):** Master Card colours = `spec.colourSpec`
   (standard revision frozen at release, `card-colours.tsx`). Customer approval per artwork /
   colour revision: `approval.service.ts` (`approvalStates()`), blocks release only with

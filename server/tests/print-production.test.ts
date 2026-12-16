@@ -174,6 +174,32 @@ describe("shift handover", () => {
     expect((await sup.get("/shopfloor/handovers?open=1").expect(200)).body.data).toHaveLength(0);
     await op.get("/shopfloor/handovers").expect(403);
   });
+
+  it("links its records, sums the shift by machine and unit, and names the next shift", async () => {
+    await job([print]);
+    const s = await start();
+    await output(s, 100, 5);
+    const hh = new Date(t.clock.now()).getHours();
+    const at = (h: number) => `${String((h + 24) % 24).padStart(2, "0")}:00`;
+    const shift = (code: string, from: number, to: number) =>
+      admin.post("/planning/shifts", { code, name: code, startTime: at(from), endTime: at(to), weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201).then((r) => r.body.data.id as string);
+    const now = await shift("NOW", hh - 2, hh + 2);
+    const later = await shift("LATER", hh + 2, hh + 6);
+    const today = dayKey(t.clock.now());
+    const floor = (await admin.get("/shopfloor/handovers/floor").expect(200)).body.data;
+    expect(floor).toMatchObject({ day: today, shiftId: now, suggested: { shiftId: now } });
+    const snap = floor.snapshot;
+    expect(snap.v).toBe(2);
+    expect(snap.running[0]).toMatchObject({ machine: "FX-01", workOrderId: wo, stop: null });
+    expect(snap.shift.output).toEqual([{ machineId: press, machine: "FX-01", uom: "PCS", good: "100", reject: "5" }]);
+    expect(snap.next).toMatchObject({ shiftId: later, day: today, planned: false, jobs: [] });
+    // A shift that has not started yet can't hand over.
+    expect((await admin.post("/shopfloor/handovers", { day: today, shiftId: later, notes: "x" }).expect(422)).body.issues[0].path).toBe("shiftId");
+    const id = (await admin.post("/shopfloor/handovers", { day: today, shiftId: now, notes: "Roll change at 50%" }).expect(201)).body.data.id;
+    const [row] = (await admin.get("/shopfloor/handovers").expect(200)).body.data;
+    expect(row.id).toBe(id);
+    expect(row.floor.shift.output[0].good).toBe("100");
+  });
 });
 
 describe("rolls", () => {

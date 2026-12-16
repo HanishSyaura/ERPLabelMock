@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardList, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
+import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardCheck, ClipboardList, Disc3, Droplet, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
 import { checkoutLabel, CHECKOUT_TYPES, StatusBadge, statusLabel } from "@/components/status";
@@ -16,6 +16,7 @@ import { ScanBox } from "./scan-box";
 import { useShopfloorReference, useWasteReady, wastePayload, type WasteDraft } from "@/modules/shopfloor/waste";
 import { useDowntimeReasons, type OpenStop } from "@/modules/shopfloor/downtime";
 import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
+import { InkIssueForm, InspectForm, JobTools, RollsForm } from "./handheld-floor";
 import { SetupForm } from "./setup-form";
 import { WasteEditor } from "./waste-editor";
 import { ReasonCodeSelect } from "@/modules/planning/reason-select";
@@ -176,7 +177,7 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "setup" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+type Panel = { kind: "output" } | { kind: "setup" } | { kind: "inspect" } | { kind: "rolls" } | { kind: "ink" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
 export type Notice = ReturnType<typeof rejectNotice>;
 
 /** Cut queue: stop this job, start the urgent one, continue the stopped one. */
@@ -264,6 +265,9 @@ export function HandheldMachine() {
         onDone={(ok) => setPanel({ kind: "result", ok: true, title: "Set-up saved", lines: ok ? [] : ["Something is outside its limits. Tell your supervisor."] })}
       />
     );
+  if (panel?.kind === "inspect" && cur) return <InspectForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines, ok) => setPanel({ kind: "result", ok, title, lines })} />;
+  if (panel?.kind === "rolls" && cur) return <RollsForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
+  if (panel?.kind === "ink" && cur) return <InkIssueForm session={cur} onCancel={() => setPanel(null)} onDone={(title, lines) => setPanel({ kind: "result", ok: true, title, lines })} />;
   if (panel?.kind === "breakdown") return <BreakdownForm machine={m} session={cur} onCancel={() => setPanel(null)} onDone={(lines) => setPanel({ kind: "result", ok: true, title: "Breakdown reported", lines })} />;
 
   const scanWo = (code: string) => {
@@ -313,13 +317,14 @@ export function HandheldMachine() {
             <Alert tone="warning">
               <p>{cur.firstArticle.inspNo ? `First article ${cur.firstArticle.inspNo} failed.` : "Waiting for the first article."} Good output counts after QC passed it; waste can be recorded now.</p>
               {can("qc.ipqc.inspect") && (
-                <Button size="lg" className="mt-2 w-full" onClick={() => navigate(`/qc/in-process-inspection?session=${cur.sessionId}`)}>
+                <Button size="lg" className="mt-2 w-full" onClick={() => setPanel({ kind: "inspect" })}>
                   Inspect now
                 </Button>
               )}
             </Alert>
           )}
           {cur.stop && <StopNotice session={cur} canWork={canWork} onDone={() => void refresh()} />}
+          <JobTools workOrderId={cur.workOrder.id} />
           {canWork ? (
             <div className="grid gap-2">
               {cur.setup && can("shopfloor.output.record") && (
@@ -338,6 +343,25 @@ export function HandheldMachine() {
               <Button size="xl" variant="primary" icon={<Square className="size-6" />} onClick={() => setPanel({ kind: "checkout" })}>
                 Check Out (end work)
               </Button>
+              {(can("qc.ipqc.inspect") || can("shopfloor.roll.manage") || can("planning.ink.manage")) && (
+                <div className="grid grid-cols-1 gap-2 pt-1 min-[380px]:grid-cols-3">
+                  {can("qc.ipqc.inspect") && (
+                    <Button size="lg" icon={<ClipboardCheck className="size-5" />} onClick={() => setPanel({ kind: "inspect" })}>
+                      Inspect
+                    </Button>
+                  )}
+                  {can("shopfloor.roll.manage") && (
+                    <Button size="lg" icon={<Disc3 className="size-5" />} onClick={() => setPanel({ kind: "rolls" })}>
+                      Rolls
+                    </Button>
+                  )}
+                  {can("planning.ink.manage") && (
+                    <Button size="lg" icon={<Droplet className="size-5" />} onClick={() => setPanel({ kind: "ink" })}>
+                      Ink
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <Alert tone="info">This session belongs to {cur.operator}. Only they or a supervisor can record on it.</Alert>
