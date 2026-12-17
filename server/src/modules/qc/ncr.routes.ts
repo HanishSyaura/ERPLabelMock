@@ -98,9 +98,10 @@ export function ncrRoutes(deps: Deps) {
   };
 
   r.get("/", VIEW, async (req, res) => {
-    const f = query(req, z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(25), q: z.string().trim().max(60).optional(), status: z.enum(["OPEN", "ACTION", "CLOSED", "CANCELLED"]).optional(), source: createSchema.shape.source.optional(), workOrderId: z.uuid().optional() }));
+    const f = query(req, z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(25), q: z.string().trim().max(60).optional(), status: z.enum(["OPEN", "ACTION", "CLOSED", "CANCELLED", "UNFINISHED"]).optional(), source: createSchema.shape.source.optional(), workOrderId: z.uuid().optional() }));
     const where: Prisma.NcrWhereInput = {
-      ...(f.status ? { status: f.status } : {}),
+      // UNFINISHED = open or actions running (the user journey continues these).
+      ...(f.status === "UNFINISHED" ? { status: { in: ["OPEN", "ACTION"] } } : f.status ? { status: f.status } : {}),
       ...(f.source ? { source: f.source } : {}),
       ...(f.workOrderId ? { workOrderId: f.workOrderId } : {}),
       ...(f.q ? { OR: [{ ncrNo: { contains: f.q } }, { title: { contains: f.q } }, { customerName: { contains: f.q } }, { workOrder: { woNo: { contains: f.q } } }] } : {}),

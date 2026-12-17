@@ -8,6 +8,7 @@ import { FinishFlow, HoldCancelFlow, IssueMaterialFlow, MasterDataFlow, NewProdu
 import { CutQueueFlow, PlannerFlow, RescheduleFlow } from "./planning-flows";
 import { AuthoriseFlow, MachineChangeFlow, MaterialMovementFlow, OutputFlow, ProductionFlow } from "./production-flows";
 import { OqcFlow, ShippingLabelFlow } from "./quality-flows";
+import { CorrectOutputFlow, CustomerApprovalFlow, DeviationFlow, FirstArticleFlow, HandoverFlow, NcrFlow, PreventiveMaintenanceFlow, RejectApprovalFlow, RollsFlow, SampleFlow, StopFlow, ToolsInkFlow } from "./more-flows";
 
 /** Connected form of each flow (steps and words in config/user-flows.ts). */
 const FLOW_FORMS: Record<string, ComponentType<{ flow: SystemFlow }>> = {
@@ -30,6 +31,18 @@ const FLOW_FORMS: Record<string, ComponentType<{ flow: SystemFlow }>> = {
   "shipping-label": ShippingLabelFlow,
   finish: FinishFlow,
   cancel: HoldCancelFlow,
+  "customer-approval": CustomerApprovalFlow,
+  sample: SampleFlow,
+  "first-article": FirstArticleFlow,
+  stops: StopFlow,
+  "correct-output": CorrectOutputFlow,
+  "reject-approval": RejectApprovalFlow,
+  handover: HandoverFlow,
+  rolls: RollsFlow,
+  "preventive-maintenance": PreventiveMaintenanceFlow,
+  "tools-ink": ToolsInkFlow,
+  ncr: NcrFlow,
+  deviation: DeviationFlow,
 };
 
 export function FlowPage() {

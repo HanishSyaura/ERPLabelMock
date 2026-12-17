@@ -41,7 +41,7 @@ interface Inspection {
   inspectedAt: string;
   inspectedBy: string | null;
 }
-interface RunningJob {
+export interface RunningJob {
   sessionId: string;
   sessionNo: string;
   machine: { id: string; code: string; name: string };
@@ -57,7 +57,7 @@ export const KIND_LABEL = { FIRST_ARTICLE: "First article", IN_PROCESS: "In-proc
 export const ResultBadge = ({ result }: { result: "PASS" | "FAIL" | boolean | null }) =>
   result === null ? <Badge>No verdict</Badge> : result === true || result === "PASS" ? <Badge tone="success">Pass</Badge> : <Badge tone="danger">Fail</Badge>;
 
-const useRunning = () => useQuery({ queryKey: ["qc", "process-inspections", "running"], queryFn: () => api.get<RunningJob[]>("/qc/process-inspections/running"), refetchInterval: 30_000 });
+export const useRunning = () => useQuery({ queryKey: ["qc", "process-inspections", "running"], queryFn: () => api.get<RunningJob[]>("/qc/process-inspections/running"), refetchInterval: 30_000 });
 
 export function ProcessInspectionPage() {
   const { can } = useAuth();
@@ -193,7 +193,7 @@ export function LabInputs({ value, onChange, error }: { value: { l: string; a: s
 /** Text typed as a number; left as typed when it isn't one, so the server names the field. */
 export const asNumber = (v: string) => (v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
 
-function InspectDialog({ jobs, sessionId, onClose, onDone }: { jobs: RunningJob[]; sessionId: string; onClose: () => void; onDone: (id: string) => void }) {
+export function InspectDialog({ jobs, sessionId, onClose, onDone }: { jobs: RunningJob[]; sessionId: string; onClose: () => void; onDone: (id: string) => void }) {
   const first = jobs.find((j) => j.sessionId === sessionId);
   const [session, setSession] = useState(first?.sessionId ?? (jobs.length === 1 ? jobs[0]!.sessionId : ""));
   // Limits of Master Card targets come from the card of the job being checked.

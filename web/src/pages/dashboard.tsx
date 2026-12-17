@@ -16,6 +16,7 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Truck,
   type LucideIcon,
 } from "lucide-react";
@@ -23,7 +24,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ErrorState, Paged } from "@/components/common";
 import { StatusBadge, statusLabel } from "@/components/status";
-import { Badge, Button, Card, Select, Spinner } from "@/components/ui";
+import { Badge, Button, Card, Checkbox, Dialog, Select, Spinner } from "@/components/ui";
 import { GUIDED_FLOWS } from "@/config/flows";
 import { FLOW_GROUPS, SYSTEM_FLOWS } from "@/config/user-flows";
 import { FlowCard } from "@/pages/flows-page";
@@ -33,11 +34,12 @@ import { useProcesses } from "@/modules/planning/api";
 import { useAuth } from "@/stores/auth";
 
 /**
- * Manufacturing dashboard. Every figure comes from GET /dashboard, which counts
+ * Production Whiteboard (formerly Dashboard). Every figure comes from GET /dashboard, which counts
  * live transactions on request (definitions are in dashboard.routes.ts);
  * nothing is computed or invented here. Sections show only for modules the
- * user may view. Module navigation stays in the sidebar; the bottom holds
- * user-journey shortcuts (flows), not module links.
+ * user may view (the server leaves the others out), so every role gets the
+ * page with its own sections. Each user orders and hides the sections
+ * (Arrange; kept in this browser per user). Module navigation stays in the sidebar.
  */
 type Period = "today" | "7d" | "30d";
 interface Dash {
@@ -122,7 +124,7 @@ const ago = (iso: string | null) => {
 const day = (key: string | null) => (key ? new Date(`${key}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—");
 
 export function DashboardPage() {
-  const { can } = useAuth();
+  const { can, session } = useAuth();
   const [params, setParams] = useSearchParams();
   const period = (["today", "7d", "30d"].includes(params.get("period") ?? "") ? params.get("period") : "today") as Period;
   const processId = params.get("process") ?? "";
@@ -136,13 +138,19 @@ export function DashboardPage() {
   const processes = useProcesses("ACTIVE");
   const showProcess = can("planning.master.view") && (processes.data?.length ?? 0) > 0;
   const d = dash.data;
+  const [layout, setLayout] = useLayout(session?.user.id);
+  const [arranging, setArranging] = useState(false);
+  // Sections this user may view and that have something in them, in the user's order.
+  const rendered = d ? SECTIONS.map((def) => ({ def, node: def.render({ d, period, filtered: !!processId }) })).filter((x) => x.node !== null) : [];
+  const available = rendered.map((x) => x.def);
+  const shown = layout.order.flatMap((id) => rendered.filter((x) => x.def.id === id && !layout.hidden.includes(id)));
 
   return (
     <div className="space-y-4">
       {/* Title + filters */}
-      <section className="flex flex-col gap-3 xl:flex-row xl:items-center">
+      <section className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl leading-tight font-bold tracking-tight sm:text-[1.75rem]">Dashboard</h1>
+          <h1 className="text-2xl leading-tight font-bold tracking-tight sm:text-[1.75rem]">Production Whiteboard</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted">
             {d ? <>Updated {formatDateTime(d.generatedAt)}, refreshes every minute</> : "Loading live figures…"}
             <button onClick={() => void dash.refetch()} className="inline-flex items-center gap-1 text-primary hover:underline" disabled={dash.isFetching}>
@@ -168,7 +176,12 @@ export function DashboardPage() {
               ))}
             </Select>
           )}
-          <StartMenu />
+          <div className="flex items-center gap-2">
+            <Button onClick={() => setArranging(true)} icon={<SlidersHorizontal className="size-4" />} disabled={!d}>
+              Arrange
+            </Button>
+            <StartMenu />
+          </div>
         </div>
       </section>
 
@@ -179,27 +192,174 @@ export function DashboardPage() {
           <Spinner className="size-7" />
         </div>
       ) : (
-        <>
-          {d.mine && d.mine.length > 0 && <MyWork rows={d.mine} />}
-          <Kpis d={d} period={period} />
-          {d.jobs && <ProductionProgress jobs={d.jobs} orders={d.orders} period={period} />}
-          {d.jobs && <Schedule rows={d.jobs.schedule} jobs={d.jobs} />}
-          {d.floor && (
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-              <Machines floor={d.floor} filtered={!!processId} />
-              <OutputChart days={d.floor.output} period={period} />
-            </div>
-          )}
-          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-            {d.wip && <Wip wip={d.wip} filtered={!!processId} className="xl:col-span-1" />}
-            {d.material && <Material m={d.material} period={period} />}
-            {d.quality && <Quality q={d.quality} period={period} />}
-          </div>
-          {d.activity.length > 0 && <RecentActivity rows={d.activity} />}
-        </>
+        <Board sections={shown} />
       )}
-      <FlowShortcuts />
+      <ArrangeDialog open={arranging} onClose={() => setArranging(false)} available={available} layout={layout} onChange={setLayout} />
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sections and the user's arrangement
+// ---------------------------------------------------------------------------
+
+type SectionId = "mine" | "kpis" | "schedule" | "machines" | "output" | "progress" | "quality" | "wip" | "material" | "activity" | "journeys";
+interface SectionCtx {
+  d: Dash;
+  period: Period;
+  filtered: boolean;
+}
+interface SectionDef {
+  id: SectionId;
+  title: string;
+  /** What it shows, in the Arrange list. */
+  about: string;
+  /** Half: two side by side on a wide screen. */
+  half?: boolean;
+  /** Off until the user turns it on (keeps the first view short). */
+  offByDefault?: boolean;
+  /** Null = the user may not view it (the server sent nothing) or there is nothing in it. */
+  render: (c: SectionCtx) => ReactNode | null;
+}
+
+const SECTIONS: SectionDef[] = [
+  { id: "mine", title: "Your running work", about: "Jobs you are running now", render: ({ d }) => (d.mine?.length ? <MyWork rows={d.mine} /> : null) },
+  { id: "kpis", title: "Key figures", about: "Orders, Job Orders, overdue, MRS, QC lots", render: ({ d, period }) => (Object.keys(d.kpis).length ? <Kpis d={d} period={period} /> : null) },
+  { id: "schedule", title: "Production schedule", about: "Job Orders by required date", render: ({ d }) => (d.jobs ? <Schedule rows={d.jobs.schedule} jobs={d.jobs} /> : null) },
+  { id: "machines", title: "Machines", about: "Status and running job per machine", half: true, render: ({ d, filtered }) => (d.floor ? <Machines floor={d.floor} filtered={filtered} /> : null) },
+  { id: "output", title: "Good output", about: "Good and reject per day", half: true, render: ({ d, period }) => (d.floor ? <OutputChart days={d.floor.output} period={period} /> : null) },
+  { id: "progress", title: "Production progress", about: "Job Orders by status, finished against planned", half: true, render: ({ d, period }) => (d.jobs ? <ProductionProgress jobs={d.jobs} orders={d.orders} period={period} /> : null) },
+  { id: "quality", title: "Quality", about: "IQC / OQC lots in inspection, on hold, passed", half: true, render: ({ d, period }) => (d.quality ? <Quality q={d.quality} period={period} /> : null) },
+  { id: "wip", title: "Work in progress", about: "Running, waiting and paused steps", half: true, render: ({ d, filtered }) => (d.wip ? <Wip wip={d.wip} filtered={filtered} /> : null) },
+  { id: "material", title: "Material", about: "MRS waiting and material movements", half: true, render: ({ d, period }) => (d.material ? <Material m={d.material} period={period} /> : null) },
+  { id: "activity", title: "Recent activity", about: "Latest records made on the floor", offByDefault: true, render: ({ d }) => (d.activity.length ? <RecentActivity rows={d.activity} /> : null) },
+  { id: "journeys", title: "User journeys", about: "Shortcuts to the step-by-step journeys", offByDefault: true, render: () => <FlowShortcuts /> },
+];
+
+interface Layout {
+  order: SectionId[];
+  hidden: SectionId[];
+}
+const DEFAULT_LAYOUT: Layout = { order: SECTIONS.map((x) => x.id), hidden: SECTIONS.filter((x) => x.offByDefault).map((x) => x.id) };
+const layoutKey = (userId: string | undefined) => `whiteboard-layout:${userId ?? "anon"}`;
+
+/** The user's order and hidden sections; a section added later joins at its default place. */
+function readLayout(userId: string | undefined): Layout {
+  try {
+    const raw = JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "null") as Partial<Layout> | null;
+    if (!raw || !Array.isArray(raw.order)) return DEFAULT_LAYOUT;
+    const known = new Set<string>(SECTIONS.map((x) => x.id));
+    const order = raw.order.filter((id): id is SectionId => known.has(id));
+    for (const def of SECTIONS) if (!order.includes(def.id)) order.splice(DEFAULT_LAYOUT.order.indexOf(def.id), 0, def.id);
+    const hidden = (Array.isArray(raw.hidden) ? raw.hidden : []).filter((id): id is SectionId => known.has(id));
+    for (const def of SECTIONS) if (def.offByDefault && !raw.order.includes(def.id)) hidden.push(def.id);
+    return { order, hidden };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
+function useLayout(userId: string | undefined) {
+  const [layout, setState] = useState<Layout>(() => readLayout(userId));
+  useEffect(() => setState(readLayout(userId)), [userId]);
+  const setLayout = (next: Layout) => {
+    setState(next);
+    localStorage.setItem(layoutKey(userId), JSON.stringify(next));
+  };
+  return [layout, setLayout] as const;
+}
+
+interface Shown {
+  def: SectionDef;
+  node: ReactNode;
+}
+
+/**
+ * Full-width sections across; a run of half-width ones packs into two columns
+ * (each column fills down, so a short section never leaves a hole beside a tall one).
+ */
+function Board({ sections }: { sections: Shown[] }) {
+  if (!sections.length)
+    return (
+      <Card>
+        <p className="py-6 text-center text-sm text-muted">Nothing on your whiteboard. Use Arrange to show sections, or ask for view access to more modules.</p>
+      </Card>
+    );
+  const runs: Shown[][] = [];
+  for (const x of sections) {
+    const last = runs.at(-1);
+    if (x.def.half && last?.[0]?.def.half) last.push(x);
+    else runs.push([x]);
+  }
+  return (
+    <div className="space-y-4">
+      {runs.map((run) =>
+        run[0]!.def.half && run.length > 1 ? (
+          <div key={run[0]!.def.id} className="gap-4 lg:columns-2">
+            {run.map(({ def, node }) => (
+              <div key={def.id} className="mb-4 min-w-0 break-inside-avoid last:mb-0">
+                {node}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div key={run[0]!.def.id} className="min-w-0">
+            {run[0]!.node}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function ArrangeDialog({ open, onClose, available, layout, onChange }: { open: boolean; onClose: () => void; available: SectionDef[]; layout: Layout; onChange: (l: Layout) => void }) {
+  const ids = new Set(available.map((x) => x.id));
+  const list = layout.order.filter((id) => ids.has(id)).map((id) => available.find((x) => x.id === id)!);
+  const move = (id: SectionId, by: -1 | 1) => {
+    // Move past the next section the user can see (others keep their place).
+    const visible = layout.order.filter((x) => ids.has(x));
+    const at = visible.indexOf(id);
+    const other = visible[at + by];
+    if (!other) return;
+    const order = [...layout.order];
+    const i = order.indexOf(id);
+    const j = order.indexOf(other);
+    [order[i], order[j]] = [order[j]!, order[i]!];
+    onChange({ ...layout, order });
+  };
+  const toggle = (id: SectionId, show: boolean) => onChange({ ...layout, hidden: show ? layout.hidden.filter((x) => x !== id) : [...layout.hidden, id] });
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Arrange your whiteboard"
+      description="Order and show the sections you need. Only sections you may view are listed. Kept in this browser for your account."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onChange(DEFAULT_LAYOUT)}>
+            Back to the standard layout
+          </Button>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <ol className="space-y-1.5">
+        {list.map((def, i) => {
+          const shown = !layout.hidden.includes(def.id);
+          return (
+            <li key={def.id} className={cn("flex items-center gap-2 rounded-md edge px-3 py-2", shown ? "bg-surface" : "bg-neutral-soft")}>
+              <div className="min-w-0 flex-1">
+                <Checkbox label={def.title} description={`${def.about}${def.half ? " · half width" : ""}`} checked={shown} onChange={(e) => toggle(def.id, e.target.checked)} />
+              </div>
+              <Button size="sm" variant="ghost" aria-label={`Move ${def.title} up`} disabled={i === 0} onClick={() => move(def.id, -1)} icon={<ArrowUp className="size-4" />} />
+              <Button size="sm" variant="ghost" aria-label={`Move ${def.title} down`} disabled={i === list.length - 1} onClick={() => move(def.id, 1)} icon={<ArrowDown className="size-4" />} />
+            </li>
+          );
+        })}
+      </ol>
+    </Dialog>
   );
 }
 
@@ -627,7 +787,7 @@ function Wip({ wip, filtered, className }: { wip: NonNullable<Dash["wip"]>; filt
       {!wip.rows.length ? (
         <p className="text-sm text-muted">No work in process.</p>
       ) : (
-        <ul className="-my-1 divide-y divide-line text-sm">
+        <ul className="-my-1 max-h-[22rem] divide-y divide-line overflow-y-auto text-sm">
           {wip.rows.map((r, i) => (
             <li key={`${r.woId}-${r.process}-${i}`}>
               <Link to={`/planning/job-order/${r.woId}`} className="group flex items-center gap-2 py-2">

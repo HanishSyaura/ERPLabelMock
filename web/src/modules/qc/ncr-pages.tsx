@@ -260,8 +260,10 @@ const Block = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-export function NcrDetailPage() {
-  const { id = "" } = useParams();
+/** `id` when shown inside a user journey, else from the route. */
+export function NcrDetailPage({ id: given }: { id?: string } = {}) {
+  const params = useParams();
+  const id = given ?? params.id ?? "";
   const { can, session } = useAuth();
   const [dialog, setDialog] = useState<Dialogs>(null);
   const found = useQuery({ queryKey: ["qc", "ncrs", "detail", id], queryFn: () => api.get<Ncr>(`/qc/ncrs/${id}`) });

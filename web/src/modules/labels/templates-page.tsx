@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
@@ -61,7 +62,7 @@ export function LabelTemplatesPage() {
   return (
     <>
       <PageHeader title="Label Templates" description="Choose what each label prints, in which order and how large." crumbs={[{ label: "System" }, { label: "Label Templates" }]} />
-      <Tabs<LabelType> tabs={LABEL_TYPES} value={type} onChange={(t) => setParams(t === "SHIPPING" ? {} : { type: t })} />
+      <Tabs<LabelType> tabs={LABEL_TYPES} value={type} onChange={(t) => setParams(withParams({ type: t === "SHIPPING" ? null : t }))} />
       <DataTable
         columns={columns}
         rows={list.data}

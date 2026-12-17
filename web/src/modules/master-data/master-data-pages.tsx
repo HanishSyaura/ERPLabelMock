@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { useSearchParams } from "react-router";
 import { PageHeader, Tabs } from "@/components/common";
 import { ReasonsTab } from "@/modules/planning/material-pages";
@@ -24,7 +25,7 @@ export function ReasonCodePage() {
         description="Reasons people choose when material is issued extra, rejected or scrapped, or a machine stops."
         crumbs={[{ label: "Master Data" }, { label: "Reason Code" }]}
       />
-      <Tabs tabs={CATEGORIES.map((c) => ({ id: c.id, label: c.label }))} value={category} onChange={(id) => setParams({ category: id })} />
+      <Tabs tabs={CATEGORIES.map((c) => ({ id: c.id, label: c.label }))} value={category} onChange={(id) => setParams(withParams({ category: id }))} />
       <p className="mb-3 text-sm text-muted">{CATEGORIES.find((c) => c.id === category)!.hint}</p>
       <ReasonsTab key={category} category={category} />
     </>

@@ -20,7 +20,7 @@ import { EmbeddedStep, FlowEnd, FlowNext, FlowShell, InlineStep, JobOrderPicker,
 // ----- Walk-through of real pages (setup) ------------------------------------------
 
 /** Each step shows the real page of that menu item; Back / Next walk through them in setup order. */
-function PagesFlow({ flow, pages }: { flow: SystemFlow; pages: Record<string, string> }) {
+export function PagesFlow({ flow, pages }: { flow: SystemFlow; pages: Record<string, string> }) {
   const { can } = useAuth();
   const p = useFlowParams();
   const ids = flow.steps.map((s) => s.id);
@@ -51,12 +51,17 @@ function PagesFlow({ flow, pages }: { flow: SystemFlow; pages: Record<string, st
   );
 }
 
-export const SystemSetupFlow = ({ flow }: { flow: SystemFlow }) => <PagesFlow flow={flow} pages={{ roles: "roles", users: "users", documents: "document-templates" }} />;
+export const SystemSetupFlow = ({ flow }: { flow: SystemFlow }) => <PagesFlow flow={flow} pages={{ roles: "roles", users: "users", documents: "document-templates", labels: "label-templates" }} />;
 
 export const MasterDataFlow = ({ flow }: { flow: SystemFlow }) => (
   <PagesFlow
     flow={flow}
     pages={{
+      uom: "unit-of-measure",
+      customers: "customer-master",
+      suppliers: "supplier-master",
+      "end-users": "end-user-master",
+      warehouses: "warehouse-master",
       "part-categories": "part-category-master",
       "part-groups": "part-group-master",
       parts: "part-master",
@@ -68,6 +73,7 @@ export const MasterDataFlow = ({ flow }: { flow: SystemFlow }) => (
       dies: "die-cut-master",
       reasons: "reason-code",
       defects: "defect-master",
+      colours: "colour-standard-master",
       "inspection-templates": "inspection-template",
     }}
   />

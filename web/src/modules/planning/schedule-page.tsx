@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronLeft, ChevronRight, Lock, Siren, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -54,11 +55,12 @@ function ScheduleBoard() {
   // Notifications open Auto schedule, a draft or a Job Order here.
   const [params, setParams] = useSearchParams();
   useEffect(() => {
-    if (![...params.keys()].length) return;
+    // Only the values this page acts on once; a journey's own values stay.
+    if (!["open", "review", "wo"].some((k) => params.has(k))) return;
     if (params.get("open") === "auto" && can("planning.schedule.manage")) setDialog("auto");
     if (params.get("review")) setReview(params.get("review"));
     if (params.get("wo")) setWip(params.get("wo"));
-    setParams({}, { replace: true });
+    setParams(withParams({ open: null, review: null, wo: null }), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 

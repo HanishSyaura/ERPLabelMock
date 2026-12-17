@@ -100,7 +100,7 @@ export function DeviationsTab() {
 }
 
 /** Ask for a deviation; `from` fills the record it is about. */
-export function DeviationDialog({ from, onClose }: { from?: { workOrderId?: string; inspectionId?: string; ncrId?: string; label: string }; onClose: () => void }) {
+export function DeviationDialog({ from, onClose, onDone }: { from?: { workOrderId?: string; inspectionId?: string; ncrId?: string; label: string }; onClose: () => void; onDone?: (id: string, devNo: string) => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const { field, handle } = useFormError();
@@ -111,10 +111,11 @@ export function DeviationDialog({ from, onClose }: { from?: { workOrderId?: stri
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api.post<{ devNo: string }>("/qc/deviations", { ...from, label: undefined, description: form.description, customerRef: form.customerRef || null, qtyLimit: form.qtyLimit || null, uom: form.uom || null, validUntil: form.validUntil || null });
+      const r = await api.post<{ id: string; devNo: string }>("/qc/deviations", { ...from, label: undefined, description: form.description, customerRef: form.customerRef || null, qtyLimit: form.qtyLimit || null, uom: form.uom || null, validUntil: form.validUntil || null });
       await qc.invalidateQueries({ queryKey: ["qc"] });
       toast.success(`${r.devNo} sent to QC for a decision.`);
-      onClose();
+      if (onDone) onDone(r.id, r.devNo);
+      else onClose();
     } catch (err) {
       handle(err);
     } finally {

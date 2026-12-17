@@ -236,6 +236,45 @@ const menuRoutes: RouteObject[] = NAV_MODULES.flatMap((m) =>
   }),
 );
 
+/**
+ * Every page of the desktop app (menu pages, detail / create pages, old paths).
+ * Shared by the app router and the user journeys, which open a record inside the
+ * journey (web/src/modules/flows/shell.tsx JourneyFrame) instead of leaving it.
+ */
+export const PAGE_ROUTES: RouteObject[] = [
+  ...menuRoutes,
+  ...MODULE_ROUTES.map(([path, permission, Page]) => ({
+    path,
+    element: (
+      <RequirePermission permission={permission}>
+        <Page />
+      </RequirePermission>
+    ),
+  })),
+  // Old menu paths (before the Master Data module).
+  ...[
+    ["/planning/machine", "/master-data/machine"],
+    ["/planning/machine-category", "/master-data/machine-category"],
+    ["/planning/process", "/master-data/process"],
+    ["/shopfloor/routine-master", "/master-data/routine-master"],
+    ["/shopfloor/production-routine-master", "/master-data/routine-master"],
+    ["/master-data/production-routine-master", "/master-data/routine-master"],
+    ["/qc/defect-master", "/master-data/defect-master"],
+    // Bill of Material + Master Card list became one Master Card page.
+    ["/bom/master-card", "/bom"],
+    ["/master-data/material", "/master-data/part-master"],
+    ["/planning/pre-plan", "/planning/job-order?tab=daily"],
+    ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
+    ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
+    ["/shopfloor/mrs-reject", "/planning/material-movement?type=REJECT"],
+    ["/shopfloor/scrap-bad-material", "/planning/material-movement?type=SCRAP"],
+    ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=in_progress"],
+    ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
+  ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
+  // Daily Job Information became tabs of Job Order (keeps date and section).
+  { path: "/planning/daily-job-information", element: <DailyJobInformationRedirect /> },
+];
+
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   // Handheld app: own mobile shell and sign-in, same API and rules.
@@ -267,37 +306,7 @@ export const router = createBrowserRouter([
           // User journeys: a guide over the real pages, open to every signed-in user.
           { path: "/flows", element: <FlowsPage /> },
           { path: "/flows/:id", element: <FlowPage /> },
-          ...menuRoutes,
-          ...MODULE_ROUTES.map(([path, permission, Page]) => ({
-            path,
-            element: (
-              <RequirePermission permission={permission}>
-                <Page />
-              </RequirePermission>
-            ),
-          })),
-          // Old menu paths (before the Master Data module).
-          ...[
-            ["/planning/machine", "/master-data/machine"],
-            ["/planning/machine-category", "/master-data/machine-category"],
-            ["/planning/process", "/master-data/process"],
-            ["/shopfloor/routine-master", "/master-data/routine-master"],
-            ["/shopfloor/production-routine-master", "/master-data/routine-master"],
-            ["/master-data/production-routine-master", "/master-data/routine-master"],
-            ["/qc/defect-master", "/master-data/defect-master"],
-            // Bill of Material + Master Card list became one Master Card page.
-            ["/bom/master-card", "/bom"],
-            ["/master-data/material", "/master-data/part-master"],
-            ["/planning/pre-plan", "/planning/job-order?tab=daily"],
-            ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
-            ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
-            ["/shopfloor/mrs-reject", "/planning/material-movement?type=REJECT"],
-            ["/shopfloor/scrap-bad-material", "/planning/material-movement?type=SCRAP"],
-            ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=in_progress"],
-            ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
-          ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
-          // Daily Job Information became tabs of Job Order (keeps date and section).
-          { path: "/planning/daily-job-information", element: <DailyJobInformationRedirect /> },
+          ...PAGE_ROUTES,
           { path: "*", element: <NotFoundPage /> },
         ],
       },

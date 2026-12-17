@@ -170,7 +170,7 @@ export const NAV_MODULES: NavModule[] = [
 /** Whether a page is visible to someone with these checks. */
 export const canSeePage = (page: NavPage, can: (key: string) => boolean) => (page.anyPermission ? page.anyPermission.some(can) : can(page.permission));
 
-export const DASHBOARD = { label: "Dashboard", path: "/", icon: LayoutDashboard };
+export const DASHBOARD = { label: "Production Whiteboard", path: "/", icon: LayoutDashboard };
 export const JOURNEYS = { label: "User Journeys", path: "/flows", icon: Route };
 
 /** Tabs of the grouped menu item this list page belongs to (none on detail pages). */

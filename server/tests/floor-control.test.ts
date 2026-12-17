@@ -148,6 +148,8 @@ describe("NCR and CAPA", () => {
     expect((await close().expect(422)).body.code).toBe("NCR_NO_ACTION");
     const withAction = (await qc.post(`/qc/ncrs/${ncr.id}/actions`, { kind: "CORRECTIVE", description: "Reinspect the lot", ownerId: sup.id, dueDate: dayKey(t.clock.now()) }).expect(201)).body.data;
     expect(withAction.status).toBe("ACTION");
+    // The user journey continues unfinished NCRs: open or with actions running.
+    expect((await qc.get("/qc/ncrs?status=UNFINISHED").expect(200)).body.data.map((x: { id: string }) => x.id)).toEqual([ncr.id]);
     expect((await close().expect(422)).body.code).toBe("NCR_ACTIONS_OPEN");
     t.clock.advance(2 * 24 * HOUR);
     const later = await t.login("sup");
@@ -155,6 +157,7 @@ describe("NCR and CAPA", () => {
     expect((await later.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "NCR action overdue")).toBe(true);
     await later.post(`/qc/ncrs/${ncr.id}/actions/${withAction.actions[0].id}/complete`, { note: "Done" }).expect(200);
     expect((await close(later).expect(200)).body.data.status).toBe("CLOSED");
+    expect((await later.get("/qc/ncrs?status=UNFINISHED").expect(200)).body.data).toEqual([]);
     expect((await later.patch(`/qc/ncrs/${ncr.id}`, { title: "Other" }).expect(422)).body.code).toBe("NCR_CLOSED");
   });
 

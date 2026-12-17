@@ -283,3 +283,13 @@ body {
 @media print {
   .print-docs .label-paper { box-shadow: none; margin: 0; break-after: page; }
 }
+
+/*
+ * Filled colour buttons: border the same colour as the fill and no coloured
+ * drop shadow (daisyUI depth drew a darker band under them, so the fill looked
+ * as if it did not cover the button).
+ */
+.btn:is(.btn-primary, .btn-secondary, .btn-accent, .btn-neutral, .btn-info, .btn-success, .btn-warning, .btn-error):not(.btn-outline, .btn-soft, .btn-ghost, .btn-dash, .btn-link) {
+  --btn-border: var(--btn-bg);
+  --btn-shadow: 0 0 #0000;
+}

@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
@@ -763,7 +764,7 @@ export function PartDetailPage() {
       </div>
       <Tabs<PartTab>
         value={tab}
-        onChange={(t) => setParams(t === "general" ? {} : { tab: t })}
+        onChange={(t) => setParams(withParams({ tab: t === "general" ? null : t }))}
         tabs={[
           { id: "general", label: "General" },
           { id: "engineering", label: "Engineering" },

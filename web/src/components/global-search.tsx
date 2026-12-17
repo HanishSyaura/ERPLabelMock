@@ -50,7 +50,7 @@ export function GlobalSearch() {
   const go = (h: Hit) => (setOpen(false), setQ(""), navigate(h.path));
   const showing = open && q.trim().length > 0;
   return (
-    <div ref={ref} className="relative w-full max-w-md min-w-0">
+    <div ref={ref} className="relative w-full max-w-xl min-w-0">
       <label className="input h-9 w-full gap-2 px-2.5">
         <Search className="size-4 shrink-0 text-muted" />
         <input
@@ -64,8 +64,8 @@ export function GlobalSearch() {
             if (e.key === "Enter" && list[active]) go(list[active]);
             if (e.key === "Escape") (setOpen(false), input.current?.blur());
           }}
-          placeholder="Search flows, JO, PJO, MRS, part, lot…"
-          className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+          placeholder="Search JO, PJO, MRS, part, lot, flow…"
+          className="h-full min-w-0 flex-1 truncate bg-transparent text-sm outline-none placeholder:text-muted"
           aria-label="Search"
           role="combobox"
           aria-expanded={showing}

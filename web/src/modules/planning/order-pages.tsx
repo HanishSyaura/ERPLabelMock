@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
 import { Fragment, useCallback, useState, type ReactNode } from "react";
@@ -334,7 +335,7 @@ export function JobOrderListPage() {
   return (
     <>
       <PageHeader title="Job Order" description={description} crumbs={[{ label: "Planning" }, { label: "Job Order" }]} />
-      {allowed.length > 1 && <Tabs value={tab} onChange={(t) => setParams(t === allowed[0]![0] ? {} : { tab: t })} tabs={allowed.map(([id, label]) => ({ id, label }))} />}
+      {allowed.length > 1 && <Tabs value={tab} onChange={(t) => setParams(withParams({ tab: t === allowed[0]![0] ? null : t }))} tabs={allowed.map(([id, label]) => ({ id, label }))} />}
       {tab === "list" && <JobOrderList />}
       {tab === "daily" && <DailyJobsTab />}
     </>
@@ -532,7 +533,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
       <WorkOrderSetupsCard workOrderId={wo.id} />
       <Tabs
         value={tab}
-        onChange={(t) => setParams(t === "route" ? {} : { tab: t }, { replace: true })}
+        onChange={(t) => setParams(withParams({ tab: t === "route" ? null : t }), { replace: true })}
         tabs={[
           { id: "route", label: "Progress by process" },
           { id: "journey", label: "Who worked on it" },
@@ -762,7 +763,7 @@ function EntryList({ session, uom, onCorrect }: { session: Journey["sessions"][n
   );
 }
 
-function JourneyView({ wo }: { wo: WoView }) {
+export function JourneyView({ wo }: { wo: WoView }) {
   const j = useJourney(wo.id);
   const { can } = useAuth();
   const [correcting, setCorrecting] = useState<{ entry: OutputEntry; sessionNo: string; process: string } | null>(null);

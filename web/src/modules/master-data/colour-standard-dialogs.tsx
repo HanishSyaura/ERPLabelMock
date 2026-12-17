@@ -96,7 +96,7 @@ export function TargetDialog({ standard, onClose, onSaved }: { standard: ColourS
       <form id="colour-form" onSubmit={submit} className="space-y-5" noValidate>
         {!standard && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Colour code" required error={field("code")} hint="Can't be changed later.">
+            <Field label="Colour code" required error={field("code")} hint="Letters, numbers and . _ - / (no spaces), e.g. PMS-185C. Can't be changed later.">
               {(p) => <Input {...p} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />}
             </Field>
             <HeadFields form={head} onChange={(patch) => setHead((h) => ({ ...h, ...patch }))} field={field} />

@@ -6,6 +6,18 @@ import { useFormError } from "@/lib/use-form-error";
 import { useToast } from "@/stores/toast";
 import { Button, Dialog, Field, Input, Spinner } from "./ui";
 
+/**
+ * Change some URL values and keep the rest (a user journey keeps its step in the
+ * same URL, so a page shown inside it must never replace the whole query). Empty
+ * or null removes a value; the list page goes back to 1.
+ */
+export const withParams = (patch: Record<string, string | null | undefined>) => (prev: URLSearchParams) => {
+  const next = new URLSearchParams(prev);
+  for (const [k, v] of Object.entries(patch)) v ? next.set(k, v) : next.delete(k);
+  next.delete("page");
+  return next;
+};
+
 /** List filters kept in the URL; changing one goes back to page 1. */
 export function useUrlFilters() {
   const [params, setParams] = useSearchParams();

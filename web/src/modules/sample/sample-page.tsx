@@ -233,7 +233,7 @@ export function SampleRequestPage() {
   );
 }
 
-function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; onClose: () => void; onDone?: (id: string) => void }) {
+export function RequestDialog({ request, onClose, onDone }: { request?: RequestDetail; onClose: () => void; onDone?: (id: string) => void }) {
   const uoms = useUoms();
   const [label, setLabel] = useState<Picked | null>(request?.product ? { id: request.product.id, label: request.product.productCode, hint: request.product.name } : null);
   const [form, setForm] = useState({
@@ -370,8 +370,10 @@ type DialogState =
   | { kind: "internal" | "dispatch" | "received" | "answer" | "cancelRound" | "variant" | "roundFile"; round: Round }
   | null;
 
-export function SampleDetailPage() {
-  const { id = "" } = useParams();
+/** `id` when shown inside a user journey, else from the route. */
+export function SampleDetailPage({ id: given }: { id?: string } = {}) {
+  const params = useParams();
+  const id = given ?? params.id ?? "";
   const { can } = useAuth();
   const q = useQuery({ queryKey: ["samples", "detail", id], queryFn: () => api.get<RequestDetail>(`/samples/${id}`) });
   const history = useQuery({ queryKey: ["samples", "history", id], queryFn: () => api.get<{ id: string; occurredAt: string; userName: string | null; action: string; remarks: string | null }[]>(`/samples/${id}/history`) });

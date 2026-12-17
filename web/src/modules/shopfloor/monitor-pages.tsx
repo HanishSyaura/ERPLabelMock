@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -116,7 +117,7 @@ export function MachineOutputControlPage() {
       )}
       <Tabs<Tab>
         value={tab}
-        onChange={(t) => setParams(t === allowed[0] ? {} : { tab: t })}
+        onChange={(t) => setParams(withParams({ tab: t === allowed[0] ? null : t }))}
         tabs={[
           ...(monitor
             ? [

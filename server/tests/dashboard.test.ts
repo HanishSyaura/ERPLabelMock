@@ -95,4 +95,14 @@ describe("dashboard", () => {
     expect(qc.material).toBeUndefined();
     expect(qc.quality.lots.map((l: { type: string }) => l.type)).toEqual(["IQC", "OQC"]);
   });
+
+  it("opens for every signed-in user: no module permission = no module sections, never a refusal", async () => {
+    await t.createUser("nobody", []);
+    const me = await t.login("nobody");
+    const d = (await me.get("/dashboard").expect(200)).body.data;
+    for (const k of ["orders", "jobs", "floor", "wip", "material", "quality", "mine"]) expect(d[k]).toBeUndefined();
+    expect(d.kpis).toEqual({});
+    expect(d.activity).toEqual([]);
+    await me.get("/dashboard/notifications").expect(200);
+  });
 });

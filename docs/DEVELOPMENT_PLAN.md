@@ -562,6 +562,14 @@ decide the rest").** What was built, and what was decided not to build:
   database server, not an application screen). The MES stays owner of its own master data
   (parts, Master Cards, processes, machines); Sales, Purchase and WMS only give numbers.
 
+**User journeys brought up to date (2026-12-17).** Wording of every journey follows the
+modules as they are now, and twelve were added (`web/src/modules/flows/more-flows.tsx`): sample
+request, customer approval, first article & in-process check, machine stop, correct an output
+entry, approve a reject, shift handover, rolls & traceability, preventive maintenance, print tools &
+ink, NCR / CAPA and deviation. Each step is the real page, dialog or handheld form; where one
+record carries the journey (sample request, NCR, deviation) the step shown follows the record.
+The manual maintenance journey is now "Take a machine out of use".
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed

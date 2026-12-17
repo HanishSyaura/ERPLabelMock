@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle2, Keyboard, Lock, User } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createMemoryRouter, Link, Outlet, RouterProvider, UNSAFE_LocationContext, useLocation, useNavigate, useSearchParams, type RouteObject } from "react-router";
+import { PAGE_ROUTES } from "@/app/router";
 import { EmbeddedPage, InlineDialog } from "@/components/embed";
 import { ErrorState, LoadingState, PageHeader, SearchInput } from "@/components/common";
 import { Journey } from "@/components/journey";
@@ -102,14 +103,93 @@ export function FlowShell({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Journey frame: what a step shows never leaves the journey
+// ---------------------------------------------------------------------------
+
+/** Where the step itself is drawn in the frame's own history. */
+const STEP_PATH = "/__journey-step";
+const StepContent = createContext<ReactNode>(null);
+const LeaveJourney = createContext<(to: string) => void>(() => undefined);
+
+function StepHome() {
+  return <>{useContext(StepContent)}</>;
+}
+
+/** A journey link (/flows…), the dashboard or an unknown path: the one way out, on purpose. */
+function Leave() {
+  const leave = useContext(LeaveJourney);
+  const { pathname, search } = useLocation();
+  useEffect(() => leave(pathname + search), [leave, pathname, search]);
+  return null;
+}
+
+/** A record or page opened from a step, shown in the journey with a way back. */
+function OpenedHere() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md edge bg-primary-soft px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1">Opened here, inside the journey. What you save is saved as usual.</span>
+        <Button size="sm" variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => void navigate(-1)}>
+          Back
+        </Button>
+        <Button size="sm" onClick={() => void navigate(STEP_PATH)}>
+          Back to the step
+        </Button>
+      </div>
+      <EmbeddedPage.Provider value={true}>
+        <Outlet />
+      </EmbeddedPage.Provider>
+    </>
+  );
+}
+
+const FRAME_ROUTES: RouteObject[] = [
+  { path: STEP_PATH, element: <StepHome /> },
+  { path: "/flows/*", element: <Leave /> },
+  { path: "/", element: <Leave /> },
+  { element: <OpenedHere />, children: PAGE_ROUTES },
+  { path: "*", element: <Leave /> },
+];
+
+/**
+ * A step's pages and forms run in their own in-memory history: a row clicked,
+ * a record created or a link followed opens inside the journey (with Back),
+ * never on the real page, and a page's own tabs and filters can't touch the
+ * journey's URL. Only the data goes through, by the normal API.
+ */
+function JourneyFrame({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  const [router] = useState(() => createMemoryRouter(FRAME_ROUTES, { initialEntries: [STEP_PATH] }));
+  return (
+    <LeaveJourney.Provider value={(to) => void navigate(to)}>
+      <StepContent.Provider value={children}>
+        {/* A router inside the app's router: start from an empty location context. */}
+        <UNSAFE_LocationContext.Provider value={null as never}>
+          <RouterProvider router={router} />
+        </UNSAFE_LocationContext.Provider>
+      </StepContent.Provider>
+    </LeaveJourney.Provider>
+  );
+}
+
 /** Render a real dialog form in place, as the body of a step. */
 export function InlineStep({ children }: { children: ReactNode }) {
-  return <InlineDialog.Provider value={true}>{children}</InlineDialog.Provider>;
+  return (
+    <JourneyFrame>
+      <InlineDialog.Provider value={true}>{children}</InlineDialog.Provider>
+    </JourneyFrame>
+  );
 }
 
 /** Render a real page in place (compact page heading). */
 export function EmbeddedStep({ children }: { children: ReactNode }) {
-  return <EmbeddedPage.Provider value={true}>{children}</EmbeddedPage.Provider>;
+  return (
+    <JourneyFrame>
+      <EmbeddedPage.Provider value={true}>{children}</EmbeddedPage.Provider>
+    </JourneyFrame>
+  );
 }
 
 /** Back / next under a step. */

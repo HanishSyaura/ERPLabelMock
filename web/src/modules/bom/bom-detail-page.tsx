@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -140,7 +141,7 @@ function Detail({ bom }: { bom: BomDetail }) {
 
       <Tabs<Tab>
         value={tab}
-        onChange={(t) => setParams(t === "artwork" ? {} : { tab: t }, { replace: true })}
+        onChange={(t) => setParams(withParams({ tab: t === "artwork" ? null : t }), { replace: true })}
         tabs={[
           { id: "artwork", label: "Artwork revisions" },
           { id: "master-card", label: bom.finishedPart ? `Master Card · ${bom.finishedPart.code}` : "Master Card" },

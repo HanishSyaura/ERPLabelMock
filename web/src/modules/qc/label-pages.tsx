@@ -1,3 +1,4 @@
+import { withParams } from "@/components/forms";
 import { Printer } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
@@ -47,8 +48,8 @@ export function ShippingLabelPage() {
       />
       {tab ? (
         <>
-          <Tabs tabs={tabs} value={tab} onChange={(id) => setParams({ tab: id })} />
-          {tab === "ready" ? <ReadyTab preselect={lot} onPreselectDone={() => setParams({ tab: "ready" }, { replace: true })} /> : <LabelsTab />}
+          <Tabs tabs={tabs} value={tab} onChange={(id) => setParams(withParams({ tab: id, lot: null }))} />
+          {tab === "ready" ? <ReadyTab preselect={lot} onPreselectDone={() => setParams(withParams({ tab: "ready", lot: null }), { replace: true })} /> : <LabelsTab />}
         </>
       ) : (
         <LoadingState />

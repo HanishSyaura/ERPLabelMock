@@ -127,6 +127,10 @@ Run typecheck, test and build before declaring work done.
   drawing of a label (black on white, text as large as fits), `printLabels()` the only
   way to print one. Machine / Job Order barcodes always hold the scanned code.
   Shipping labels freeze values and look when made.
+- **Production Whiteboard (2026-12-17, user request):** the dashboard renamed (page `/`, open to every
+  signed-in user, never a permission on the page). Sections in `SECTIONS` (`web/src/pages/dashboard.tsx`):
+  a section shows only when the server sent its data (the server decides by permission); each user
+  orders / hides them (Arrange, kept per user in the browser); half-width runs pack into two columns.
 - **Dashboard (2026-11-24):** an operational page, not module navigation (no
   module shortcuts; the sidebar is the only menu). `GET /dashboard?period=today|7d|30d&processId=`
   (`server/src/modules/documents/dashboard.routes.ts`) counts everything live per
@@ -295,6 +299,11 @@ Run typecheck, test and build before declaring work done.
   unattached image uploads, append-only). Deviations: `qc/deviation.routes.ts` (decided once by
   someone else; optional backing of OQC use as is). Card compare: `bom/card-compare.ts`.
   RFID, effective dates, cost and backup are not built (DEVELOPMENT_PLAN).
+- **User journeys stay in the journey (2026-12-17, user request):** `InlineStep` / `EmbeddedStep`
+  (`flows/shell.tsx`) run a step in its own memory router over `PAGE_ROUTES` (`app/router.tsx`):
+  a record opened or created from a step opens inside the journey with Back / Back to the step;
+  only `/flows…` and `/` leave it. Only data passes between journey and pages (the normal API).
+  Pages never replace the whole URL query (`withParams()`, `components/forms.tsx`).
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

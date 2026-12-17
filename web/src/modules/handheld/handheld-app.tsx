@@ -586,7 +586,7 @@ export function HandheldWorkOrder() {
 export type Session = NonNullable<Dashboard["current"]>;
 
 /** The machine stands still but the job stays checked in. A broken machine is a breakdown instead. */
-function StopForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: () => void }) {
+export function StopForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: () => void }) {
   const reasons = useDowntimeReasons();
   const [remarks, setRemarks] = useState("");
   const [reasonCodeId, setReason] = useState("");
@@ -615,7 +615,7 @@ function StopForm({ session, onCancel, onDone }: { session: Session; onCancel: (
   );
 }
 
-function StopNotice({ session, canWork, onDone }: { session: Session; canWork: boolean; onDone: () => void }) {
+export function StopNotice({ session, canWork, onDone }: { session: Session; canWork: boolean; onDone: () => void }) {
   const tx = useTransaction();
   const resume = () => tx.run(`/shopfloor/sessions/${session.sessionId}/resume`, {}, onDone);
   return (

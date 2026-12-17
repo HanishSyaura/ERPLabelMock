@@ -34,7 +34,7 @@ export function ForbiddenPage() {
         <p className="font-medium">You don't have access to this page.</p>
         <p className="text-sm text-muted">Ask a system administrator if you need it for your work.</p>
         <Link to="/">
-          <Button size="sm">Go to Dashboard</Button>
+          <Button size="sm">Go to the Production Whiteboard</Button>
         </Link>
       </div>
     </Card>
@@ -49,7 +49,7 @@ export function NotFoundPage() {
         <p className="font-medium">Page not found</p>
         <p className="text-sm break-all text-muted">{pathname}</p>
         <Link to="/">
-          <Button size="sm">Go to Dashboard</Button>
+          <Button size="sm">Go to the Production Whiteboard</Button>
         </Link>
       </div>
     </Card>
