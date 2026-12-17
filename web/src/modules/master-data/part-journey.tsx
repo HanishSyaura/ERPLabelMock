@@ -34,7 +34,9 @@ export function NewPartJourney() {
   const categories = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("type");
   const [f, setF] = useState<Record<string, string>>({ partType: "RAW_MATERIAL", categoryId: "", groupId: "", code: "", description: "", uom: "", nmiNo: "", source: "Purchased", specification: "", supplierName: "", supplierPartNo: "", leadTimeDays: "", overReceivePct: "" });
-  const [requireIqc, setRequireIqc] = useState(false);
+  // Bought-in material is checked at IQC unless the planner says otherwise (a default only, ticked off when not needed).
+  const [iqcChoice, setRequireIqc] = useState<boolean | null>(null);
+  const requireIqc = iqcChoice ?? ["RAW_MATERIAL", "PACKAGING"].includes(f.partType ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ id: string; code: string } | null>(null);

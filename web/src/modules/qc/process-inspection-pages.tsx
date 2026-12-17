@@ -194,9 +194,10 @@ export function LabInputs({ value, onChange, error }: { value: { l: string; a: s
 export const asNumber = (v: string) => (v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
 
 function InspectDialog({ jobs, sessionId, onClose, onDone }: { jobs: RunningJob[]; sessionId: string; onClose: () => void; onDone: (id: string) => void }) {
-  const templates = useInspectionTemplates({ type: "IPQC", status: "ACTIVE" });
   const first = jobs.find((j) => j.sessionId === sessionId);
   const [session, setSession] = useState(first?.sessionId ?? (jobs.length === 1 ? jobs[0]!.sessionId : ""));
+  // Limits of Master Card targets come from the card of the job being checked.
+  const templates = useInspectionTemplates({ type: "IPQC", status: "ACTIVE", workOrderId: jobs.find((j) => j.sessionId === session)?.workOrder.id });
   const [kind, setKind] = useState<"FIRST_ARTICLE" | "IN_PROCESS">(first ? (first.firstArticle.passed ? "IN_PROCESS" : "FIRST_ARTICLE") : "FIRST_ARTICLE");
   const [templateId, setTemplateId] = useState("");
   const [answers, setAnswers] = useState<Record<number, { pass?: boolean | null; value?: string; note?: string }>>({});

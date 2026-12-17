@@ -110,6 +110,14 @@ export function materialMovementRoutes(deps: Deps) {
   const { db } = deps;
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
 
+  /** IQC lots of the line's part, to pick the lot of an issue from (issuable = passed or accepted). */
+  r.get("/lines/:id/lots", requireAnyPermission(...MATERIAL_VIEW), async (req, res) => {
+    const { id } = params(req, idParam);
+    const line = await db.mrsLine.findUnique({ where: { id }, select: { materialId: true, material: { select: { requireIqc: true } } } });
+    if (!line) throw errors.notFound("MRS line");
+    res.json(ok({ requireIqc: line.material.requireIqc, lots: await mat.iqcLots(db, line.materialId) }));
+  });
+
   r.get("/requisitions", requireAnyPermission(...MATERIAL_VIEW), async (req, res) => {
     const f = query(
       req,

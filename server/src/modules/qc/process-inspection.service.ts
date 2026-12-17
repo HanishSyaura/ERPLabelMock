@@ -5,7 +5,7 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { recordAudit } from "../audit/audit.service";
 import { compareColour } from "../masterdata/colour";
 import type { Actor } from "../planning/orders.service";
-import { answerChecks, type Answer } from "./checks";
+import { answerChecks, jobCardSpec, withCardTargets, type Answer } from "./checks";
 import type { TemplateItem } from "./masters.routes";
 
 /**
@@ -33,12 +33,18 @@ export interface ProcessInspectionInput {
   remarks: string | null;
 }
 
-/** ΔE2000 of readings against the current revision of their standards. */
-export async function judgeReadings(tx: Tx, readings: ReadingInput[], path = "readings") {
-  const standards = await tx.colourStandard.findMany({ where: { id: { in: readings.map((r) => r.standardId) } }, include: { revisions: { orderBy: { revisionNo: "desc" }, take: 1 } } });
+/**
+ * ΔE2000 of readings against their standards: the revision frozen on the
+ * record (the job's Master Card, the ink batch) when given, else the current
+ * one. A card released before a new target keeps being judged on its own
+ * target until a new card revision is released.
+ */
+export async function judgeReadings(tx: Tx, readings: ReadingInput[], path = "readings", frozen: Map<string, string> = new Map()) {
+  const standards = await tx.colourStandard.findMany({ where: { id: { in: readings.map((r) => r.standardId) } }, include: { revisions: { orderBy: { revisionNo: "desc" } } } });
   return readings.map((r, i) => {
     const s = standards.find((x) => x.id === r.standardId);
-    const rev = s?.revisions[0];
+    const pinned = frozen.get(r.standardId);
+    const rev = (pinned ? s?.revisions.find((x) => x.id === pinned) : undefined) ?? s?.revisions[0];
     if (!s || !rev || s.status !== "ACTIVE") throw errors.validation([{ path: `${path}.${i}.standardId`, message: "Choose an active colour standard" }]);
     const c = compareColour({ l: Number(rev.labL), a: Number(rev.labA), b: Number(rev.labB) }, { l: r.labL, a: r.labA, b: r.labB }, rev.tolerance === null ? null : Number(rev.tolerance));
     return { code: s.code, data: { standardRevisionId: rev.id, labL: r.labL, labA: r.labA, labB: r.labB, deltaE: c.deltaE, tolerance: rev.tolerance, pass: c.pass } };
@@ -59,8 +65,12 @@ export async function recordProcessInspection(tx: Tx, a: Actor, input: ProcessIn
   const template = input.templateId ? await tx.inspectionTemplate.findUnique({ where: { id: input.templateId } }) : null;
   if (input.templateId && (!template || template.status !== "ACTIVE" || template.type !== "IPQC")) throw errors.validation([{ path: "templateId", message: "Choose an active in-process template" }]);
 
-  const checks = answerChecks((template?.items as unknown as TemplateItem[]) ?? [], input.results);
-  const readings = await judgeReadings(tx, input.readings);
+  const items = (template?.items as unknown as TemplateItem[]) ?? [];
+  const spec = await jobCardSpec(tx, session.workOrderId);
+  const checks = answerChecks(withCardTargets(items, spec), input.results);
+  // Colours of the job's card are judged on the revision frozen at its release.
+  const frozen = new Map((spec?.colourSpec ?? []).flatMap((c) => (c.standardId && c.standardRevisionId ? [[c.standardId, c.standardRevisionId] as const] : [])));
+  const readings = await judgeReadings(tx, input.readings, "readings", frozen);
   const verdicts = [...checks.map((c) => c.pass), ...readings.map((r) => r.data.pass)].filter((p) => p !== null);
   if (!verdicts.length) throw errors.rule("NOTHING_JUDGED", "Nothing can pass or fail yet. Choose a template, or read a colour whose standard has a tolerance.");
   const result = verdicts.includes(false) ? "FAIL" : "PASS";

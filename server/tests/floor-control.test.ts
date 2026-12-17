@@ -202,6 +202,13 @@ describe("ink batches", () => {
     expect((await move(b.id, "ISSUE", 1).expect(422)).body.code).toBe("INK_EXPIRED");
     await move(b.id, "RETURN", 1).expect(201);
   });
+
+  it("judges a batch on the target it was mixed to", async () => {
+    const std = await colour(2);
+    const b = await mix({ colourStandardId: std });
+    await admin.post(`/colour-standards/${std}/revisions`, { labL: 70, labA: -20, labB: -30, tolerance: 2, illuminant: "D50", observer: "2", changeNote: "New target", expectedRevision: 1 }).expect(201);
+    expect((await admin.post(`/ink/batches/${b.id}/readings`, { labL: 55, labA: -37, labB: -50 }).expect(201)).body.data).toMatchObject({ deltaE: 0, pass: true });
+  });
 });
 
 describe("print tools", () => {
@@ -262,7 +269,8 @@ describe("reports and traceability", () => {
     await admin.post(`/shopfloor/breakdowns/${b.id}/release`, { resolutionNote: "Fixed", safetyConfirmed: true }).expect(200);
     const rows = async (key: string) => (await admin.get(`/reports/${key}`).expect(200)).body.data.rows;
     expect(await rows("production")).toEqual([expect.objectContaining({ process: "Printing", machine: "FX-01", good: "300", reject: "20", rejectPct: 6.3, uom: "PCS" })]);
-    expect(await rows("job-orders")).toEqual([expect.objectContaining({ woNo, finished: "300", achievedPct: 30, onTime: "No date" })]);
+    // The customer's reference is its own column, never shown as the customer's name.
+    expect(await rows("job-orders")).toEqual([expect.objectContaining({ woNo, finished: "300", achievedPct: 30, onTime: "No date", customer: null, customerRef: "ACME" })]);
     expect(await rows("downtime")).toEqual([expect.objectContaining({ kind: "Stop", minutes: 60, times: 1 }), expect.objectContaining({ kind: "Breakdown", reason: "Mechanical", minutes: 30 })]);
     expect(await rows("machines")).toEqual([expect.objectContaining({ checkedIn: 2, stopped: 1, running: 1, breakdowns: 1, mtbf: 1, mttr: 0.5 })]);
     expect(await rows("waste")).toEqual([expect.objectContaining({ type: "Setup", qty: "20", sharePct: 100, cumulativePct: 100 })]);

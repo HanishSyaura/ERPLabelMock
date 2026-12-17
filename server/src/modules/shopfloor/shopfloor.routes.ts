@@ -212,7 +212,7 @@ export function shopfloorRoutes(deps: Deps) {
       const machine = await db.machine.findUnique({ where: { id: machineId } });
       if (!machine) throw errors.notFound("Machine");
       const e = await svc.workOrderEligibility(db, wo, machine, user);
-      eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers, change: e.change };
+      eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers, warnings: e.warnings, change: e.change };
     }
     res.json(ok({ ...view, eligibility }));
   });

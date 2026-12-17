@@ -60,6 +60,13 @@ export function FormDialog<R = unknown>({
     // Opened from inside another form (Master Card draft): that one must not save too.
     e.stopPropagation();
     setError(null);
+    // A lookup with text typed but nothing picked would be saved empty without a word.
+    const unpicked = (e.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>("[data-unpicked]");
+    if (unpicked) {
+      unpicked.focus();
+      toast.error("A field has text that was not picked from its list. Pick it, or clear the text.");
+      return;
+    }
     save.mutate(undefined, {
       onSuccess: (r) => {
         toast.success(typeof done === "string" ? done : done(r));
@@ -129,9 +136,16 @@ export function LookupField({
     const t = setTimeout(() => setQ(text.trim()), 250);
     return () => clearTimeout(t);
   }, [text]);
-  const found = useQuery({ queryKey: ["lookup", queryKey, q], queryFn: () => search(q), enabled: open && !value, staleTime: 15_000 });
+  const found = useQuery({ queryKey: ["lookup", queryKey, q], queryFn: () => search(q), enabled: (open || text.trim() !== "") && !value, staleTime: 15_000 });
+  const typed = text.trim().toLowerCase();
+  // The record whose code is exactly what was typed or scanned comes first.
+  const rows = [...(found.data ?? [])].sort((a, b) => Number(b.label.toLowerCase() === typed) - Number(a.label.toLowerCase() === typed));
+  const exact = q.toLowerCase() === typed ? rows.find((r) => r.label.toLowerCase() === typed) : undefined;
+  const pick = (r: Picked) => (onChange(r), setOpen(false), setText(""));
+  // Typed but never picked: saving would silently leave it out, so say so (FormDialog refuses to save).
+  const unpicked = !value && typed !== "" && !open;
   return (
-    <Field label={label} required={required} error={error} hint={hint} className={className}>
+    <Field label={label} required={required} error={error ?? (unpicked ? "Not chosen: pick it from the list, or clear the text" : undefined)} hint={hint} className={className}>
       {(p) =>
         value ? (
           <div className="flex min-h-9 items-center justify-between gap-2 rounded-md edge bg-surface px-3 py-1.5 text-sm">
@@ -144,8 +158,30 @@ export function LookupField({
             </Button>
           </div>
         ) : (
-          <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
-            <Input {...p} value={text} placeholder={placeholder} autoComplete="off" onFocus={() => setOpen(true)} onChange={(e) => (setText(e.target.value), setOpen(true))} />
+          <div
+            className="relative"
+            onBlur={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget)) return;
+              if (exact) pick(exact);
+              else setOpen(false);
+            }}
+          >
+            <Input
+              {...p}
+              value={text}
+              placeholder={placeholder}
+              autoComplete="off"
+              data-unpicked={unpicked || undefined}
+              onFocus={() => setOpen(true)}
+              onChange={(e) => (setText(e.target.value), setOpen(true))}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                // Enter (or a scanner's Enter) picks the match instead of saving the form without it.
+                e.preventDefault();
+                const only = q.toLowerCase() === typed && rows.length === 1 ? rows[0] : undefined;
+                if (exact ?? only) pick((exact ?? only)!);
+              }}
+            />
             {open && (
               <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-box border border-line bg-base-100 shadow-lg">
                 {found.isPending ? (
@@ -154,9 +190,9 @@ export function LookupField({
                   </div>
                 ) : found.error ? (
                   <p className="p-3 text-sm text-danger">{(found.error as Error).message}</p>
-                ) : found.data.length ? (
-                  found.data.map((r) => (
-                    <button key={r.id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-2 focus:bg-surface-2" onClick={() => (onChange(r), setOpen(false), setText(""))}>
+                ) : rows.length ? (
+                  rows.map((r) => (
+                    <button key={r.id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-2 focus:bg-surface-2" onClick={() => pick(r)}>
                       <span className="font-medium">{r.label}</span>
                       {r.hint && <span className="block truncate text-xs text-muted">{r.hint}</span>}
                     </button>

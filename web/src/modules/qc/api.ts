@@ -51,7 +51,23 @@ export interface TemplateItem {
   max: number | null;
   unit: string | null;
   required: boolean;
+  /** Target from this Master Card field of the job; limits = value − tolMinus … value + tolPlus (server: qc/checks.ts). */
+  cardField?: CardTarget | null;
+  tolMinus?: number | null;
+  tolPlus?: number | null;
 }
+/** Same keys as CARD_TARGETS in server/src/modules/qc/checks.ts. */
+export const CARD_TARGETS = {
+  labelWidthMm: "Label width (mm)",
+  labelHeightMm: "Label height (mm)",
+  cornerRadiusMm: "Corner radius (mm)",
+  gapAcrossMm: "Gap across (mm)",
+  gapAroundMm: "Gap around (mm)",
+  coreMm: "Core (mm)",
+  maxRollDiameterMm: "Max. roll diameter (mm)",
+  labelsPerRoll: "Labels per roll",
+} as const;
+export type CardTarget = keyof typeof CARD_TARGETS;
 export interface InspectionTemplate {
   id: string;
   code: string;
@@ -60,6 +76,8 @@ export interface InspectionTemplate {
   partCategoryId: string | null;
   partCategory: { id: string; code: string; name: string } | null;
   items: TemplateItem[];
+  /** IQC / OQC: up to this reject qty the lot passes (null = any reject fails). */
+  acceptRejectQty: string | null;
   status: "ACTIVE" | "INACTIVE";
   inspectionCount: number;
 }
@@ -180,7 +198,8 @@ export interface LabelSummary {
 }
 
 export const useDefects = (p: { status?: string; type?: QcType } = {}) => useQuery({ queryKey: ["qc", "defects", p], queryFn: () => api.get<DefectCode[]>(`/qc/defects${qs(p)}`) });
-export const useInspectionTemplates = (p: { type?: TemplateType; status?: string } = {}) =>
+/** With workOrderId, Master Card targets come back filled from that job's card. */
+export const useInspectionTemplates = (p: { type?: TemplateType; status?: string; workOrderId?: string } = {}) =>
   useQuery({ queryKey: ["qc", "inspection-templates", p], queryFn: () => api.get<InspectionTemplate[]>(`/qc/inspection-templates${qs(p)}`) });
 export const useLabelTemplates = (p: { status?: string; type?: LabelType } = {}) => useQuery({ queryKey: ["qc", "label-templates", p], queryFn: () => api.get<LabelTemplate[]>(`/qc/label-templates${qs(p)}`) });
 export const useInspections = (type: QcType, p: { page: number; pageSize?: number; q?: string; view: string }) =>

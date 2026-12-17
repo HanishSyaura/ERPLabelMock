@@ -1,6 +1,7 @@
 import type { Deps } from "../../deps";
 import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { hasPermission, type AuthUser } from "../../middleware/context";
+import { cardsBehindApprovedColours } from "../bom/approval.service";
 import { deliveryCheck } from "../planning/delivery.service";
 import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
 import { planHours } from "../shopfloor/running-hours";
@@ -108,6 +109,20 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
     const first = waiting[0];
     if (first) out.push({ key: `apr-${waiting.map((w) => w.approvalNo).join()}`, area: "ORDERS", severity: "low", type: "Customer approval", record: waiting.length === 1 ? first.approvalNo : `${waiting.length} approvals`, reason: `Waiting for the customer, the oldest (${first.customerName}) since ${dayKey(first.sentAt)}.`, at: first.sentAt, role: "Production Planner", action: "Record the answer", path: "/bom/customer-approval?status=WAITING" });
   }
+  if (can("bom.product.manage"))
+    for (const c of await cardsBehindApprovedColours(db))
+      out.push({
+        key: `card-colour-${c.productId}-${c.cardRevisionNo}-${c.behind.map((b) => `${b.code}.${b.approvedRevisionNo}`).join()}`,
+        area: "ORDERS",
+        severity: "high",
+        type: "Master Card on an old colour",
+        record: `${c.productCode} Rev ${String(c.cardRevisionNo).padStart(2, "0")}`,
+        reason: `${c.behind.map((b) => `${b.code}: card on Rev ${String(b.frozenRevisionNo).padStart(2, "0")}, customer approved Rev ${String(b.approvedRevisionNo).padStart(2, "0")}`).join("; ")}. New Job Orders still print to the old target.`,
+        at: c.behind.reduce<Date | null>((m, b) => (b.approvedAt && (!m || b.approvedAt > m) ? b.approvedAt : m), null),
+        role: "Production Planner",
+        action: "Release a new Master Card revision",
+        path: `/bom/master-card/${c.productId}`,
+      });
   if (can("sample.approve")) {
     for (const s of await db.sampleRequest.findMany({ where: { status: "REQUESTED" }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, requestNo: true, description: true, customerName: true, createdAt: true } }))
       out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "QC Supervisor", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });

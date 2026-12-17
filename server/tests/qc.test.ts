@@ -210,6 +210,24 @@ describe("Shipping Label page", () => {
   });
 });
 
+describe("accept number", () => {
+  it("passes a lot with rejects up to the number frozen at Check In", async () => {
+    const tpl = (await w.admin.get("/qc/inspection-templates?type=IQC").expect(200)).body.data[0];
+    await w.admin.post("/qc/inspection-templates", { code: "IP-X", name: "x", type: "IPQC", acceptRejectQty: 1, items: [{ label: "Text", kind: "PASS_FAIL" }] }).expect(422);
+    await w.admin.patch(`/qc/inspection-templates/${tpl.id}`, { acceptRejectQty: 2 }).expect(200);
+    const results = [{ index: 0, value: 330 }, { index: 1, pass: true }];
+    const lot = async (lotRef: string) => (await w.insp.post("/qc/iqc", { materialId: w.partId, lotRef, qty: 500 }).expect(201)).body.data.id as string;
+    const a = await lot("R-A");
+    const b = await lot("R-B");
+    // A template change after Check In never changes a lot already in inspection.
+    await w.admin.patch(`/qc/inspection-templates/${tpl.id}`, { acceptRejectQty: null }).expect(200);
+    const c = await lot("R-C");
+    expect((await w.insp.post(`/qc/inspections/${a}/check-out`, { results, rejectQty: 2 }).expect(200)).body.data).toEqual({ status: "PASSED", result: "PASS" });
+    expect((await w.insp.post(`/qc/inspections/${b}/check-out`, { results, rejectQty: 3 }).expect(200)).body.data.result).toBe("FAIL");
+    expect((await w.insp.post(`/qc/inspections/${c}/check-out`, { results, rejectQty: 1 }).expect(200)).body.data.result).toBe("FAIL");
+  });
+});
+
 describe("QC masters", () => {
   it("validates templates and keeps defect scope", async () => {
     const bad = await w.admin.post("/qc/inspection-templates", { code: "X", name: "x", type: "OQC", items: [{ label: "Length", kind: "MEASURE" }] }).expect(422);

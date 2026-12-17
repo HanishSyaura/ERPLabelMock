@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { ErrorState, LoadingState } from "@/components/common";
 import { StatusBadge } from "@/components/status";
-import { Button, Card } from "@/components/ui";
+import { Button, Card, Input } from "@/components/ui";
 import type { SystemFlow } from "@/config/user-flows";
 import { api } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
@@ -101,6 +101,8 @@ export function OqcFlow({ flow }: { flow: SystemFlow }) {
   const lot = ready.data?.find((l) => l.id === inspId) ?? null;
   const [busy, setBusy] = useState(false);
   const [printed, setPrinted] = useState(false);
+  /** Quantity back from rework (sorted good); empty = the whole lot. */
+  const [reworkQty, setReworkQty] = useState("");
   const another = () => (setPrinted(false), p.set({ insp: null, labels: null }));
   const labelled = step === "labels" && ready.isSuccess && !ready.isFetching && !lot;
   return (
@@ -137,13 +139,20 @@ export function OqcFlow({ flow }: { flow: SystemFlow }) {
             <Card title="Rework, then reinspect">
               <p className="text-sm">The lot goes back for rework. When it is ready, check it in again for its one reinspection.</p>
               {can("qc.oqc.inspect") && !i.reinspection && (
+                <label className="mt-3 block max-w-xs text-sm">
+                  <span className="mb-1 block font-medium">Quantity back from rework ({i.uom})</span>
+                  <Input inputMode="decimal" value={reworkQty} onChange={(e) => setReworkQty(e.target.value)} placeholder={`${formatQty(i.qty)} (whole lot)`} />
+                  <span className="mt-1 block text-xs text-muted">What was sorted out or scrapped during rework is left out. At most {formatQty(i.qty)}.</span>
+                </label>
+              )}
+              {can("qc.oqc.inspect") && !i.reinspection && (
                 <StepNav
                   nextLabel="Check in for reinspection"
                   nextDisabled={busy}
                   onNext={() => {
                     setBusy(true);
                     api
-                      .post<{ id: string; inspNo: string }>(`/qc/inspections/${i.id}/reinspect`, {})
+                      .post<{ id: string; inspNo: string }>(`/qc/inspections/${i.id}/reinspect`, { qty: reworkQty.trim() || null })
                       .then((r) => (toast.success(`${r.inspNo} checked in for reinspection.`), p.set({ insp: r.id, labels: null })), toast.error)
                       .finally(() => setBusy(false));
                   }}

@@ -1,4 +1,4 @@
-import type { MaterialTxnType, MrsLine, Prisma, ReasonCategory } from "../../generated/prisma/client";
+import type { MaterialTxnType, MrsLine, Prisma, QcStatus, ReasonCategory } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
 import type { DbOrTx, Tx } from "../../lib/prisma";
@@ -210,16 +210,8 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
       throw errors.validation([{ path: "qty", message: `Only ${q(remainingToIssue)} ${line.uom} remains to issue. Use MRS Additional Issued for more.` }]);
     }
   }
-  // Part Master "Require IQC": only lots that passed IQC (or were accepted) may be issued.
-  if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") {
-    const part = await tx.material.findUnique({ where: { id: line.materialId }, select: { requireIqc: true, code: true } });
-    if (part?.requireIqc) {
-      const lot = input.lotRef?.trim();
-      if (!lot) throw errors.validation([{ path: "lotRef", message: `${part.code} requires IQC: enter the lot / roll no. that passed IQC` }]);
-      const ok = await tx.qcInspection.findFirst({ where: { type: "IQC", materialId: line.materialId, lotRef: lot, status: { in: ["PASSED", "ACCEPTED"] } } });
-      if (!ok) throw errors.rule("LOT_NOT_RELEASED", `Lot ${lot} of ${part.code} hasn't passed IQC. Check it in and out at IQC first.`);
-    }
-  }
+  const warnings: string[] = [];
+  if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") warnings.push(...(await checkIssueLot(tx, line.materialId, input.lotRef)));
   if (type === "ADDITIONAL_ISSUE" && !remainingToIssue.isZero()) {
     throw errors.rule("ISSUE_FIRST", `Issue the remaining ${q(remainingToIssue)} ${line.uom} of the request first; additional issue is for material beyond the MRS.`);
   }
@@ -273,7 +265,49 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
     next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef: input.lotRef ?? null, reason: reason?.code ?? null, process: processName },
     remarks: input.remarks ?? null,
   });
-  return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated) };
+  return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated), warnings };
+}
+
+const RELEASED_LOT: QcStatus[] = ["PASSED", "ACCEPTED"];
+const LOT_STATE: Record<QcStatus, string> = {
+  IN_INSPECTION: "is still in IQC inspection",
+  PENDING_DISPOSITION: "failed IQC and waits for a disposition",
+  REWORK: "is being reworked after IQC",
+  REJECTED: "was rejected at IQC",
+  RETURNED: "was returned to the supplier",
+  PASSED: "passed IQC",
+  ACCEPTED: "was accepted at IQC",
+};
+
+/**
+ * The lot an issue names, against IQC. Part Master "Require IQC": only a lot
+ * that passed (or was accepted) may be issued. Any part: a lot IQC holds or
+ * turned away is never issued (Check In = QC hold); a lot IQC never saw is
+ * issued with a warning, so a typing mistake is seen at once.
+ */
+export async function checkIssueLot(tx: Tx, materialId: string, lotRef: string | null | undefined): Promise<string[]> {
+  const part = await tx.material.findUniqueOrThrow({ where: { id: materialId }, select: { requireIqc: true, code: true } });
+  const lot = lotRef?.trim();
+  if (!lot) {
+    if (part.requireIqc) throw errors.validation([{ path: "lotRef", message: `${part.code} requires IQC: enter the lot / roll no. that passed IQC` }]);
+    return [];
+  }
+  const seen = await tx.qcInspection.findMany({ where: { type: "IQC", materialId, lotRef: lot }, orderBy: { checkedInAt: "desc" }, select: { inspNo: true, status: true } });
+  if (seen.some((i) => RELEASED_LOT.includes(i.status))) return [];
+  if (seen.length) throw errors.rule("LOT_NOT_RELEASED", `Lot ${lot} of ${part.code} ${LOT_STATE[seen[0]!.status]} (${seen[0]!.inspNo}). It can't be issued.`);
+  if (part.requireIqc) throw errors.rule("LOT_NOT_RELEASED", `Lot ${lot} of ${part.code} hasn't passed IQC. Check it in and out at IQC first.`);
+  return [`Lot ${lot} of ${part.code} was never received at IQC. Check the lot / roll no. on the label.`];
+}
+
+/** IQC lots of a part, newest first, for the lot field of an issue. */
+export async function iqcLots(tx: DbOrTx, materialId: string) {
+  const rows = await tx.qcInspection.findMany({
+    where: { type: "IQC", materialId, lotRef: { not: null } },
+    orderBy: { checkedInAt: "desc" },
+    take: 50,
+    select: { inspNo: true, lotRef: true, status: true, qty: true, uom: true, checkedInAt: true, supplierName: true },
+  });
+  return rows.map((r) => ({ lotRef: r.lotRef!, inspectionNo: r.inspNo, status: r.status, issuable: RELEASED_LOT.includes(r.status), qty: q(r.qty), uom: r.uom, receivedAt: r.checkedInAt, supplier: r.supplierName }));
 }
 
 async function recomputeMrsStatus(tx: Tx, mrsId: string, userId: string) {

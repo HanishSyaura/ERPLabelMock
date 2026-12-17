@@ -200,7 +200,25 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
   // Machine / Work Order blockers always win: no step may start while any exist.
   const step = blockers.length ? null : chosen;
   const change = !chosen && WORKABLE_WO.has(wo.status) && machine.isActive && !BLOCKED_MACHINE.has(machine.status) ? movable : null;
-  return { step, blockers, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
+  // Warnings never stop Check In: the floor decides (the dashboard keeps "Running without full material" open).
+  const warnings = step ? await materialWarnings(db, wo) : [];
+  return { step, blockers, warnings, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
+}
+
+/**
+ * Material of a Job Order before it starts: no MRS raised, or MRS lines not
+ * fully issued. A warning only (material may come from the line side or
+ * another job's return), never a blocker.
+ */
+export async function materialWarnings(db: DbOrTx, wo: WorkOrder): Promise<Blocker[]> {
+  const mrs = await db.materialRequisition.findMany({ where: { workOrderId: wo.id, status: { not: "CANCELLED" } }, select: { mrsNo: true, lines: { select: { requestedQty: true, issuedQty: true } } } });
+  if (!mrs.length) return [{ code: "NO_MRS", message: `No MRS has been raised for ${wo.woNo}: no material was issued to it.` }];
+  const lines = mrs.flatMap((m) => m.lines.map((l) => ({ mrsNo: m.mrsNo, open: D(l.issuedQty).lessThan(D(l.requestedQty)), none: D(l.issuedQty).isZero() })));
+  const open = lines.filter((l) => l.open);
+  if (!open.length) return [];
+  const nos = [...new Set(open.map((l) => l.mrsNo))].join(", ");
+  const nothing = lines.every((l) => l.none);
+  return [{ code: "MATERIAL_NOT_ISSUED", message: nothing ? `No material has been issued on ${nos} yet.` : `${open.length} of ${lines.length} MRS line${lines.length === 1 ? "" : "s"} on ${nos} not fully issued.` }];
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +265,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
   await audit(tx, a, "CHECK_IN", "production_session", session.id, `${sessionNo} · ${wo.woNo}`, {
     next: { workOrder: wo.woNo, process: first.processName, machine: machine.code, operator: a.user.username, availableAtStart: q(qty.available), deviceId: a.ctx.deviceId },
   });
-  return { sessionId: session.id, sessionNo, checkInAt: now.toISOString(), process: first.processName, available: q(qty.available) };
+  return { sessionId: session.id, sessionNo, checkInAt: now.toISOString(), process: first.processName, available: q(qty.available), warnings: first.warnings.map((w) => w.message) };
 }
 
 // ---------------------------------------------------------------------------

@@ -476,13 +476,13 @@ export function HandheldWorkOrder() {
   const qc = useQueryClient();
   const scan = useQuery({
     queryKey: ["hh", "wo", woNo, machineId],
-    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
+    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; warnings?: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
     retry: false,
   });
   const tx = useTransaction();
-  const [result, setResult] = useState<{ title: string; lines: string[] } | null>(null);
+  const [result, setResult] = useState<{ title: string; lines: string[]; notice?: Notice } | null>(null);
 
-  if (result) return <ResultPanel ok title={result.title} lines={result.lines} onDone={() => (void qc.invalidateQueries({ queryKey: ["hh"] }), navigate(`/hh/m/${machineId}`, { replace: true }))} />;
+  if (result) return <ResultPanel ok title={result.title} lines={result.lines} notice={result.notice} onDone={() => (void qc.invalidateQueries({ queryKey: ["hh"] }), navigate(`/hh/m/${machineId}`, { replace: true }))} />;
   if (scan.isPending) return <Centered><Spinner className="size-8" /></Centered>;
   if (scan.error) return <ErrorPanel message={(scan.error as Error).message} onRetry={() => navigate(`/hh/m/${machineId}`)} retryLabel="Back to machine" />;
   const wo = scan.data;
@@ -490,8 +490,12 @@ export function HandheldWorkOrder() {
   const step = wo.processes.find((p) => p.id === e.woProcessId) ?? wo.processes.find((p) => p.seq === wo.currentSeq) ?? null;
 
   const checkIn = () =>
-    tx.run("/shopfloor/check-in", { machineId, workOrderId: wo.id }, (r: { sessionNo: string; process: string; available: string }) =>
-      setResult({ title: "Production started", lines: [`${wo.woNo} – ${r.process}`, `Session ${r.sessionNo}`, `Available to produce: ${r.available} ${wo.uom}`] }),
+    tx.run("/shopfloor/check-in", { machineId, workOrderId: wo.id }, (r: { sessionNo: string; process: string; available: string; warnings?: string[] }) =>
+      setResult({
+        title: "Production started",
+        lines: [`${wo.woNo} – ${r.process}`, `Session ${r.sessionNo}`, `Available to produce: ${r.available} ${wo.uom}`],
+        notice: r.warnings?.length ? { tone: "warning", text: `${r.warnings.join(" ")} Tell the material controller.` } : undefined,
+      }),
     );
 
   return (
@@ -523,6 +527,12 @@ export function HandheldWorkOrder() {
           ))}
         </ol>
       </section>
+      {e.canStart &&
+        e.warnings?.map((w, i) => (
+          <Alert key={i} tone="warning">
+            {w.message} You can still start.
+          </Alert>
+        ))}
       {e.canStart ? (
         <TxButton tx={tx} size="xl" variant="primary" className="w-full" icon={<Play className="size-6" />} onClick={checkIn}>
           Check In (start work)

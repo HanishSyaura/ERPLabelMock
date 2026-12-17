@@ -5,6 +5,8 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import type { Actor } from "../planning/orders.service";
+import type { CardSpec } from "../bom/product.service";
+import { jobCardSpec, withCardTargets } from "./checks";
 import type { TemplateItem } from "./masters.routes";
 
 /**
@@ -14,7 +16,8 @@ import type { TemplateItem } from "./masters.routes";
  *             Order) goes on QC hold. The template's checks are copied.
  * Check Out = results recorded. Every required check answered; a measured
  *             check passes when it is within min / max. Result is FAIL when
- *             a check fails, a CRITICAL defect is found or reject qty > 0;
+ *             a check fails, a CRITICAL defect is found or reject qty is above
+ *             the accept number copied from the template (none = 0);
  *             PASS releases the lot, FAIL waits for a disposition.
  * Disposition (supervisor): IQC use as is / reject / return to supplier;
  *             OQC use as is / reject / rework (then one reinspection).
@@ -31,7 +34,8 @@ export interface CheckResult extends TemplateItem {
 const audit = (tx: Tx, a: Actor, action: string, id: string, ref: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "qc", action, entityType: "qc_inspection", entityId: id, recordRef: ref, ...extra } as never);
 
-const toChecks = (items: unknown): CheckResult[] => ((items as TemplateItem[]) ?? []).map((it) => ({ ...it, pass: null, value: null, note: null }));
+/** Template checks copied at Check In; Master Card targets from the Job Order card (OQC), none for IQC. */
+const toChecks = (items: unknown, spec: CardSpec | null = null): CheckResult[] => withCardTargets((items as TemplateItem[]) ?? [], spec).map((it) => ({ ...it, pass: null, value: null, note: null }));
 
 async function lockInspection(tx: Tx, id: string) {
   await tx.$queryRaw`SELECT id FROM qc_inspections WHERE id = ${id} FOR UPDATE`;
@@ -88,6 +92,7 @@ export async function checkInIqc(tx: Tx, a: Actor, input: IqcCheckIn, now: Date)
       inspNo,
       type: "IQC",
       templateId: template?.id ?? null,
+      acceptRejectQty: template?.acceptRejectQty ?? null,
       checks: toChecks(template?.items) as unknown as Prisma.InputJsonValue,
       materialId: part.id,
       lotRef: input.lotRef,
@@ -128,7 +133,8 @@ export async function checkInOqc(tx: Tx, a: Actor, input: OqcCheckIn, now: Date)
       inspNo,
       type: "OQC",
       templateId: template?.id ?? null,
-      checks: toChecks(template?.items) as unknown as Prisma.InputJsonValue,
+      acceptRejectQty: template?.acceptRejectQty ?? null,
+      checks: toChecks(template?.items, await jobCardSpec(tx, wo.id)) as unknown as Prisma.InputJsonValue,
       workOrderId: wo.id,
       qty: D(input.qty),
       uom: wo.uom,
@@ -179,7 +185,8 @@ export async function checkOut(tx: Tx, a: Actor, id: string, input: CheckOutInpu
   });
   if (issues.length) throw errors.validation(issues);
 
-  const failed = recorded.some((c) => c.pass === false) || reject.greaterThan(0) || input.defects.some((d) => codeOf.get(d.defectCodeId)?.severity === "CRITICAL");
+  // Accept number (frozen at Check In): up to that many rejects still passes; none = any reject fails.
+  const failed = recorded.some((c) => c.pass === false) || reject.greaterThan(insp.acceptRejectQty ?? ZERO) || input.defects.some((d) => codeOf.get(d.defectCodeId)?.severity === "CRITICAL");
   const status: QcStatus = failed ? "PENDING_DISPOSITION" : "PASSED";
   await tx.qcInspection.update({
     where: { id },
@@ -231,7 +238,8 @@ export async function reinspect(tx: Tx, a: Actor, id: string, input: { qty?: str
       inspNo,
       type: "OQC",
       templateId: insp.templateId,
-      checks: toChecks(template?.items ?? (insp.checks as unknown[])) as unknown as Prisma.InputJsonValue,
+      acceptRejectQty: insp.acceptRejectQty,
+      checks: toChecks(template?.items ?? (insp.checks as unknown[]), insp.workOrderId ? await jobCardSpec(tx, insp.workOrderId) : null) as unknown as Prisma.InputJsonValue,
       workOrderId: insp.workOrderId,
       reinspectionOfId: id,
       qty,

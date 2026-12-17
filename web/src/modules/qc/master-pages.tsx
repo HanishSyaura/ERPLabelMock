@@ -8,7 +8,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { usePartCategories } from "@/modules/master-data/api";
-import { DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type DefectCategory, type DefectCode, type InspectionTemplate, type Severity, type TemplateItem, type TemplateType } from "./api";
+import { CARD_TARGETS, DEFECT_CATEGORY_LABEL, useDefects, useInspectionTemplates, useQcMutation, type CardTarget, type DefectCategory, type DefectCode, type InspectionTemplate, type Severity, type TemplateItem, type TemplateType } from "./api";
 
 function Toggle({ what, code, status, path, onClose }: { what: string; code: string; status: string; path: string; onClose: () => void }) {
   const toast = useToast();
@@ -232,7 +232,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
   const toast = useToast();
   const categories = usePartCategories("ACTIVE");
   const { field, handle } = useFormError();
-  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as TemplateType), partCategoryId: template?.partCategoryId ?? "" });
+  const [form, setForm] = useState({ code: template?.code ?? "", name: template?.name ?? "", type: template?.type ?? ("IQC" as TemplateType), partCategoryId: template?.partCategoryId ?? "", acceptRejectQty: template?.acceptRejectQty ?? "" });
   const [items, setItems] = useState<TemplateItem[]>(template?.items.length ? template.items : [blankItem()]);
   const setItem = (i: number, patch: Partial<TemplateItem>) => setItems((list) => list.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const move = (i: number, d: -1 | 1) => setItems((list) => {
@@ -242,7 +242,9 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
     return next;
   });
   const save = useQcMutation(() => {
-    const payload = { name: form.name, partCategoryId: form.type === "IQC" && form.partCategoryId ? form.partCategoryId : null, items };
+    const lot = form.type === "IQC" || form.type === "OQC";
+    const accept = String(form.acceptRejectQty).trim();
+    const payload = { name: form.name, partCategoryId: form.type === "IQC" && form.partCategoryId ? form.partCategoryId : null, items, acceptRejectQty: lot && accept !== "" ? (Number.isFinite(Number(accept)) ? Number(accept) : accept) : null };
     return template ? api.patch(`/qc/inspection-templates/${template.id}`, payload) : api.post("/qc/inspection-templates", { ...payload, code: form.code, type: form.type });
   });
   const submit = (e: FormEvent) => {
@@ -296,6 +298,11 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
               )}
             </Field>
           )}
+          {(form.type === "IQC" || form.type === "OQC") && (
+            <Field label="Accept number (reject qty)" error={field("acceptRejectQty")} hint="The lot still passes with up to this many rejects. Empty = any reject fails it.">
+              {(p) => <Input {...p} inputMode="decimal" value={form.acceptRejectQty} onChange={(e) => setForm((f) => ({ ...f, acceptRejectQty: e.target.value }))} placeholder="0" />}
+            </Field>
+          )}
         </div>
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Checks</legend>
@@ -318,15 +325,36 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
                   </Field>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Field label="Target / standard">{(p) => <Input {...p} value={it.target ?? ""} onChange={(e) => setItem(i, { target: e.target.value || null })} />}</Field>
                   {it.kind === "MEASURE" && (
-                    <>
-                      <Field label="Min" error={field(`items.${i}.min`)}>{(p) => <Input {...p} inputMode="decimal" value={it.min ?? ""} onChange={(e) => setItem(i, { min: num(e.target.value) })} />}</Field>
-                      <Field label="Max" error={field(`items.${i}.max`)}>{(p) => <Input {...p} inputMode="decimal" value={it.max ?? ""} onChange={(e) => setItem(i, { max: num(e.target.value) })} />}</Field>
-                      <Field label="Unit">{(p) => <Input {...p} value={it.unit ?? ""} onChange={(e) => setItem(i, { unit: e.target.value || null })} placeholder="mm, µm, ΔE" />}</Field>
-                    </>
+                    <Field label="Target from" hint="The Master Card of the job being checked">
+                      {(p) => (
+                        <Select {...p} value={it.cardField ?? ""} onChange={(e) => setItem(i, e.target.value ? { cardField: e.target.value as CardTarget, min: null, max: null } : { cardField: null, tolMinus: null, tolPlus: null })}>
+                          <option value="">Fixed limits</option>
+                          {Object.entries(CARD_TARGETS).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              Master Card: {label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
                   )}
+                  {!it.cardField && <Field label="Target / standard">{(p) => <Input {...p} value={it.target ?? ""} onChange={(e) => setItem(i, { target: e.target.value || null })} />}</Field>}
+                  {it.kind === "MEASURE" &&
+                    (it.cardField ? (
+                      <>
+                        <Field label="Tolerance −" error={field(`items.${i}.tolMinus`)}>{(p) => <Input {...p} inputMode="decimal" value={it.tolMinus ?? ""} onChange={(e) => setItem(i, { tolMinus: num(e.target.value) })} placeholder="e.g. 0.5" />}</Field>
+                        <Field label="Tolerance +" error={field(`items.${i}.tolPlus`)}>{(p) => <Input {...p} inputMode="decimal" value={it.tolPlus ?? ""} onChange={(e) => setItem(i, { tolPlus: num(e.target.value) })} placeholder="e.g. 0.5" />}</Field>
+                      </>
+                    ) : (
+                      <>
+                        <Field label="Min" error={field(`items.${i}.min`)}>{(p) => <Input {...p} inputMode="decimal" value={it.min ?? ""} onChange={(e) => setItem(i, { min: num(e.target.value) })} />}</Field>
+                        <Field label="Max" error={field(`items.${i}.max`)}>{(p) => <Input {...p} inputMode="decimal" value={it.max ?? ""} onChange={(e) => setItem(i, { max: num(e.target.value) })} />}</Field>
+                        <Field label="Unit">{(p) => <Input {...p} value={it.unit ?? ""} onChange={(e) => setItem(i, { unit: e.target.value || null })} placeholder="mm, µm, ΔE" />}</Field>
+                      </>
+                    ))}
                 </div>
+                {it.cardField && <p className="mt-2 text-xs text-muted">Limits = the card value minus / plus the tolerance; a side left empty has no limit. A job whose card has no value is recorded without pass / fail.</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Checkbox label="Required" checked={it.required} onChange={(e) => setItem(i, { required: e.target.checked })} />
                   <span className="flex-1" />

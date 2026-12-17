@@ -261,7 +261,8 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
   it("lets the customer choose a colour variant, which becomes the colour target", async () => {
     const blue = await colour("BL");
     const id = await request();
-    const r = await sent(id, await draft({ colourSpec: [{ name: "Blue", standardId: blue }] }), { plannedVariants: 3 });
+    const card = await draft({ colourSpec: [{ name: "Blue", standardId: blue }] });
+    const r = await sent(id, card, { plannedVariants: 3 });
     expect((await detail(id)).rounds[0].plannedVariants).toBe(3);
     const variant = (body: object) => planner.post(`/samples/rounds/${r.id}/variants`, body);
     await variant({ code: "a", readings: [{ index: 0, labL: 55, labA: -37, labB: -50 }] }).expect(201);
@@ -285,5 +286,14 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
     const approvals = (await admin.get(`/approvals?productId=${productId}`).expect(200)).body.data;
     expect(approvals.some((x: { kind: string; colour?: { revisionNo: number } }) => x.kind === "COLOUR" && x.colour?.revisionNo === 2)).toBe(true);
     expect((await variant({ code: "C", readings: [{ index: 0, labL: 50, labA: 0, labB: 0 }] }).expect(422)).body.code).toBe("ROUND_STATUS");
+
+    // The card frozen for the sample is still on Rev 01: released as it is, the planner is told to release a new revision.
+    const bell = async () => ((await admin.get("/dashboard/notifications").expect(200)).body.data as { type: string; reason: string }[]).filter((x) => x.type === "Master Card on an old colour");
+    expect(await bell()).toEqual([]);
+    await admin.post(`/products/${productId}/cards/${card}/release`).expect(200);
+    expect(await bell()).toEqual([expect.objectContaining({ reason: expect.stringContaining("BL: card on Rev 01, customer approved Rev 02") })]);
+    const next = await draft({ colourSpec: [{ name: "Blue", standardId: blue }] });
+    await admin.post(`/products/${productId}/cards/${next}/release`).expect(200);
+    expect(await bell()).toEqual([]);
   });
 });

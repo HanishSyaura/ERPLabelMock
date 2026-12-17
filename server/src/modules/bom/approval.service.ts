@@ -32,3 +32,37 @@ export function approvalProblems(artwork: { revisionNo: number; approval: Subjec
     ...colours.filter((c) => c.approval && c.approval.state !== "APPROVED").map((c) => `Customer approval: colour ${c.code} (${c.name}) is ${TEXT[c.approval!.state]}`),
   ];
 }
+
+/**
+ * Released Master Cards whose colours are frozen on an older target than one
+ * the customer has since approved (for example a sample variant made the new
+ * target). Production keeps using the frozen target until a new card revision
+ * is released, so the planner is told; nothing changes by itself.
+ */
+export async function cardsBehindApprovedColours(db: DbOrTx) {
+  const approved = await db.customerApproval.findMany({
+    where: { status: "APPROVED", kind: "COLOUR", colourRevisionId: { not: null } },
+    select: { productId: true, recordedAt: true, colourRevision: { select: { id: true, revisionNo: true, standardId: true, standard: { select: { code: true } } } } },
+  });
+  if (!approved.length) return [];
+  const cards = await db.masterCardRevision.findMany({
+    where: { status: "RELEASED", productId: { in: [...new Set(approved.map((x) => x.productId))] } },
+    select: { productId: true, revisionNo: true, spec: true, product: { select: { productCode: true } } },
+  });
+  const frozenNos = await db.colourStandardRevision.findMany({
+    where: { id: { in: cards.flatMap((c) => ((c.spec ?? {}) as { colourSpec?: { standardRevisionId?: string | null }[] }).colourSpec?.flatMap((x) => (x.standardRevisionId ? [x.standardRevisionId] : [])) ?? []) } },
+    select: { id: true, revisionNo: true, standardId: true },
+  });
+  const out = [];
+  for (const card of cards) {
+    const colours = ((card.spec ?? {}) as { colourSpec?: { name?: string; standardId?: string | null; standardRevisionId?: string | null }[] }).colourSpec ?? [];
+    const behind = colours.flatMap((c) => {
+      const frozen = frozenNos.find((r) => r.id === c.standardRevisionId);
+      if (!frozen) return [];
+      const newer = approved.filter((x) => x.productId === card.productId && x.colourRevision!.standardId === frozen.standardId && x.colourRevision!.revisionNo > frozen.revisionNo).sort((a, b) => b.colourRevision!.revisionNo - a.colourRevision!.revisionNo)[0];
+      return newer ? [{ colour: c.name ?? newer.colourRevision!.standard.code, code: newer.colourRevision!.standard.code, frozenRevisionNo: frozen.revisionNo, approvedRevisionNo: newer.colourRevision!.revisionNo, approvedAt: newer.recordedAt }] : [];
+    });
+    if (behind.length) out.push({ productId: card.productId, productCode: card.product.productCode, cardRevisionNo: card.revisionNo, behind });
+  }
+  return out;
+}

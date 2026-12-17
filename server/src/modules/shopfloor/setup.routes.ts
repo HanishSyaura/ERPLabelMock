@@ -10,7 +10,7 @@ import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
-import { answerChecks, answersSchema, type AnsweredCheck } from "../qc/checks";
+import { answerChecks, answersSchema, jobCardSpec, withCardTargets, type AnsweredCheck } from "../qc/checks";
 import type { TemplateItem } from "../qc/masters.routes";
 import { idempotent, loadRunningSession, type Actor } from "./session.service";
 
@@ -58,7 +58,7 @@ export function setupRoutes(deps: Deps) {
       db.setupRecord.findFirst({ where: { sessionId: { not: id }, machineId: s.machineId, ok: true, woProcess: { processId: s.woProcess.processId }, workOrder: { pjo: { bomId: s.workOrder.pjo.bomId } } }, orderBy: { id: "desc" }, include }),
     ]);
     const names = await userNames(db, [last?.recordedById, before?.recordedById]);
-    res.json(ok({ template: t && t.status === "ACTIVE" ? { id: t.id, name: t.name, items: t.items } : null, last: last ? view(last, names) : null, before: before ? view(before, names) : null }));
+    res.json(ok({ template: t && t.status === "ACTIVE" ? { id: t.id, name: t.name, items: withCardTargets(t.items as unknown as TemplateItem[], await jobCardSpec(db, s.workOrderId)) } : null, last: last ? view(last, names) : null, before: before ? view(before, names) : null }));
   });
 
   r.post("/sessions/:id/setup", requirePermission("shopfloor.output.record"), async (req, res) => {
@@ -70,7 +70,7 @@ export function setupRoutes(deps: Deps) {
       const process = await tx.process.findUniqueOrThrow({ where: { id: step.processId }, include: { setupTemplate: true } });
       const t = process.setupTemplate;
       if (!t || t.status !== "ACTIVE") throw errors.rule("NO_SETUP_SHEET", `${process.name} has no set-up sheet. Choose one under Master Data › Process.`);
-      const checks = answerChecks(t.items as unknown as TemplateItem[], input.results);
+      const checks = answerChecks(withCardTargets(t.items as unknown as TemplateItem[], await jobCardSpec(tx, wo.id)), input.results);
       const allOk = checks.every((c) => c.pass !== false);
       const row = await tx.setupRecord.create({ data: { sessionId: session.id, workOrderId: wo.id, woProcessId: step.id, machineId: machine.id, templateId: t.id, checks: checks as unknown as Prisma.InputJsonValue, ok: allOk, remarks: input.remarks, recordedAt: deps.now(), recordedById: a.user.id } });
       await recordAudit(tx, a.ctx, { module: "shopfloor", action: "SETUP_RECORDED", entityType: "work_order", entityId: wo.id, recordRef: `${wo.woNo} · ${machine.code}`, next: { process: process.name, ok: allOk, outside: checks.filter((c) => c.pass === false).map((c) => c.label) }, remarks: input.remarks });

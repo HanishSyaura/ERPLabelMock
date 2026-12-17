@@ -1778,19 +1778,21 @@ enum InspectionTemplateType {
 /// required). Inspections copy them at Check In, so edits never change
 /// past inspections.
 model InspectionTemplate {
-  id             String                 @id @default(uuid()) @db.Char(36)
-  code           String                 @unique @db.VarChar(20)
-  name           String                 @db.VarChar(80)
-  type           InspectionTemplateType
+  id              String                 @id @default(uuid()) @db.Char(36)
+  code            String                 @unique @db.VarChar(20)
+  name            String                 @db.VarChar(80)
+  type            InspectionTemplateType
   /// IQC: default template for parts of this category.
-  partCategoryId String?                @map("part_category_id") @db.Char(36)
-  items          Json
-  status         RecordStatus           @default(ACTIVE)
-  createdAt      DateTime               @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime               @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById    String?                @map("created_by") @db.Char(36)
-  updatedById    String?                @map("updated_by") @db.Char(36)
-  partCategory   PartCategory?          @relation(fields: [partCategoryId], references: [id], onDelete: Restrict)
+  partCategoryId  String?                @map("part_category_id") @db.Char(36)
+  items           Json
+  /// IQC / OQC accept number: the lot still passes with up to this reject qty (null = any reject fails).
+  acceptRejectQty Decimal?               @map("accept_reject_qty") @db.Decimal(18, 4)
+  status          RecordStatus           @default(ACTIVE)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById     String?                @map("created_by") @db.Char(36)
+  updatedById     String?                @map("updated_by") @db.Char(36)
+  partCategory    PartCategory?          @relation(fields: [partCategoryId], references: [id], onDelete: Restrict)
 
   inspections        QcInspection[]
   processInspections ProcessInspection[]
@@ -1845,6 +1847,8 @@ model QcInspection {
   uom              String              @db.VarChar(10)
   /// Null = 100 percent inspection.
   sampleSize       Decimal?            @map("sample_size") @db.Decimal(18, 4)
+  /// Accept number copied from the template at Check In (null = any reject fails).
+  acceptRejectQty  Decimal?            @map("accept_reject_qty") @db.Decimal(18, 4)
   goodQty          Decimal?            @map("good_qty") @db.Decimal(18, 4)
   rejectQty        Decimal?            @map("reject_qty") @db.Decimal(18, 4)
   result           QcResult?

@@ -73,7 +73,7 @@ async function jobOrders(db: Db, f: Range, now: Date): Promise<Report> {
     include: { processes: { orderBy: { seq: "asc" } }, pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, product: { select: { customerName: true } }, bom: { select: { fatherCode: true } } } } },
   });
   return {
-    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Parent Code"), col("customer", "Customer"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
+    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Parent Code"), col("customer", "Customer"), col("customerRef", "Customer ref"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
     rows: rows.map((w) => {
       const finished = D(w.processes.at(-1)?.goodQty);
       const required = w.pjo.requiredDate ? dateColumnKey(w.pjo.requiredDate) : null;
@@ -82,7 +82,9 @@ async function jobOrders(db: Db, f: Range, now: Date): Promise<Report> {
         woNo: w.woNo,
         pjoNo: w.pjo.pjoNo,
         fatherCode: w.pjo.bom.fatherCode,
-        customer: w.pjo.product?.customerName ?? w.pjo.customerRef,
+        // The customer ref. is the customer's PO or reference, never their name.
+        customer: w.pjo.product?.customerName ?? null,
+        customerRef: w.pjo.customerRef,
         ordered: q(w.quantity),
         finished: q(finished),
         reject: q(w.processes.reduce((t, p) => t.plus(p.rejectQty), ZERO)),
@@ -101,6 +103,33 @@ const clip = (s: { start: Date; end: Date }, r: { start: Date; end: Date }): Spa
   const start = s.start > r.start ? s.start : r.start;
   const end = s.end < r.end ? s.end : r.end;
   return start < end ? [{ start, end }] : [];
+};
+
+/** Spans joined where they overlap or touch. */
+export function unionSpans(spans: Span[]): Span[] {
+  const sorted = [...spans].sort((a, b) => a.start.getTime() - b.start.getTime());
+  const out: Span[] = [];
+  for (const s of sorted) {
+    const last = out.at(-1);
+    if (last && s.start <= last.end) {
+      if (s.end > last.end) last.end = s.end;
+    } else out.push({ start: s.start, end: s.end });
+  }
+  return out;
+}
+
+/**
+ * A machine's planned time: the working hours of the Shift Calendar plus the
+ * overtime it really worked (running counts overtime, so availability and
+ * utilisation never pass 100%). Without shifts: the whole period.
+ */
+const plannedFor = (working: Span[] | null, run: Span[], r: { start: Date; end: Date }) => (working ? spanMinutes(unionSpans([...working, ...run])) : spanMinutes([r]));
+
+/** Sessions still open after a day: their whole time counts as running, which is rarely true. */
+const LONG_OPEN_MS = 24 * 60 * 60_000;
+const longOpen = (sessions: { machineId: string; checkInAt: Date; checkOutAt: Date | null }[], machineId: string, now: Date) => {
+  const old = sessions.filter((s) => s.machineId === machineId && !s.checkOutAt && now.getTime() - s.checkInAt.getTime() > LONG_OPEN_MS).sort((a, b) => a.checkInAt.getTime() - b.checkInAt.getTime())[0];
+  return old ? `session open since ${dayKey(old.checkInAt)}` : null;
 };
 
 /** Breakdowns and recorded stops, by machine and reason. */
@@ -140,10 +169,10 @@ async function machines(db: Db, f: Range, now: Date): Promise<Report> {
     db.shift.count({ where: { status: "ACTIVE" } }),
   ]);
   const worked = await workedTime(db, now, new Date(Math.min(r.start.getTime(), ...sessions.map((s) => s.checkInAt.getTime()))));
-  const periodMinutes = spanMinutes(hasShifts ? workingSpans(worked.windows, r.start, r.end) : [r]);
+  const working = hasShifts ? workingSpans(worked.windows, r.start, r.end) : null;
   const hours = (m: number) => Number((m / 60).toFixed(2));
   return {
-    columns: [col("machine", "Machine"), col("name", "Name"), col("checkedIn", "Checked in (h)", "hours"), col("stopped", "Stops (h)", "hours"), col("running", "Running (h)", "hours"), col("utilisation", "Utilisation %", "pct"), col("breakdowns", "Breakdowns", "count"), col("mtbf", "MTBF (h)", "hours"), col("mttr", "MTTR (h)", "hours")],
+    columns: [col("machine", "Machine"), col("name", "Name"), col("checkedIn", "Checked in (h)", "hours"), col("stopped", "Stops (h)", "hours"), col("running", "Running (h)", "hours"), col("utilisation", "Utilisation %", "pct"), col("breakdowns", "Breakdowns", "count"), col("mtbf", "MTBF (h)", "hours"), col("mttr", "MTTR (h)", "hours"), col("check", "Check")],
     rows: list.map((m) => {
       const spans = sessions.filter((s) => s.machineId === m.id).flatMap((s) => worked.of(s).flatMap((x) => clip(x, r)));
       const run = cutSpans(spans, stops.filter((s) => s.machineId === m.id).map((s) => ({ start: s.startedAt, end: s.endedAt ?? now })));
@@ -153,9 +182,10 @@ async function machines(db: Db, f: Range, now: Date): Promise<Report> {
       const repair = repaired.reduce((t, b) => t + (b.resolvedAt!.getTime() - b.reportedAt.getTime()) / 60_000, 0);
       const checkedIn = spanMinutes(spans);
       const running = spanMinutes(run);
-      return { machine: m.code, name: m.name, checkedIn: hours(checkedIn), stopped: hours(checkedIn - running), running: hours(running), utilisation: periodMinutes ? Number(((running / periodMinutes) * 100).toFixed(1)) : null, breakdowns: started, mtbf: started && running ? hours(running / started) : null, mttr: repaired.length ? hours(repair / repaired.length) : null };
+      const periodMinutes = plannedFor(working, run, r);
+      return { machine: m.code, name: m.name, checkedIn: hours(checkedIn), stopped: hours(checkedIn - running), running: hours(running), utilisation: periodMinutes ? Number(((running / periodMinutes) * 100).toFixed(1)) : null, breakdowns: started, mtbf: started && running ? hours(running / started) : null, mttr: repaired.length ? hours(repair / repaired.length) : null, check: longOpen(sessions, m.id, now) };
     }),
-    note: `Running = checked in, without breaks, breakdowns, time outside the shifts and recorded stops. Utilisation = running ÷ ${hasShifts ? "working hours of the Shift Calendar" : "calendar hours (no shifts set up)"}. MTBF = running hours ÷ breakdowns reported in the period; MTTR = average time from report to release. Empty = no breakdown to calculate from.`,
+    note: `Running = checked in, without breaks, breakdowns, time outside the shifts and recorded stops. Utilisation = running ÷ ${hasShifts ? "working hours of the Shift Calendar plus the overtime the machine worked" : "calendar hours (no shifts set up)"}. Check = a session still open after a day: its whole time counts as running until it is checked out. MTBF = running hours ÷ breakdowns reported in the period; MTTR = average time from report to release. Empty = no breakdown to calculate from.`,
   };
 }
 
@@ -175,7 +205,7 @@ async function oee(db: Db, f: Range, now: Date): Promise<Report> {
     db.machineProcessRate.findMany(),
   ]);
   const worked = await workedTime(db, now, new Date(Math.min(r.start.getTime(), ...sessions.map((s) => s.checkInAt.getTime()))));
-  const planned = spanMinutes(hasShifts ? workingSpans(worked.windows, r.start, r.end) : [r]);
+  const working = hasShifts ? workingSpans(worked.windows, r.start, r.end) : null;
   const specs = outputs.map((o) => o.session.workOrder.pjo.masterCardRevision?.spec as CardSpec | null | undefined);
   const dies = new Map((await db.dieCut.findMany({ where: { id: { in: [...new Set(specs.flatMap((s) => (s?.dieCutId ? [s.dieCutId] : [])))] } } })).map((d) => [d.id, d]));
   const webMm = (s: CardSpec | null | undefined) => {
@@ -185,10 +215,12 @@ async function oee(db: Db, f: Range, now: Date): Promise<Report> {
   };
   const share = (a: number, b: number) => (b > 0 ? Number(((a / b) * 100).toFixed(1)) : null);
   return {
-    columns: [col("machine", "Machine"), col("name", "Name"), col("planned", "Planned (h)", "hours"), col("running", "Running (h)", "hours"), col("ideal", "Ideal time (h)", "hours"), col("availability", "Availability %", "pct"), col("performance", "Performance %", "pct"), col("quality", "Quality %", "pct"), col("oee", "OEE %", "pct"), col("missing", "Missing")],
+    columns: [col("machine", "Machine"), col("name", "Name"), col("planned", "Planned (h)", "hours"), col("running", "Running (h)", "hours"), col("ideal", "Ideal time (h)", "hours"), col("availability", "Availability %", "pct"), col("performance", "Performance %", "pct"), col("quality", "Quality %", "pct"), col("oee", "OEE %", "pct"), col("missing", "Missing"), col("check", "Check")],
     rows: list.map((m) => {
       const spans = sessions.filter((s) => s.machineId === m.id).flatMap((s) => worked.of(s).flatMap((x) => clip(x, r)));
-      const running = spanMinutes(cutSpans(spans, stops.filter((s) => s.machineId === m.id).map((s) => ({ start: s.startedAt, end: s.endedAt ?? now }))));
+      const run = cutSpans(spans, stops.filter((s) => s.machineId === m.id).map((s) => ({ start: s.startedAt, end: s.endedAt ?? now })));
+      const running = spanMinutes(run);
+      const planned = plannedFor(working, run, r);
       let ideal = 0;
       let idealGood = 0;
       const missing = new Set<string>();
@@ -216,9 +248,10 @@ async function oee(db: Db, f: Range, now: Date): Promise<Report> {
         // availability x performance x quality = ideal time of good output / planned time
         oee: running === 0 ? 0 : known && planned > 0 ? share(idealGood, planned) : null,
         missing: [...missing].sort().join(", ") || null,
+        check: longOpen(sessions, m.id, now),
       };
     }),
-    note: `Availability = running ÷ ${hasShifts ? "working hours of the Shift Calendar" : "calendar hours (no shifts set up)"}; a machine without work counts as not available. Running = checked in, without breaks, breakdowns and recorded stops; set-up time counts as running. Performance = ideal time of good + reject at the rated speed ÷ running. Quality = good ÷ (good + reject). Empty = a machine speed or a conversion is missing. Output counts in the period it was recorded. Above 100% means the rated speed is set too low.`,
+    note: `Availability = running ÷ ${hasShifts ? "working hours of the Shift Calendar plus the overtime the machine worked" : "calendar hours (no shifts set up)"}; Check = a session still open after a day, counted as running until it is checked out; a machine without work counts as not available. Running = checked in, without breaks, breakdowns and recorded stops; set-up time counts as running. Performance = ideal time of good + reject at the rated speed ÷ running. Quality = good ÷ (good + reject). Empty = a machine speed or a conversion is missing. Output counts in the period it was recorded. Above 100% means the rated speed is set too low.`,
   };
 }
 

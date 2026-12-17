@@ -117,6 +117,7 @@ interface JobTrace {
   uom: string;
   pjo: { id: string; pjoNo: string };
   customer: string | null;
+  customerRef: string | null;
   fatherCode: string;
   labelDescription: string;
   artworkRevision: number;
@@ -223,7 +224,7 @@ function JobCard({ job: j }: { job: JobTrace }) {
     >
       <p className="mb-4 text-sm">
         {formatQty(j.quantity)} {j.uom} of {j.fatherCode}, {j.labelDescription}
-        <Small>{[j.pjo.pjoNo, j.customer, `artwork Rev ${j.artworkRevision}`, j.masterCardRevision && `Master Card Rev ${j.masterCardRevision}`].filter(Boolean).join(", ")}</Small>
+        <Small>{[j.pjo.pjoNo, j.customer, j.customerRef && `ref. ${j.customerRef}`, `artwork Rev ${j.artworkRevision}`, j.masterCardRevision && `Master Card Rev ${j.masterCardRevision}`].filter(Boolean).join(", ")}</Small>
       </p>
       <div className="grid gap-6 lg:grid-cols-2">
         <Part title="Material">

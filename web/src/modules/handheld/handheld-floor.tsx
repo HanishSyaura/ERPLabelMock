@@ -32,7 +32,7 @@ const OkTiles = ({ label, value, onChange }: { label: string; value?: boolean; o
 
 /* ---------- First article / in-process inspection ---------- */
 export function InspectForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[], ok: boolean) => void }) {
-  const templates = useInspectionTemplates({ type: "IPQC", status: "ACTIVE" });
+  const templates = useInspectionTemplates({ type: "IPQC", status: "ACTIVE", workOrderId: session.workOrder.id });
   const firstArticle = session.firstArticle.required && !session.firstArticle.passed;
   const [kind, setKind] = useState<"FIRST_ARTICLE" | "IN_PROCESS">(firstArticle ? "FIRST_ARTICLE" : "IN_PROCESS");
   const [templateId, setTemplateId] = useState("");
@@ -78,7 +78,7 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
         {items.map((c, i) => {
           const a = answers[i] ?? {};
           const set = (patch: Answer) => setAnswers((all) => ({ ...all, [i]: { ...all[i], ...patch } }));
-          const limits = [c.min != null ? `min ${c.min}` : null, c.max != null ? `max ${c.max}` : null].filter(Boolean).join(", ");
+          const limits = [c.cardField && c.target ? `target ${c.target}` : null, c.min != null ? `min ${c.min}` : null, c.max != null ? `max ${c.max}` : null].filter(Boolean).join(", ");
           return (
             <li key={i} className="rounded-md edge bg-surface p-3">
               <p className="text-lg font-semibold">

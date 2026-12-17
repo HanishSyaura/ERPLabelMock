@@ -7,7 +7,7 @@ import { Button, Spinner } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { MOVEMENT_LABEL, MOVEMENT_PATH, MOVEMENT_PERMISSION, type MovementType, type MrsDetail, type MrsLineView, type MrsRow } from "@/modules/planning/ops-api";
+import { lotNote, MOVEMENT_LABEL, MOVEMENT_PATH, MOVEMENT_PERMISSION, useLineLots, type MovementType, type MrsDetail, type MrsLineView, type MrsRow } from "@/modules/planning/ops-api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput, TxButton, TxError, useTransaction } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
 import { ScanBox } from "./scan-box";
@@ -158,8 +158,10 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
   const [reason, setReason] = useState("");
   const [step, setStep] = useState("");
   const [remarks, setRemarks] = useState("");
-  const [done, setDone] = useState<{ txnNo: string; line: MrsLineView; replayed: boolean } | null>(null);
+  const [done, setDone] = useState<{ txnNo: string; line: MrsLineView; replayed: boolean; warnings?: string[] } | null>(null);
   const tx = useTransaction();
+  const issuing = type === "ISSUE" || type === "ADDITIONAL_ISSUE";
+  const lots = useLineLots(issuing ? lineId : null);
   if (mrs.isPending) return <Centered><Spinner className="size-8" /></Centered>;
   if (mrs.error) return <ErrorPanel message={(mrs.error as Error).message} onRetry={() => void mrs.refetch()} />;
   const line = mrs.data.lines.find((l) => l.id === lineId);
@@ -172,6 +174,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
         <ResultPanel
           ok
           title={`${MOVEMENT_LABEL[type]} saved`}
+          notice={done.warnings?.length ? { tone: "warning", text: done.warnings.join(" ") } : undefined}
           lines={[`${done.txnNo}${done.replayed ? " (already saved earlier)" : ""}`, `${qty} ${line.uom} ${line.materialCode}`, `Out on line now: ${done.line.onHand} ${line.uom}`, ...(type === "ISSUE" ? [`Still to issue: ${done.line.remainingToIssue}`] : [])]}
           onDone={() => onDone("new")}
         />
@@ -184,7 +187,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
   }
 
   const submit = () =>
-    void tx.run<{ txnNo: string; line: MrsLineView; replayed: boolean }>(
+    void tx.run<{ txnNo: string; line: MrsLineView; replayed: boolean; warnings?: string[] }>(
       `/material/lines/${lineId}/${MOVEMENT_PATH[type]}`,
       {
         qty,
@@ -208,7 +211,12 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
         <p className="text-sm text-muted">{lineLimit(type, line)}</p>
       </div>
       <QtyInput label="Quantity" value={qty} onChange={setQty} unit={line.uom} autoFocus />
-      <TextInput label="Lot / roll no. (scan or type)" value={lot} onChange={setLot} />
+      <TextInput label="Lot / roll no. (scan or type)" value={lot} onChange={setLot} list={issuing ? `lots-${lineId}` : undefined} hint={issuing ? lotNote(lot, lots.data)?.text : undefined} />
+      {issuing && (
+        <datalist id={`lots-${lineId}`}>
+          {lots.data?.lots.filter((l) => l.issuable).map((l) => <option key={l.inspectionNo} value={l.lotRef}>{`${l.qty} ${l.uom} · ${l.inspectionNo}`}</option>)}
+        </datalist>
+      )}
       {reasonCategory && (
         <fieldset>
           <legend className="mb-2 text-base font-semibold">Reason</legend>

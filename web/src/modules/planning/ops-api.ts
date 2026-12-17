@@ -174,3 +174,31 @@ export const dayLabel = (key: string) => {
   const [y, m, d] = key.split("-").map(Number) as [number, number, number];
   return new Date(y, m - 1, d).toLocaleDateString("en-MY", { weekday: "short", day: "numeric", month: "short" });
 };
+
+/** IQC lots of an MRS line's part, newest first (issuable = passed or accepted at IQC). */
+export interface IqcLot {
+  lotRef: string;
+  inspectionNo: string;
+  status: string;
+  issuable: boolean;
+  qty: string;
+  uom: string;
+  supplier: string | null;
+}
+export const useLineLots = (lineId: string | null) =>
+  useQuery({
+    queryKey: ["planning", "line-lots", lineId],
+    queryFn: () => api.get<{ requireIqc: boolean; lots: IqcLot[] }>(`/material/lines/${lineId}/lots`),
+    enabled: !!lineId,
+    staleTime: 30_000,
+  });
+
+/** What the lot typed means before it is issued (the server checks it again). */
+export function lotNote(lot: string, data: { requireIqc: boolean; lots: IqcLot[] } | undefined): { tone: "ok" | "warn" | "bad"; text: string } | null {
+  const v = lot.trim();
+  if (!data || !v) return data?.requireIqc ? { tone: "bad", text: "This part requires IQC: pick a lot that passed IQC." } : null;
+  const seen = data.lots.filter((l) => l.lotRef === v);
+  if (seen.some((l) => l.issuable)) return { tone: "ok", text: `Passed IQC (${seen.find((l) => l.issuable)!.inspectionNo})` };
+  if (seen.length) return { tone: "bad", text: `${seen[0]!.inspectionNo}: ${seen[0]!.status.toLowerCase().replace(/_/g, " ")} at IQC. It can't be issued.` };
+  return data.requireIqc ? { tone: "bad", text: "Not received at IQC. This part requires a lot that passed IQC." } : { tone: "warn", text: "Not received at IQC. Check the lot / roll no. on the label." };
+}

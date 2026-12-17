@@ -139,7 +139,8 @@ export function inkRoutes(deps: Deps) {
     const result = await db.$transaction(async (tx) => {
       const b = await lock(tx, id);
       if (!b.colourRevision) throw errors.rule("NO_COLOUR_STANDARD", "This batch has no colour standard to compare with.");
-      const [judged] = await judgeReadings(tx, [{ ...reading, standardId: b.colourRevision.standard.id }]);
+      // The batch is judged on the target it was mixed to, not a later revision.
+      const [judged] = await judgeReadings(tx, [{ ...reading, standardId: b.colourRevision.standard.id }], "readings", new Map([[b.colourRevision.standard.id, b.colourRevisionId!]]));
       await tx.colourReading.create({ data: { ...judged!.data, inkBatchId: id, readAt: deps.now(), readById: a.user.id } });
       await recordAudit(tx, a.ctx, { module: "planning", action: "INK_BATCH_READ", entityType: "ink_batch", entityId: id, recordRef: b.batchNo, next: { colour: judged!.code, deltaE: judged!.data.deltaE, pass: judged!.data.pass } });
       return { deltaE: judged!.data.deltaE, pass: judged!.data.pass };

@@ -8,6 +8,7 @@ import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
 import { code, statusSchema, text } from "../masterdata/fields";
+import { CARD_TARGET_KEYS, jobCardSpec, withCardTargets } from "./checks";
 import { LABEL_TYPES, SCAN_FIELD, labelOptionsSchema, labelTemplateIssues } from "./label-fields";
 
 /**
@@ -27,14 +28,36 @@ const templateItem = z
     max: z.number().nullable().optional(),
     unit: text(20),
     required: z.boolean().default(true),
+    /** Target from this field of the job's Master Card (see CARD_TARGETS); min / max then come from the tolerances. */
+    cardField: z.enum(CARD_TARGET_KEYS).nullable().optional(),
+    tolMinus: z.number().min(0, "Tolerance can't be negative").nullable().optional(),
+    tolPlus: z.number().min(0, "Tolerance can't be negative").nullable().optional(),
   })
   .superRefine((it, ctx) => {
     if (it.min != null && it.max != null && it.min > it.max) ctx.addIssue({ code: "custom", path: ["max"], message: "Maximum must be at least the minimum" });
+    if (it.cardField && it.kind !== "MEASURE") ctx.addIssue({ code: "custom", path: ["cardField"], message: "Only a measurement takes its target from the Master Card" });
   });
 export type TemplateItem = z.infer<typeof templateItem>;
+/** An accept number belongs to a lot inspection (IQC / OQC), never to in-process or set-up checks. */
+function acceptOnlyLots(type: string, acceptRejectQty: number | null | undefined) {
+  if (acceptRejectQty != null && type !== "IQC" && type !== "OQC") throw errors.validation([{ path: "acceptRejectQty", message: "Only IQC and OQC templates have an accept number" }]);
+}
 /** Inspections judge every measurement; a set-up sheet may just record one. */
 function needLimits(type: string, items: TemplateItem[] | undefined) {
-  const issues = type === "SETUP" ? [] : (items ?? []).flatMap((it, i) => (it.kind === "MEASURE" && it.min == null && it.max == null ? [{ path: `items.${i}.min`, message: "A measurement needs a minimum or maximum" }] : []));
+  const issues =
+    type === "SETUP"
+      ? []
+      : (items ?? []).flatMap((it, i) =>
+          it.kind !== "MEASURE"
+            ? []
+            : it.cardField
+              ? it.tolMinus == null && it.tolPlus == null
+                ? [{ path: `items.${i}.tolPlus`, message: "A Master Card target needs a tolerance (− or +)" }]
+                : []
+              : it.min == null && it.max == null
+                ? [{ path: `items.${i}.min`, message: "A measurement needs a minimum or maximum" }]
+                : [],
+        );
   if (issues.length) throw errors.validation(issues);
 }
 
@@ -55,6 +78,8 @@ const inspTemplateSchema = z.object({
   type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]),
   partCategoryId: z.uuid().nullable().optional(),
   items: z.array(templateItem).min(1, "Add at least one check").max(40),
+  /** IQC / OQC accept number: up to this reject qty the lot still passes. Empty = any reject fails. */
+  acceptRejectQty: z.number().min(0, "Can't be negative").max(1_000_000).nullable().optional(),
 });
 const labelTemplateSchema = z.object({
   code: code(20, "template code"),
@@ -142,18 +167,28 @@ export function qcMasterRoutes(deps: Deps) {
 
   // ----- Inspection templates -----------------------------------------------
   r.get("/inspection-templates", requireAnyPermission("qc.iqc.view", "qc.oqc.view", "qc.ipqc.view", "qc.template.manage", "planning.master.manage"), async (req, res) => {
-    const f = query(req, z.object({ type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
+    const f = query(
+      req,
+      z.object({
+        type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]).optional(),
+        status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
+        /** Fill Master Card targets from this Job Order's card (what the inspector is measuring against). */
+        workOrderId: z.uuid().optional(),
+      }),
+    );
     const rows = await db.inspectionTemplate.findMany({
       where: { ...(f.type ? { type: f.type } : {}), ...(f.status ? { status: f.status } : {}) },
       orderBy: [{ type: "asc" }, { code: "asc" }],
       include: { partCategory: { select: { id: true, code: true, name: true } }, _count: { select: { inspections: true, processInspections: true } } },
     });
-    res.json(ok(rows.map(({ _count, ...t }) => ({ ...t, inspectionCount: _count.inspections + _count.processInspections }))));
+    const spec = f.workOrderId ? await jobCardSpec(db, f.workOrderId) : undefined;
+    res.json(ok(rows.map(({ _count, ...t }) => ({ ...t, items: spec === undefined ? t.items : withCardTargets(t.items as unknown as TemplateItem[], spec), inspectionCount: _count.inspections + _count.processInspections }))));
   });
   r.post("/inspection-templates", requirePermission("qc.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const input = body(req, inspTemplateSchema);
     needLimits(input.type, input.items);
+    acceptOnlyLots(input.type, input.acceptRejectQty);
     if (input.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
     const row = await db.$transaction(async (tx) => {
       if (await tx.inspectionTemplate.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This template code already exists" }]);
@@ -171,8 +206,9 @@ export function qcMasterRoutes(deps: Deps) {
       const before = await tx.inspectionTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Inspection template");
       needLimits(before.type, input.items);
+      acceptOnlyLots(before.type, input.acceptRejectQty);
       if (before.type !== "IQC" && input.partCategoryId) throw errors.validation([{ path: "partCategoryId", message: "Only IQC templates are tied to a part category" }]);
-      const change = diff(before, input);
+      const change = diff({ ...before, acceptRejectQty: before.acceptRejectQty === null ? null : Number(before.acceptRejectQty) }, input);
       if (!change.changed) return before;
       const t = await tx.inspectionTemplate.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, {

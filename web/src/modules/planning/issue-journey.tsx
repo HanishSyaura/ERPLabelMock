@@ -11,7 +11,7 @@ import { api, ApiError } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import type { PartDetail } from "@/modules/master-data/api";
-import { useMrs, useMrsList } from "./ops-api";
+import { lotNote, useLineLots, useMrs, useMrsList } from "./ops-api";
 
 /**
  * Issue material, start to end:
@@ -52,8 +52,8 @@ export function IssueMaterialJourney() {
       const v = val(l.id, l.remainingToIssue);
       if (!(Number(v.qty) > 0)) continue;
       try {
-        await api.post(`/material/lines/${l.id}/issue`, { qty: v.qty, lotRef: v.lot || null, clientTxnId: newTxnId() });
-        out.push({ line: l.materialCode, ok: true, text: `${v.qty} ${l.uom}${v.lot ? ` · lot ${v.lot}` : ""}` });
+        const r = await api.post<{ warnings?: string[] }>(`/material/lines/${l.id}/issue`, { qty: v.qty, lotRef: v.lot || null, clientTxnId: newTxnId() });
+        out.push({ line: l.materialCode, ok: true, text: [`${v.qty} ${l.uom}${v.lot ? ` · lot ${v.lot}` : ""}`, ...(r.warnings ?? [])].join(" · ") });
       } catch (e) {
         out.push({ line: l.materialCode, ok: false, text: e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : String(e) });
       }
@@ -126,7 +126,7 @@ export function IssueMaterialJourney() {
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
-                        <Input value={v.lot} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, lot: e.target.value } }))} aria-label={`${l.materialCode} lot`} placeholder="Lot / roll no." />
+                        <LotInput lineId={l.id} value={v.lot} onChange={(lot) => setForm((f) => ({ ...f, [l.id]: { ...v, lot } }))} label={`${l.materialCode} lot`} />
                       </div>
                     </li>
                   );
@@ -179,5 +179,20 @@ export function IssueMaterialJourney() {
         </div>
       )}
     </>
+  );
+}
+
+/** Lot of an issue: suggests the lots that passed IQC and says what the typed one means. */
+function LotInput({ lineId, value, onChange, label }: { lineId: string; value: string; onChange: (v: string) => void; label: string }) {
+  const lots = useLineLots(lineId);
+  const note = lotNote(value, lots.data);
+  return (
+    <div className="min-w-0">
+      <Input value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} placeholder="Lot / roll no." list={`lots-${lineId}`} autoComplete="off" />
+      <datalist id={`lots-${lineId}`}>
+        {lots.data?.lots.filter((l) => l.issuable).map((l) => <option key={l.inspectionNo} value={l.lotRef}>{`${formatQty(l.qty)} ${l.uom} · ${l.inspectionNo}${l.supplier ? ` · ${l.supplier}` : ""}`}</option>)}
+      </datalist>
+      {note && <p className={note.tone === "ok" ? "mt-1 text-xs text-success" : note.tone === "warn" ? "mt-1 text-xs text-warning" : "mt-1 text-xs text-danger"}>{note.text}</p>}
+    </div>
   );
 }

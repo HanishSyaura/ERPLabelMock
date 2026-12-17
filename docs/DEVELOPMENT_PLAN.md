@@ -447,6 +447,38 @@ Decided (user, 2026-12-16):
   ("Approved sample needed before release" on the label, as before).
 - The sales order itself stays outside the system (no sales module in scope).
 
+## End-user review fixes (2026-12-17, critical items)
+
+From walking every flow as a label-plant user. Assumptions are marked; all are
+switches or values a person sets, none is shipped.
+
+- **Reports:** the Job Order report and traceability show the customer's name and
+  the customer ref. (PO) in separate columns. Utilisation / OEE availability =
+  running ÷ (shift working hours ∪ the time the machine really ran), so overtime
+  never gives more than 100%; a session open more than a day is flagged in "Check".
+- **Lookups:** text typed in a lookup but not picked is never saved silently: Enter
+  or leaving the field picks the exact match; otherwise the form refuses to save.
+- **Lots at issue (`checkIssueLot()`):** a lot IQC holds, failed, rejected or
+  returned is never issued (any part). A lot IQC never saw: refused for Require-IQC
+  parts, issued with a warning for the others. The issue forms suggest the lots that
+  passed IQC. *Assumption:* the Part Master wizard ticks Require IQC by default for
+  raw material and packaging (untick when not needed).
+- **Check In without material (`materialWarnings()`):** no MRS / lines not issued =
+  a warning on the handheld and the Check In result, never a block (material may
+  come from the line side).
+- **Checks against the Master Card (`withCardTargets()`, qc/checks.ts):** a
+  measurement may take its target from a card field (label width, height, gaps,
+  core, roll diameter, labels per roll) with − / + tolerances; limits come from the
+  card frozen on the job (IPQC, set-up sheet, copied at OQC Check In). No card value
+  = recorded without pass / fail.
+- **Accept number:** IQC / OQC templates may set an accept number (reject qty that
+  still passes), copied to the inspection at Check In. None = any reject fails, as
+  before. A reinspection after rework takes the quantity that came back.
+- **Colour targets:** colour readings of a job are judged on the revision frozen on
+  its card, ink batches on the revision they were mixed to. A released card on an
+  older colour revision than one the customer approved later shows "Master Card on
+  an old colour" (release a new card revision); nothing changes by itself.
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed

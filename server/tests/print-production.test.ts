@@ -1,6 +1,8 @@
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addDays, dayKey } from "../src/lib/day";
+import { withCardTargets } from "../src/modules/qc/checks";
+import { unionSpans } from "../src/modules/reports/reports.service";
 import { setupDb } from "./db-helpers";
 
 /** Customer approval and card colours, set-up sheets, shift handover, rolls, tool life, hours-based maintenance, OEE and ink formulas. */
@@ -301,6 +303,64 @@ describe("OEE", () => {
     expect(r).toMatchObject({ ideal: 0.5, performance: 50, quality: 75, missing: null });
     // 300 good at 800 an hour = 0.375 h of the planned time
     expect(r.oee).toBeCloseTo((0.375 / r.planned) * 100, 1);
+    expect(r.check).toBeNull();
+  });
+
+  it("never passes 100% availability and flags a session left open for days", async () => {
+    await job([print]);
+    const opened = dayKey(t.clock.now());
+    await start();
+    t.clock.advance(30 * HOUR);
+    admin = await t.login("admin"); // idle for too long
+    const r = await row();
+    expect(r.availability).toBeLessThanOrEqual(100);
+    expect(r.check).toBe(`session open since ${opened}`);
+    const m = (await admin.get("/reports/machines").expect(200)).body.data.rows.find((x: { machine: string }) => x.machine === "FX-01");
+    expect(m.utilisation).toBeLessThanOrEqual(100);
+    expect(m.check).toBe(`session open since ${opened}`);
+  });
+});
+
+describe("colour readings on a job", () => {
+  it("are judged on the target frozen on the job's card, not a later revision", async () => {
+    const cyan = await colour("CY");
+    await release(await draft({ colourSpec: [{ name: "Cyan", standardId: cyan }] })).expect(200);
+    await job([print]);
+    await admin.post(`/colour-standards/${cyan}/revisions`, { labL: 70, labA: -20, labB: -30, tolerance: 2, illuminant: "D50", observer: "2", changeNote: "Customer moved the target", expectedRevision: 1 }).expect(201);
+    const s = await start();
+    const r = (await admin.post("/qc/process-inspections", { kind: "IN_PROCESS", sessionId: s, results: [], readings: [{ standardId: cyan, labL: 55, labA: -37, labB: -50 }], clientTxnId: txn() }).expect(201)).body.data;
+    expect(r.result).toBe("PASS");
+  });
+});
+
+describe("checks against the Master Card", () => {
+  const items = [{ label: "Label width", kind: "MEASURE", cardField: "labelWidthMm", tolMinus: 0.5, tolPlus: 0.5, required: true }];
+  it("judges a measurement against the card frozen on the job, not a fixed number", async () => {
+    await admin.post("/qc/inspection-templates", { code: "FA-0", name: "No tolerance", type: "IPQC", items: [{ ...items[0], tolMinus: null, tolPlus: null }] }).expect(422);
+    const templateId = (await admin.post("/qc/inspection-templates", { code: "FA-W", name: "Width", type: "IPQC", items }).expect(201)).body.data.id;
+    await job([print]);
+    const filled = (await admin.get(`/qc/inspection-templates?type=IPQC&workOrderId=${wo}`).expect(200)).body.data[0].items[0];
+    expect(filled).toMatchObject({ min: 79.5, max: 80.5, target: "80 (Master Card label width)", unit: "mm" });
+    const s = await start();
+    const check = (value: number) => admin.post("/qc/process-inspections", { kind: "FIRST_ARTICLE", sessionId: s, templateId, results: [{ index: 0, value }], clientTxnId: txn() }).expect(201);
+    expect((await check(80.2)).body.data.result).toBe("PASS");
+    expect((await check(60)).body.data.result).toBe("FAIL");
+  });
+
+  it("keeps no limits when the card has no value", () => {
+    const [c] = withCardTargets([{ label: "Corner", kind: "MEASURE", target: null, min: null, max: null, unit: null, required: true, cardField: "cornerRadiusMm", tolPlus: 0.2 }], { labelWidthMm: 80 });
+    expect(c).toMatchObject({ min: null, max: null, target: "Master Card has no corner radius" });
+    expect(withCardTargets([{ label: "Width", kind: "MEASURE", target: null, min: null, max: null, unit: null, required: true, cardField: "labelWidthMm", tolPlus: 0.3 }], { labelWidthMm: 80 })[0]).toMatchObject({ min: null, max: 80.3 });
+  });
+});
+
+describe("unionSpans", () => {
+  it("joins overlapping and touching spans", () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 0, 1, h));
+    expect(unionSpans([{ start: at(5), end: at(7) }, { start: at(1), end: at(3) }, { start: at(3), end: at(4) }, { start: at(6), end: at(9) }])).toEqual([
+      { start: at(1), end: at(4) },
+      { start: at(5), end: at(9) },
+    ]);
   });
 });
 

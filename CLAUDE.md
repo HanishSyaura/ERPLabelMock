@@ -271,6 +271,12 @@ Run typecheck, test and build before declaring work done.
   Breakdowns store the code (`checkReasonCode()`; the six old fixed reasons are inserted by
   `db:seed` when missing, creator null); machine changes and holds take an optional
   `reasonCodeId` (`checkReasonId()`) next to the required words. Never hard-code a reason list.
+- **End-user review fixes (2026-12-17, plan "End-user review fixes"):** lot at issue only via
+  `checkIssueLot()` (held IQC lot never, unknown lot warns); Check In material warnings via
+  `materialWarnings()` (never block); measurement targets from the job's Master Card only via
+  `withCardTargets()` (`qc/checks.ts`); IQC / OQC accept number frozen on the inspection; colour
+  readings judged on the frozen revision (`judgeReadings(…, frozen)`); a lookup with unpicked
+  text never saves (`FormDialog`).
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

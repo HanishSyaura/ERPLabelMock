@@ -266,5 +266,36 @@ describe("Require IQC", () => {
     const lot = (await w.admin.post("/qc/iqc", { materialId: face.materialId, lotRef: "R-9", qty: 100 }).expect(201)).body.data.id;
     await w.admin.post(`/qc/inspections/${lot}/check-out`, { results: [] }).expect(200);
     await w.material.post(`/material/lines/${m.face}/issue`, { qty: 10, lotRef: "R-9", clientTxnId: txn() }).expect(201);
+    expect((await w.material.get(`/material/lines/${m.face}/lots`).expect(200)).body.data).toMatchObject({ requireIqc: true, lots: [{ lotRef: "R-9", issuable: true }] });
+  });
+
+  it("never issues a lot IQC holds, and warns about a lot IQC never saw", async () => {
+    const m = await newMrs();
+    const face = await t.db.mrsLine.findUniqueOrThrow({ where: { id: m.face } });
+    await w.admin.post("/qc/iqc", { materialId: face.materialId, lotRef: "R-HOLD", qty: 100 }).expect(201);
+    const held = await w.material.post(`/material/lines/${m.face}/issue`, { qty: 10, lotRef: "R-HOLD", clientTxnId: txn() }).expect(422);
+    expect(held.body).toMatchObject({ code: "LOT_NOT_RELEASED", title: expect.stringContaining("still in IQC inspection") });
+    const typo = (await w.material.post(`/material/lines/${m.face}/issue`, { qty: 10, lotRef: "XYZ-999", clientTxnId: txn() }).expect(201)).body.data;
+    expect(typo.warnings).toEqual([expect.stringContaining("never received at IQC")]);
+    expect((await w.material.post(`/material/lines/${m.face}/issue`, { qty: 10, clientTxnId: txn() }).expect(201)).body.data.warnings).toEqual([]);
+  });
+});
+
+describe("Check In without material", () => {
+  it("warns, never blocks, while the Job Order's material is not issued", async () => {
+    const scan = async () => (await w.admin.get(`/shopfloor/work-orders/by-number/${w.wo.woNo}?machineId=${w.machines.fx1}`).expect(200)).body.data.eligibility;
+    expect((await scan()).warnings).toEqual([expect.objectContaining({ code: "NO_MRS" })]);
+    const m = await newMrs();
+    expect((await scan()).warnings).toEqual([expect.objectContaining({ code: "MATERIAL_NOT_ISSUED", message: expect.stringContaining("No material has been issued") })]);
+    const lines = await t.db.mrsLine.findMany({ where: { mrsId: m.id } });
+    for (const l of lines) await w.material.post(`/material/lines/${l.id}/issue`, { qty: l.requestedQty.toString(), clientTxnId: txn() }).expect(201);
+    expect((await scan()).warnings).toEqual([]);
+    await w.material.post(`/material/lines/${lines[0]!.id}/return`, { qty: 1, clientTxnId: txn() }).expect(201);
+    expect((await scan()).warnings).toEqual([]);
+  });
+
+  it("starts anyway and says so", async () => {
+    const r = (await w.admin.post("/shopfloor/check-in", { machineId: w.machines.fx1, workOrderId: w.wo.id, clientTxnId: txn() }).expect(201)).body.data;
+    expect(r.warnings).toEqual([expect.stringContaining("No MRS")]);
   });
 });

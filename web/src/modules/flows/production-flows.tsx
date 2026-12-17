@@ -61,8 +61,16 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
             setError(null);
             // Same idempotency key on a retry, like the handheld.
             api
-              .post<{ sessionNo: string; process: string }>("/shopfloor/check-in", { machineId: d.machine.id, workOrderId: pick.id, clientTxnId: pick.txn })
-              .then((r) => (toast.success(`${pick.woNo} – ${r.process} started (${r.sessionNo}).`), onDone()), (e: Error) => setError(e.message))
+              .post<{ sessionNo: string; process: string; warnings?: string[] }>("/shopfloor/check-in", { machineId: d.machine.id, workOrderId: pick.id, clientTxnId: pick.txn })
+              .then(
+                (r) => {
+                  toast.success(`${pick.woNo} – ${r.process} started (${r.sessionNo}).`);
+                  // Started anyway; the material controller is told through the notification pane.
+                  if (r.warnings?.length) toast.error(r.warnings.join(" "));
+                  onDone();
+                },
+                (e: Error) => setError(e.message),
+              )
               .finally(() => setBusy(false));
           }}
         />
