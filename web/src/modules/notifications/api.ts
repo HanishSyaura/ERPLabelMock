@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { DownMachine } from "@/modules/planning/delivery-check";
 import type { Interruption } from "@/modules/planning/schedule-api";
@@ -18,6 +18,8 @@ export interface Notification {
   action: string;
   path: string;
   detail?: { kind: "down"; down: DownMachine } | { kind: "cut"; cut: Interruption } | { kind: "draft"; id: string };
+  /** Put away by this user (only in the ?all=1 list): until it changes (null) or the snooze ends. */
+  hidden?: { until: string | null };
 }
 
 /** One row per type, in the order of its worst item. Critical ones always keep their own row. */
@@ -32,3 +34,13 @@ export function groupByType(list: Notification[]) {
 
 /** Under "planning", so every planning or shopfloor action refreshes it. */
 export const useNotifications = () => useQuery({ queryKey: ["planning", "notifications"], queryFn: () => api.get<Notification[]>("/dashboard/notifications"), refetchInterval: 60_000 });
+
+/** Put away (hours null = until it changes) or show again; the list refreshes after. */
+export function useHideNotification() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { key: string; hours: number | null } | { show: string | null }) =>
+      "show" in v ? api.post("/dashboard/notifications/show", v.show ? { key: v.show } : {}) : api.post("/dashboard/notifications/hide", v),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["planning", "notifications"] }),
+  });
+}

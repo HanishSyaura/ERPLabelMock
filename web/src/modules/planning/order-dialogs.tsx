@@ -57,7 +57,7 @@ export function NewPjoDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const uoms = useUoms();
   const [bom, setBom] = useState<BomRow | null>(null);
-  const [form, setForm] = useState({ orderQty: "", uom: "PCS", requiredDate: "", priority: "NORMAL", customerRef: "", productRef: "", remarks: "" });
+  const [form, setForm] = useState({ orderQty: "", uom: "PCS", requiredDate: "", priority: "NORMAL", customerRef: "", productRef: "", salesOrderRef: "", customerPoRef: "", remarks: "" });
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => api.post<{ id: string; pjoNo: string }>("/planning/production-job-orders", { ...form, bomId: bom?.id, requiredDate: form.requiredDate || null }));
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -107,6 +107,8 @@ export function NewPjoDialog({ onClose }: { onClose: () => void }) {
         </Field>
         <Field label="Customer reference" hint="e.g. customer PO number" error={field("customerRef")}>{(p) => <Input {...p} value={form.customerRef} onChange={set("customerRef")} />}</Field>
         <Field label="Product reference" error={field("productRef")}>{(p) => <Input {...p} value={form.productRef} onChange={set("productRef")} />}</Field>
+        <Field label="Sales order no." hint="Keyed in from the Sales system" error={field("salesOrderRef")}>{(p) => <Input {...p} value={form.salesOrderRef} onChange={set("salesOrderRef")} />}</Field>
+        <Field label="Customer PO no." hint="Keyed in from the Sales system" error={field("customerPoRef")}>{(p) => <Input {...p} value={form.customerPoRef} onChange={set("customerPoRef")} />}</Field>
         <Field label="Remarks" className="sm:col-span-2" error={field("remarks")}>{(p) => <Textarea {...p} value={form.remarks} onChange={set("remarks")} />}</Field>
       </form>
     </Dialog>

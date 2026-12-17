@@ -72,5 +72,34 @@ describe("document templates", () => {
     const hits = (await a.get("/dashboard/find?q=PPWH").expect(200)).body.data;
     expect(hits[0]).toMatchObject({ type: "Part", label: "PPWHITE80" });
     await a.get("/dashboard/find?q=P").expect(422);
+
+    // Machines are found too, the exact code first
+    const flexo = (await a.post("/planning/processes", { code: "PRINTX", name: "Printing", sequence: 10 }).expect(201)).body.data.id;
+    const mc = (await a.post("/planning/machine-categories", { code: "FLEXOX", name: "Flexo", processIds: [flexo] }).expect(201)).body.data.id;
+    await a.post("/planning/machines", { code: "FP-011", name: "Flexo 11", categoryId: mc }).expect(201);
+    const fp1 = (await a.post("/planning/machines", { code: "FP-01", name: "Flexo 1", categoryId: mc }).expect(201)).body.data.id;
+    const found = (await a.get("/dashboard/find?q=FP-01").expect(200)).body.data;
+    expect(found[0]).toMatchObject({ type: "Machine", label: "FP-01", path: `/shopfloor/machine-output-control?tab=history&machineId=${fp1}` });
+    expect(found.map((h: { label: string }) => h.label)).toContain("FP-011");
+  });
+});
+
+describe("putting notifications away (end-user review 2026-12-17)", () => {
+  it("hides one for this user until it changes or the snooze ends; critical ones always show", async () => {
+    await t.createAdmin();
+    const a = await t.login("admin");
+    await a.post("/samples", { source: "CUSTOMER", reason: "COLOUR_MATCHING", sampleType: "COLOUR_PROOF", description: "Red", customerName: "ACME", quantity: 20, uom: "PCS" }).expect(201);
+    const list = (await a.get("/dashboard/notifications").expect(200)).body.data as { key: string; type: string; severity: string }[];
+    const n = list.find((x) => x.type === "Sample request")!;
+    await a.post("/dashboard/notifications/hide", { key: n.key }).expect(200);
+    expect(((await a.get("/dashboard/notifications").expect(200)).body.data as { key: string }[]).some((x) => x.key === n.key)).toBe(false);
+    const withHidden = (await a.get("/dashboard/notifications?all=1").expect(200)).body.data as { key: string; hidden?: { until: string | null } }[];
+    expect(withHidden.find((x) => x.key === n.key)?.hidden).toEqual({ until: null });
+    await a.post("/dashboard/notifications/show", {}).expect(200);
+    await a.post("/dashboard/notifications/hide", { key: n.key, hours: 4 }).expect(200);
+    expect(((await a.get("/dashboard/notifications").expect(200)).body.data as { key: string }[]).some((x) => x.key === n.key)).toBe(false);
+    t.clock.advance(5 * 3_600_000);
+    const b = await t.login("admin");
+    expect(((await b.get("/dashboard/notifications").expect(200)).body.data as { key: string }[]).some((x) => x.key === n.key)).toBe(true);
   });
 });

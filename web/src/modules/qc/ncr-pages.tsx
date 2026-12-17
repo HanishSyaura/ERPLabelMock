@@ -1,8 +1,10 @@
+import { PhotoEvidence } from "./photos";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, type Column } from "@/components/common";
+import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
+import { DeviationsTab } from "./deviations";
 import { FormDialog, JobOrderField, useUrlFilters, type Picked } from "@/components/forms";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Field, Input, Select, Textarea } from "@/components/ui";
@@ -59,8 +61,9 @@ export function NcrListPage() {
   const navigate = useNavigate();
   const { get, set, page } = useUrlFilters();
   const [adding, setAdding] = useState(false);
+  const tab = get("tab") === "deviations" ? "deviations" : "ncr";
   const p = { page, q: get("q"), status: get("status"), source: get("source") };
-  const list = useQuery({ queryKey: ["qc", "ncrs", p], queryFn: () => api.list<Ncr>(`/qc/ncrs${qs(p)}`), placeholderData: (prev) => prev });
+  const list = useQuery({ queryKey: ["qc", "ncrs", p], queryFn: () => api.list<Ncr>(`/qc/ncrs${qs(p)}`), placeholderData: (prev) => prev, enabled: tab === "ncr" });
   const columns: Column<Ncr>[] = [
     { key: "no", header: "NCR", cell: (n) => <span className="font-medium whitespace-nowrap">{n.ncrNo}</span> },
     {
@@ -90,9 +93,10 @@ export function NcrListPage() {
     <>
       <PageHeader
         title="NCR / CAPA"
-        description="What went wrong, why, and what is done about it. An NCR doesn't release or reject a lot; that stays on its inspection."
+        description="What went wrong, why, and what is done about it; deviations and customer concessions QC approved. Neither releases or rejects a lot; that stays on its inspection."
         crumbs={[{ label: "QC" }, { label: "NCR / CAPA" }]}
         actions={
+          tab === "ncr" &&
           can("qc.ncr.manage") && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
               New NCR
@@ -100,7 +104,8 @@ export function NcrListPage() {
           )
         }
       />
-      <DataTable
+      <Tabs value={tab} onChange={(t) => set({ tab: t === "ncr" ? "" : t, page: "", q: "", status: "", open: "" })} tabs={[{ id: "ncr", label: "NCR / CAPA" }, { id: "deviations", label: "Deviations" }]} />
+      {tab === "deviations" ? <DeviationsTab /> : <DataTable
         columns={columns}
         rows={list.data?.data}
         rowKey={(n) => n.id}
@@ -133,7 +138,7 @@ export function NcrListPage() {
           </>
         }
         empty={<p className="px-4 py-12 text-center text-sm text-muted">No non-conformance reports found.</p>}
-      />
+      />}
       {adding && <NcrDialog onClose={() => setAdding(false)} onDone={(id) => navigate(`/qc/ncr/${id}`)} />}
     </>
   );
@@ -364,6 +369,9 @@ export function NcrDetailPage() {
             <p className="text-sm text-muted">No action yet. At least one is needed to close the NCR.</p>
           )}
         </Card>
+      </div>
+      <div className="mt-4">
+        <PhotoEvidence target={{ ncrId: n.id }} />
       </div>
       {dialog?.kind === "edit" && <NcrDialog ncr={n} onClose={close} />}
       {dialog?.kind === "action" && <ActionDialog ncr={n} onClose={close} />}

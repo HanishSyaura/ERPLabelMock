@@ -189,7 +189,7 @@ export function InspectionTemplatePage() {
   const columns: Column<InspectionTemplate>[] = [
     { key: "code", header: "Code", cell: (t) => <span className="font-medium">{t.code}</span> },
     { key: "name", header: "Template", cell: (t) => t.name },
-    { key: "type", header: "Type", cell: (t) => <Badge tone={t.type === "IQC" ? "info" : "primary"}>{t.type === "SETUP" ? "Set-up" : t.type}</Badge> },
+    { key: "type", header: "Type", cell: (t) => <Badge tone={t.type === "IQC" ? "info" : "primary"}>{t.type === "SETUP" ? "Set-up" : t.type === "PARAMETERS" ? "Parameters" : t.type}</Badge> },
     { key: "for", header: "Default for", hideOnMobile: true, cell: (t) => (t.type === "IQC" ? (t.partCategory?.name ?? "—") : t.type === "OQC" ? "All OQC" : "—") },
     { key: "items", header: "Checks", cell: (t) => <span className="tabular-nums">{t.items.length}</span> },
     { key: "used", header: "Inspections", hideOnMobile: true, cell: (t) => <span className="tabular-nums">{t.inspectionCount}</span> },
@@ -281,6 +281,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
                 <option value="OQC">OQC – finished labels</option>
                 <option value="IPQC">IPQC – first article and in-process</option>
                 <option value="SETUP">Set-up sheet – machine settings</option>
+                <option value="PARAMETERS">Process parameters – recorded while running</option>
               </Select>
             )}
           </Field>
@@ -306,7 +307,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
         </div>
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Checks</legend>
-          {form.type === "SETUP" && <p className="mb-2 text-sm text-muted">Use a measurement for a setting such as speed or tension. Without a min or max it is only recorded. Choose the sheet on the process it belongs to.</p>}
+          {(form.type === "SETUP" || form.type === "PARAMETERS") && <p className="mb-2 text-sm text-muted">Use a measurement for a setting such as speed or tension. Without a min or max it is only recorded. Choose the sheet on the process it belongs to.</p>}
           {field("items") && <p className="mb-2 text-sm text-danger">{field("items")}</p>}
           <ul className="space-y-3">
             {items.map((it, i) => (

@@ -1,3 +1,4 @@
+import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ChevronRight, Hand, MoveRight, Play, Unlock } from "lucide-react";
 import { useState } from "react";
@@ -38,6 +39,7 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
   const [templateId, setTemplateId] = useState("");
   const [answers, setAnswers] = useState<Record<number, Answer>>({});
   const [remarks, setRemarks] = useState("");
+  const [photos, setPhotos] = useState<File[]>([]);
   const tx = useTransaction();
   const list = templates.data ?? [];
   const template = list.find((t) => t.id === templateId) ?? (list.length === 1 ? list[0] : undefined);
@@ -46,9 +48,13 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
     tx.run(
       "/qc/process-inspections",
       { kind, sessionId: session.sessionId, templateId: template?.id ?? null, results: items.map((_, index) => ({ index, pass: answers[index]?.pass ?? null, value: toNumber(answers[index]?.value), note: "" })), readings: [], remarks },
-      (r: { inspNo: string; result: string }) => {
+      async (r: { id: string; inspNo: string; result: string }) => {
         const ok = r.result === "PASS";
-        onDone(`${r.inspNo} ${ok ? "passed" : "failed"}`, ok ? (kind === "FIRST_ARTICLE" ? ["Good output can be recorded now."] : []) : ["Tell your supervisor. Good output waits for a passed first article."], ok);
+        const photoNote = await attachPhotos({ processInspectionId: r.id }, photos).then(
+          () => (photos.length ? [`${photos.length} photo${photos.length === 1 ? "" : "s"} saved.`] : []),
+          () => ["The inspection is saved, but the photos were not. Add them on the In-Process Inspection page."],
+        );
+        onDone(`${r.inspNo} ${ok ? "passed" : "failed"}`, [...(ok ? (kind === "FIRST_ARTICLE" ? ["Good output can be recorded now."] : []) : ["Tell your supervisor. Good output waits for a passed first article."]), ...photoNote], ok);
       },
     );
   return (
@@ -99,6 +105,7 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
         })}
       </ol>
       <TextInput label="Note" value={remarks} onChange={setRemarks} />
+      <PhotoPicker files={photos} onChange={setPhotos} large />
       <p className="text-sm text-muted">Colour readings are recorded on the In-Process Inspection page.</p>
       <TxButton tx={tx} size="xl" variant="primary" className="w-full" onClick={save}>
         Save result

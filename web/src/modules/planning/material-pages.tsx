@@ -77,7 +77,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
   const reasonCategory = REASON_OF[type];
   const reasons = useQuery({ queryKey: ["planning", "reasons", reasonCategory, "ACTIVE"], queryFn: () => api.get<{ id: string; code: string; description: string }[]>(`/material/reasons${qs({ category: reasonCategory, status: "ACTIVE" })}`), enabled: !!reasonCategory });
   const machines = useMachines();
-  const [form, setForm] = useState({ qty: "", lotRef: "", reasonCodeId: "", machineId: "", woProcessId: "", remarks: "" });
+  const [form, setForm] = useState({ qty: "", lotRef: "", wmsRef: "", reasonCodeId: "", machineId: "", woProcessId: "", remarks: "" });
   const [clientTxnId] = useState(newTxnId);
   const { field, handle } = useFormError();
   const line = mrs.data?.lines.find((l) => l.id === lineId) ?? null;
@@ -87,6 +87,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
       clientTxnId,
       qty: form.qty,
       lotRef: form.lotRef || null,
+      wmsRef: form.wmsRef || null,
       reasonCodeId: form.reasonCodeId || null,
       machineId: form.machineId || null,
       woProcessId: form.woProcessId || null,
@@ -221,6 +222,9 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
                 <Field label="Lot / roll reference" hint="Scan or type the lot or roll number" error={field("lotRef")}>
                   {(p) => <Input {...p} value={form.lotRef} onChange={set("lotRef")} />}
                 </Field>
+                <Field label="WMS document no." hint="Keyed in from the WMS (pick list, issue or return note)" error={field("wmsRef")}>
+                  {(p) => <Input {...p} value={form.wmsRef} onChange={set("wmsRef")} />}
+                </Field>
                 {reasonCategory && (
                   <Field label="Reason" required error={field("reasonCodeId")} className="sm:col-span-2">
                     {(p) =>
@@ -290,7 +294,8 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [wo, setWo] = useState<WoRow | null>(null);
-  const jobs = useQuery({ queryKey: ["planning", "wos", "mrs-pick", q], queryFn: () => api.list<WoRow>(`/planning/work-orders${qs({ q, pageSize: 8 })}`) });
+  // Only Job Orders that can still take material (completed, cancelled and held ones are left out).
+  const jobs = useQuery({ queryKey: ["planning", "wos", "mrs-pick", q], queryFn: () => api.list<WoRow>(`/planning/work-orders${qs({ q, pageSize: 8, status: "PLANNED,RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED" })}`) });
   const template = useQuery({ queryKey: ["planning", "mrs-template", wo?.id], queryFn: () => api.get<MrsTemplate>(`/material/work-orders/${wo!.id}/mrs-template`), enabled: !!wo, gcTime: 0 });
   const [qty, setQty] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState("");
@@ -879,6 +884,7 @@ export function MaterialMovementPage() {
     },
     { key: "qty", header: "Qty", className: "text-right", cell: (t) => <span className="tabular-nums whitespace-nowrap">{formatQty(t.qty)} {t.uom}</span> },
     { key: "lot", header: "Lot / roll", hideOnMobile: true, cell: (t) => t.lotRef ?? "—" },
+    { key: "wms", header: "WMS doc.", hideOnMobile: true, cell: (t) => t.wmsRef ?? "—" },
     ...(type !== "RETURN"
       ? [
           {

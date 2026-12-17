@@ -3,8 +3,11 @@ import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { hasPermission, type AuthUser } from "../../middleware/context";
 import { cardsBehindApprovedColours } from "../bom/approval.service";
 import { deliveryCheck } from "../planning/delivery.service";
+import { unaccountedWarnings } from "../planning/reconciliation";
 import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
 import { planHours } from "../shopfloor/running-hours";
+import { parametersOutside } from "../shopfloor/setup.routes";
+import { heldLotsInProduction } from "../qc/hold-propagation";
 import { SEVERITY_RANK, type Alert } from "./dashboard.routes";
 
 /**
@@ -81,6 +84,18 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
         add({ key: `pjo-missing-${o.id}`, area: "ORDERS", severity: "medium", type: "Quantity without a Job Order", record: o.pjoNo, reason: `${Number(o.missing).toLocaleString("en-US")} ${o.uom}${o.released ? "" : ", order not released"}${o.requiredDate ? `, required ${o.requiredDate}` : ""}. The schedule can't see it.`, role: "Production Planner", action: o.released ? "Create the Job Order" : "Release the order", path: `/planning/production-job-order/${o.id}` });
   }
   const today = dateColumn(dayKey(deps.now()));
+  if (can("planning.jo.view") || can("shopfloor.output.view"))
+    for (const u of await unaccountedWarnings(db))
+      out.push({ key: `unacc-${u.workOrderId}-${u.seq}-${u.unaccounted}`, area: "ORDERS", severity: "medium", type: "Quantity not accounted for", record: u.woNo, reason: `${u.process}: ${u.unaccounted} ${u.uom} (${u.unaccountedPct}%) of its input is neither good nor reject.`, at: null, role: "Production Supervisor", action: "Find it or correct the output", path: `/planning/job-order/${u.workOrderId}?tab=reconciliation` });
+  if (can("shopfloor.output.view"))
+    for (const p of await parametersOutside(db))
+      out.push({ key: `param-${p.id}`, area: "MACHINES", severity: "high", type: "Parameter outside limit", record: `${p.workOrder.woNo} · ${p.machine}`, reason: `${p.process}: ${p.outside.join(", ")}.`, at: p.recordedAt, role: "Production Supervisor", action: "Check the machine, then record the parameters again", path: `/planning/job-order/${p.workOrder.id}` });
+  if (can("qc.iqc.view") || can("planning.jo.view"))
+    for (const l of await heldLotsInProduction(db))
+      out.push({ key: `lotprod-${l.inspectionId}-${l.status}-${l.jobs.map((j) => j.woNo).join()}`, area: "QUALITY", severity: "high", type: "Bad lot already in production", record: `${l.material} lot ${l.lotRef}`, reason: `${l.inspNo} is ${l.status.toLowerCase().replace(/_/g, " ")}, but the lot was issued to ${l.jobs.map((j) => j.woNo).join(", ")}.`, at: null, role: "QC Supervisor", action: "Check the jobs; hold them if needed", path: `/qc/iqc-check-in-out/${l.inspectionId}` });
+  if (can("qc.deviation.approve"))
+    for (const d of await db.qualityDeviation.findMany({ where: { status: "REQUESTED" }, orderBy: { requestedAt: "asc" }, take: 20 }))
+      out.push({ key: `dev-${d.id}`, area: "QUALITY", severity: "medium", type: "Deviation to decide", record: d.devNo, reason: d.description.slice(0, 140), at: d.requestedAt, role: "QC Supervisor", action: "Approve or reject it", path: `/qc/ncr?tab=deviations&open=${d.id}` });
   if (can("shopfloor.maintenance.view")) {
     const open = { status: { in: ["OPEN" as const, "IN_PROGRESS" as const] } };
     for (const p of await db.maintenancePlan.findMany({ where: { status: "ACTIVE", nextDueDate: { lte: today }, orders: { none: open } }, include: { machine: { select: { code: true } } } }))
@@ -123,9 +138,10 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
         action: "Release a new Master Card revision",
         path: `/bom/master-card/${c.productId}`,
       });
-  if (can("sample.approve")) {
+  if (can("sample.accept"))
     for (const s of await db.sampleRequest.findMany({ where: { status: "REQUESTED" }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, requestNo: true, description: true, customerName: true, createdAt: true } }))
-      out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "QC Supervisor", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });
+      out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "Sales / Customer Service", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });
+  if (can("sample.approve")) {
     for (const o of await db.sampleRound.findMany({ where: { status: "IN_PRODUCTION", workOrder: { status: { in: ["COMPLETED", "PARTIALLY_COMPLETED"] } } }, take: 20, include: { request: { select: { id: true, requestNo: true } }, workOrder: { select: { woNo: true, completedAt: true } } } }))
       out.push({ key: `smp-int-${o.id}`, area: "QUALITY", severity: "medium", type: "Sample to approve", record: `${o.request.requestNo} round ${o.roundNo}`, reason: `${o.workOrder.woNo} is finished. Check the sample before it leaves.`, at: o.workOrder.completedAt, role: "QC Supervisor", action: "Pass or fail the sample", path: `/sample/sample-request/${o.request.id}` });
   }

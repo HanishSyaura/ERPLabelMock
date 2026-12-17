@@ -29,6 +29,7 @@ const DEV_ACCOUNTS: Record<string, { username: string; fullName: string }> = {
   MATERIAL_CONTROLLER: { username: "dev.material", fullName: "Dev Material Controller" },
   QC_INSPECTOR: { username: "dev.qc", fullName: "Dev QC Inspector" },
   QC_SUPERVISOR: { username: "dev.qcsupervisor", fullName: "Dev QC Supervisor" },
+  SALES_CS: { username: "dev.sales", fullName: "Dev Sales / Customer Service" },
   MANAGEMENT: { username: "dev.management", fullName: "Dev Management" },
 };
 

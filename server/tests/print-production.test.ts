@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addDays, dayKey } from "../src/lib/day";
+import { diffSpec } from "../src/modules/bom/card-compare";
 import { withCardTargets } from "../src/modules/qc/checks";
 import { unionSpans } from "../src/modules/reports/reports.service";
 import { setupDb } from "./db-helpers";
@@ -174,7 +175,9 @@ describe("shift handover", () => {
     await sup.post(`/shopfloor/handovers/${id}/receive`, { note: "Ok" }).expect(200);
     expect((await sup.post(`/shopfloor/handovers/${id}/receive`, {}).expect(422)).body.code).toBe("HANDOVER_RECEIVED");
     expect((await sup.get("/shopfloor/handovers?open=1").expect(200)).body.data).toHaveLength(0);
-    await op.get("/shopfloor/handovers").expect(403);
+    // Operators read it on the handheld (2026-12-17) but do not receive it.
+    expect((await op.get("/shopfloor/handovers").expect(200)).body.data[0].receivedBy).toBeTruthy();
+    await op.post(`/shopfloor/handovers/${id}/receive`, {}).expect(403);
   });
 
   it("links its records, sums the shift by machine and unit, and names the next shift", async () => {
@@ -379,5 +382,125 @@ describe("ink formula", () => {
     expect((await admin.get(`/ink/batches/${b}`).expect(200)).body.data.components[0].sharePct).toBe("67");
     await admin.put(`/ink/formulas/${f.id}/status`, { status: "INACTIVE" }).expect(200);
     expect((await admin.post("/ink/batches", { name: "Cyan", uom: "KG", formulaId: f.id, components: [{ materialId: ink, qty: 1 }], clientTxnId: txn() }).expect(422)).body.issues[0].path).toBe("formulaId");
+  });
+});
+
+describe("end-user review 2026-12-17: references, reconciliation, parameters, QC hold", () => {
+  it("keeps Sales, Purchase and WMS numbers as keyed-in text", async () => {
+    await job();
+    const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 500, uom: "PCS", salesOrderRef: "SO-1001", customerPoRef: "PO-77" }).expect(201)).body.data.id;
+    expect((await admin.get(`/planning/production-job-orders/${pjo}`).expect(200)).body.data).toMatchObject({ salesOrderRef: "SO-1001", customerPoRef: "PO-77", wmsReceiptRef: null });
+    expect((await admin.get("/planning/production-job-orders?q=PO-77").expect(200)).body.data.map((p: { id: string }) => p.id)).toEqual([pjo]);
+    const lot = (await admin.post("/qc/iqc", { materialId: ink, lotRef: "L-1", qty: 10, uom: "KG", purchaseOrderRef: "PUR-9" }).expect(201)).body.data.id;
+    expect((await admin.get(`/qc/inspections/${lot}`).expect(200)).body.data.purchaseOrderRef).toBe("PUR-9");
+  });
+
+  it("balances every process and warns above the process's limit", async () => {
+    await admin.patch(`/planning/processes/${slit}`, { unaccountedWarnPct: 5 }).expect(200);
+    await job();
+    const s1 = await start();
+    await output(s1, 900, 100);
+    await checkOut(s1, 900, "COMPLETED");
+    const s2 = await start(slitter);
+    await output(s2, 800, 20);
+    let r = (await admin.get(`/planning/work-orders/${wo}/reconciliation`).expect(200)).body.data;
+    expect(r.steps[0]).toMatchObject({ input: null, good: "900", reject: "100", yieldPct: "90" });
+    // Slitting still running: the rest is waiting, not missing.
+    expect(r.steps[1]).toMatchObject({ input: "900", good: "800", reject: "20", waiting: "80", unaccounted: null, warn: false });
+    await checkOut(s2, 800, "COMPLETED");
+    r = (await admin.get(`/planning/work-orders/${wo}/reconciliation`).expect(200)).body.data;
+    expect(r.steps[1]).toMatchObject({ unaccounted: "80", unaccountedPct: "8.89", warn: true });
+    expect(r.summary).toMatchObject({ finalGood: "800", started: "1000", overallYieldPct: "80", unaccounted: "80" });
+    const notes = (await admin.get("/dashboard/notifications").expect(200)).body.data;
+    expect(notes.some((x: { type: string; record: string }) => x.type === "Quantity not accounted for")).toBe(true);
+  });
+
+  it("records process parameters during the run and notifies when one is outside its limit", async () => {
+    const tpl = (await admin.post("/qc/inspection-templates", { code: "PAR-PRINT", name: "Press parameters", type: "PARAMETERS", items: [{ label: "Speed", kind: "MEASURE", unit: "m/min", min: 50, max: 150, required: true }] }).expect(201)).body.data.id;
+    expect((await admin.patch(`/planning/processes/${slit}`, { parameterTemplateId: "00000000-0000-4000-8000-000000000000" }).expect(422)).body.issues[0].path).toBe("parameterTemplateId");
+    await admin.patch(`/planning/processes/${print}`, { parameterTemplateId: tpl }).expect(200);
+    await job();
+    const s = await start();
+    expect((await op.get(`/shopfloor/sessions/${s}/parameters`).expect(200)).body.data.template.name).toBe("Press parameters");
+    const record = (value: number) => op.post(`/shopfloor/sessions/${s}/parameters`, { results: [{ index: 0, value }], clientTxnId: txn() }).expect(201);
+    expect((await record(180)).body.data.ok).toBe(false);
+    const outside = async () => (await admin.get("/dashboard/notifications").expect(200)).body.data.filter((x: { type: string }) => x.type === "Parameter outside limit");
+    expect(await outside()).toHaveLength(1);
+    expect((await record(120)).body.data.ok).toBe(true);
+    expect(await outside()).toHaveLength(0);
+    expect((await admin.get(`/shopfloor/work-orders/${wo}/setups`).expect(200)).body.data.map((x: { kind: string }) => x.kind)).toEqual(["PARAMETERS", "PARAMETERS"]);
+  });
+
+  it("holds the finished rolls while an OQC lot fails, and only QC releases them", async () => {
+    await job([print]);
+    const s = await start();
+    await output(s, 1000);
+    await checkOut(s, 1000, "COMPLETED");
+    const step = (await admin.get(`/rolls/job/${wo}`).expect(200)).body.data.steps[0];
+    const [a] = (await admin.post("/rolls", { woProcessId: step.id, qty: 500, count: 2, clientTxnId: txn() }).expect(201)).body.data.rolls;
+    const lot = (await admin.post("/qc/oqc", { workOrderId: wo, qty: 1000 }).expect(201)).body.data.id;
+    await admin.post(`/qc/inspections/${lot}/check-out`, { results: [], rejectQty: 5, defects: [] }).expect(200);
+    const roll = async () => (await admin.get(`/rolls/${a.id}`).expect(200)).body.data;
+    expect(await roll()).toMatchObject({ status: "HOLD", qcHold: true });
+    expect((await admin.post(`/rolls/${a.id}/action`, { action: "RELEASE", note: "ok" }).expect(422)).body.code).toBe("ROLL_QC_HOLD");
+    await admin.post(`/qc/inspections/${lot}/disposition`, { disposition: "USE_AS_IS", note: "Customer concession" }).expect(200);
+    expect(await roll()).toMatchObject({ status: "OPEN", qcHold: false });
+  });
+});
+
+describe("end-user review 2026-12-17: revision compare, photos, deviations", () => {
+  it("compares two Master Card revisions field by field", async () => {
+    const r1 = await draft();
+    await release(r1).expect(200);
+    const r2 = (await admin.post(`/products/${productId}/cards`).expect(201)).body.data.id;
+    await admin.patch(`/products/${productId}/cards/${r2}`, { spec: { ...SPEC, labelsPerRoll: 2000, winding: "4" } }).expect(200);
+    const c = (await admin.get(`/products/${productId}/compare?from=${r1}&to=${r2}`).expect(200)).body.data;
+    expect(c.spec).toEqual(expect.arrayContaining([{ path: "labelsPerRoll", before: 1000, after: 2000 }, { path: "winding", before: "3", after: "4" }]));
+    expect(c.spec.find((x: { path: string }) => x.path === "coreMm")).toBeUndefined();
+    expect(c.from.revisionNo).toBe(1);
+    // Lists are matched by their step / name, so moving a step is not "everything changed".
+    expect(diffSpec({ processDetail: [{ seq: 1, a: 1 }, { seq: 2, a: 2 }] }, { processDetail: [{ seq: 2, a: 2 }, { seq: 1, a: 5 }] })).toEqual([{ path: "processDetail.seq 1.a", before: 1, after: 5 }]);
+    await admin.get(`/products/${productId}/compare?from=${r1}&to=${productId}`).expect(404);
+  });
+
+  it("attaches photos to an inspection, only your own fresh uploads", async () => {
+    await job([print]);
+    const s = await start();
+    const cyan = await colour("CY");
+    const pi = (await admin.post("/qc/process-inspections", { kind: "IN_PROCESS", sessionId: s, results: [], readings: [{ standardId: cyan, labL: 55, labA: -37, labB: -50 }], clientTxnId: txn() }).expect(201)).body.data.id;
+    const png = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#0f0" } }).png().toBuffer();
+    const mine = (await admin.upload("defect.png", png).expect(201)).body.data.file.id;
+    await t.createUser("qci", ["QC_INSPECTOR"]);
+    const theirs = (await (await t.login("qci")).upload("other.png", png).expect(201)).body.data.file.id;
+    expect((await admin.post("/qc/photos", { processInspectionId: pi, fileIds: [theirs] }).expect(422)).body.issues[0].path).toBe("fileIds.0");
+    await admin.post("/qc/photos", { processInspectionId: pi, ncrId: pi, fileIds: [mine] }).expect(422);
+    await admin.post("/qc/photos", { processInspectionId: pi, fileIds: [mine], note: "Ink spot" }).expect(201);
+    expect((await admin.get(`/qc/photos?processInspectionId=${pi}`).expect(200)).body.data).toEqual([expect.objectContaining({ note: "Ink spot", file: expect.objectContaining({ id: mine }) })]);
+    // Attached now: it can't be attached twice.
+    await admin.post("/qc/photos", { processInspectionId: pi, fileIds: [mine] }).expect(422);
+  });
+
+  it("asks for a deviation, lets somebody else in QC decide it, and backs a use-as-is decision", async () => {
+    await job([print]);
+    const s = await start();
+    await output(s, 1000);
+    await checkOut(s, 1000, "COMPLETED");
+    const lot = (await admin.post("/qc/oqc", { workOrderId: wo, qty: 1000 }).expect(201)).body.data.id;
+    await admin.post(`/qc/inspections/${lot}/check-out`, { results: [], rejectQty: 5, defects: [] }).expect(200);
+    await t.createUser("qcs", ["QC_SUPERVISOR"]);
+    const qcs = await t.login("qcs");
+    await op.post("/qc/deviations", { inspectionId: lot, description: "x" }).expect(403);
+    expect((await admin.post("/qc/deviations", { inspectionId: lot, description: "Colour 0.5 ΔE over, customer agreed", customerRef: "CC-12", qtyLimit: 1000 }).expect(422)).body.issues[0].path).toBe("uom");
+    const made = await admin.post("/qc/deviations", { inspectionId: lot, description: "Colour 0.5 ΔE over, customer agreed", customerRef: "CC-12", qtyLimit: 1000, uom: "PCS" }).expect(201);
+    const dev = made.body.data.id;
+    // Not usable before it is approved; the asker can't approve it.
+    expect((await admin.post(`/qc/inspections/${lot}/disposition`, { disposition: "USE_AS_IS", note: "ok", deviationId: dev }).expect(422)).body.issues[0].path).toBe("deviationId");
+    expect((await admin.post(`/qc/deviations/${dev}/decision`, { decision: "APPROVED", note: "ok" }).expect(422)).body.code).toBe("OWN_DEVIATION");
+    expect((await qcs.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "Deviation to decide")).toBe(true);
+    await qcs.post(`/qc/deviations/${dev}/decision`, { decision: "APPROVED", note: "Within the customer's concession" }).expect(200);
+    await qcs.post(`/qc/deviations/${dev}/decision`, { decision: "REJECTED", note: "x" }).expect(422);
+    expect((await admin.get(`/qc/deviations?usable=1&workOrderId=${wo}`).expect(200)).body.data.map((d: { id: string }) => d.id)).toEqual([dev]);
+    await admin.post(`/qc/inspections/${lot}/disposition`, { disposition: "REJECT", note: "x", deviationId: dev }).expect(422);
+    await admin.post(`/qc/inspections/${lot}/disposition`, { disposition: "USE_AS_IS", note: "Customer concession", deviationId: dev }).expect(200);
   });
 });

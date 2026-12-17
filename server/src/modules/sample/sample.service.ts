@@ -9,6 +9,7 @@ import type { CardSpec } from "../bom/product.service";
 import { createFatherCode } from "../bom/bom.service";
 import { createDraft, createProduct, freezeForSample, updateDraft } from "../bom/product.service";
 import { createSamplePjo, createWorkOrder, releaseWorkOrder, type Actor } from "../planning/orders.service";
+import { createMrs, mrsTemplate } from "../planning/material.service";
 
 /**
  * Sample management. A request (what is wanted, for whom) is accepted or
@@ -167,9 +168,22 @@ export async function startRound(tx: Tx, a: Actor, requestId: string, input: Rou
   const pjo = await createSamplePjo(tx, a, card.id, { orderQty: input.quantity, uom: r.uom, requiredDate: r.requiredDate, priority: r.priority, customerRef: r.customerName, productRef: r.requestNo, remarks: `Sample ${ref}` }, now);
   const wo = await createWorkOrder(tx, a, { pjoId: pjo.id, quantity: input.quantity, plannedDate: input.plannedDate, remarks: `Sample ${ref}` }, now);
   await releaseWorkOrder(tx, a, wo.id, now);
+  const mrs = await sampleMrs(tx, a, wo.id, ref, now);
   const round = await tx.sampleRound.create({ data: { requestId, roundNo, cardRevisionId: card.id, pjoId: pjo.id, workOrderId: wo.id, quantity: D(input.quantity), uom: r.uom, note: input.note, plannedVariants: input.plannedVariants, startedAt: now, startedById: a.user.id } });
-  await audit(tx, a, r, "SAMPLE_ROUND_STARTED", { next: { round: roundNo, cardRevision: card.revisionNo, frozen: card.status === "DRAFT", pjoNo: pjo.pjoNo, woNo: wo.woNo, quantity: q(input.quantity), uom: r.uom, ...(input.plannedVariants ? { plannedVariants: input.plannedVariants } : {}) }, remarks: input.note });
-  return { round, pjo, wo };
+  await audit(tx, a, r, "SAMPLE_ROUND_STARTED", { next: { round: roundNo, cardRevision: card.revisionNo, frozen: card.status === "DRAFT", pjoNo: pjo.pjoNo, woNo: wo.woNo, mrsNo: mrs?.mrsNo ?? null, quantity: q(input.quantity), uom: r.uom, ...(input.plannedVariants ? { plannedVariants: input.plannedVariants } : {}) }, remarks: input.note });
+  return { round, pjo, wo, mrs };
+}
+
+/**
+ * The sample Job Order gets its MRS at once, with what the Master Card works out
+ * (need + waste allowance, rounded up per unit). Lines that can't be worked out
+ * are left out; none at all = no MRS (the planner makes one by hand).
+ */
+async function sampleMrs(tx: Tx, a: Actor, workOrderId: string, ref: string, now: Date) {
+  const tpl = await mrsTemplate(tx, workOrderId);
+  const lines = tpl.lines.filter((l) => l.suggestedQty && Number(l.suggestedQty) > 0).map((l) => ({ sonCodeId: l.sonCodeId, requestedQty: l.suggestedQty! }));
+  if (!lines.length) return null;
+  return createMrs(tx, a, { workOrderId, remarks: `Sample ${ref}: worked out from the Master Card`, lines }, now);
 }
 
 /** Internal approval: the sample is good enough to leave (customer request) or is the approved sample (internal request). */
@@ -179,6 +193,12 @@ export async function internalDecision(tx: Tx, a: Actor, roundId: string, decisi
   if (decision === "FAIL" && !note) throw errors.validation([{ path: "note", message: "Say what is wrong with the sample" }]);
   const made = await samplesMade(tx, round.workOrderId);
   if (decision === "PASS" && made.lte(0)) throw errors.rule("NO_SAMPLE_MADE", "No sample has been made yet: the last process of the sample Job Order has no good output.");
+  if (decision === "PASS") {
+    // Judge the sample once it is off the machine, and say why when fewer were made than planned.
+    const running = await tx.productionSession.findFirst({ where: { workOrderId: round.workOrderId, status: "RUNNING" }, select: { machine: { select: { code: true } } } });
+    if (running) throw errors.rule("SAMPLE_STILL_RUNNING", `The sample Job Order is still running on ${running.machine.code}. Check Out first, then judge the sample.`);
+    if (made.lt(round.quantity) && !note) throw errors.validation([{ path: "note", message: `Only ${q(made)} of ${q(round.quantity)} ${round.uom} were made. Say why it can still pass.` }]);
+  }
   const approved = decision === "PASS" && request.source === "INTERNAL";
   const status = decision === "FAIL" ? "INTERNAL_FAILED" : approved ? "APPROVED" : "INTERNAL_PASSED";
   await tx.sampleRound.update({ where: { id: round.id }, data: { status, internalAt: now, internalById: a.user.id, internalNote: note, ...(approved ? { golden: true } : {}) } });

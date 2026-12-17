@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
+import { syncReferenceData } from "../src/database/reference";
 import { setupDb } from "./db-helpers";
 
 /**
@@ -267,6 +268,16 @@ describe("10 & 11. duplicate prevention", () => {
     expect((await checkIn(w.op2, w.machines.fx2)).body.code).toBe("ALREADY_RUNNING");
   });
 
+  it("says a busy machine can't start another job when the job is scanned", async () => {
+    await checkIn(w.op, w.machines.fx1).expect(201);
+    const pjoId = (await t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } })).pjoId;
+    const other = (await w.admin.post("/planning/work-orders", { pjoId, quantity: 500, processIds: [w.processes.print] }).expect(201)).body.data;
+    await w.admin.post(`/planning/work-orders/${other.id}/release`).expect(200);
+    const scan = (await w.op.get(`/shopfloor/work-orders/by-number/${other.woNo}?machineId=${w.machines.fx1}`).expect(200)).body.data.eligibility;
+    expect(scan).toMatchObject({ canStart: false, blockers: [expect.objectContaining({ code: "MACHINE_BUSY" })] });
+    expect((await w.op.get(`/shopfloor/work-orders/by-number/${other.woNo}?machineId=${w.machines.fx2}`).expect(200)).body.data.eligibility.canStart).toBe(true);
+  });
+
   it("lets only one of two simultaneous Check Ins win", async () => {
     const [a, b] = await Promise.all([checkIn(w.op, w.machines.fx1), checkIn(w.op2, w.machines.fx2)]);
     expect([a.status, b.status].sort()).toEqual([201, 422]);
@@ -415,7 +426,7 @@ describe("reasons from the Reason Code master (breakdown, machine change, hold)"
 
   it("offers the seeded breakdown reasons and only accepts active master codes", async () => {
     const ref = (await w.op.get("/shopfloor/reference").expect(200)).body.data;
-    expect(ref.breakdownReasons.map((r: { code: string }) => r.code)).toEqual(["ELECTRICAL", "MATERIAL_JAM", "MECHANICAL", "OTHER", "SENSOR_CONTROL", "SETUP_ISSUE"]);
+    expect(ref.breakdownReasons.map((r: { code: string }) => r.code)).toEqual(["ANILOX", "DIE_STATION", "ELECTRICAL", "MATERIAL_JAM", "MECHANICAL", "OTHER", "PNEUMATIC", "SENSOR_CONTROL", "SETUP_ISSUE", "TENSION", "UV_LAMP", "WEB_BREAK"]);
     const bad = await w.op.post(`/shopfloor/machines/${w.machines.fx1}/breakdowns`, { reason: "COFFEE", clientTxnId: txn() }).expect(422);
     expect(bad.body.issues[0].path).toBe("reason");
     // A deactivated reason is refused and no longer offered; a new one is offered and accepted.
@@ -433,17 +444,48 @@ describe("reasons from the Reason Code master (breakdown, machine change, hold)"
   it("stores an optional machine change and hold reason code of the right category", async () => {
     const busy = await addReason("MACHINE_CHANGE", "BUSY");
     const query = await addReason("HOLD", "ARTWORK");
-    expect((await w.op.get("/shopfloor/reference").expect(200)).body.data.machineChangeReasons).toEqual([expect.objectContaining({ id: busy, code: "BUSY" })]);
+    expect((await w.op.get("/shopfloor/reference").expect(200)).body.data.machineChangeReasons).toContainEqual(expect.objectContaining({ id: busy, code: "BUSY" }));
     const change = { woProcessId: w.printStep, toMachineId: w.machines.fx2, reason: "FX-01 is busy", clientTxnId: txn() };
     expect((await w.op.post("/shopfloor/machine-changes", { ...change, reasonCodeId: query }).expect(422)).body.issues[0].path).toBe("reasonCodeId");
     const req = (await w.op.post("/shopfloor/machine-changes", { ...change, clientTxnId: txn(), reasonCodeId: busy }).expect(201)).body.data;
     expect((await t.db.machineChange.findUniqueOrThrow({ where: { id: req.id } })).reasonCodeId).toBe(busy);
 
-    expect((await w.sup.get("/planning/hold-reasons").expect(200)).body.data).toEqual([expect.objectContaining({ id: query, code: "ARTWORK" })]);
+    expect((await w.sup.get("/planning/hold-reasons").expect(200)).body.data).toContainEqual(expect.objectContaining({ id: query, code: "ARTWORK" }));
     await w.sup.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Artwork query", reasonCodeId: busy }).expect(422);
     await w.sup.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Artwork query", reasonCodeId: query }).expect(200);
     expect(await t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } })).toMatchObject({ status: "ON_HOLD", holdReasonCodeId: query });
     await w.sup.post(`/planning/work-orders/${w.wo.id}/unhold`, { reason: "Answered" }).expect(200);
     expect((await t.db.workOrder.findUniqueOrThrow({ where: { id: w.wo.id } })).holdReasonCodeId).toBeNull();
+  });
+});
+
+describe("hold by the production supervisor (end-user review 2026-12-17)", () => {
+  it("lets the supervisor hold and release a Job Order without release rights", async () => {
+    const role = await t.db.role.findFirstOrThrow({ where: { code: "PRODUCTION_SUPERVISOR" }, include: { permissions: true } });
+    expect(role.permissions.some((p) => p.permissionKey === "planning.jo.hold")).toBe(true);
+    await w.sup.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Ink colour off" }).expect(200);
+    await w.sup.post(`/planning/work-orders/${w.wo.id}/unhold`, { reason: "Ink corrected" }).expect(200);
+    await w.op.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "x" }).expect(403);
+  });
+});
+
+describe("starter lists for a label plant (end-user review 2026-12-17)", () => {
+  it("seeds stop, hold and defect lists only where they are empty", async () => {
+    await syncReferenceData(t.db);
+    expect(await t.db.reasonCode.count({ where: { category: "HOLD", code: "QUALITY" } })).toBe(1);
+    expect(await t.db.reasonCode.count({ where: { category: "DOWNTIME", code: "WAIT_INK" } })).toBe(1);
+    expect(await t.db.defectCode.count({ where: { code: "FOIL-MISS" } })).toBe(1);
+    // A factory list is never touched: a category that has a reason gets nothing more.
+    await t.db.reasonCode.deleteMany({ where: { category: "SCRAP" } });
+    await t.db.reasonCode.create({ data: { category: "SCRAP", code: "OWN", description: "Own reason" } });
+    await syncReferenceData(t.db);
+    expect((await t.db.reasonCode.findMany({ where: { category: "SCRAP" } })).map((r) => r.code)).toEqual(["OWN"]);
+  });
+});
+
+describe("shift handover on the floor (end-user review 2026-12-17)", () => {
+  it("lets operators read handovers on the handheld, but not write or receive them", async () => {
+    await w.op.get("/shopfloor/handovers?page=1&pageSize=10").expect(200);
+    await w.op.post("/shopfloor/handovers", { day: "2026-12-17", shiftId: randomUUID(), notes: "x" }).expect(403);
   });
 });

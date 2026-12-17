@@ -1,4 +1,4 @@
-import type { MaterialTxnType, MrsLine, Prisma, QcStatus, ReasonCategory } from "../../generated/prisma/client";
+import { Prisma, type MaterialTxnType, type MrsLine, type QcStatus, type ReasonCategory } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
 import type { DbOrTx, Tx } from "../../lib/prisma";
@@ -63,6 +63,9 @@ export function lineView(l: MrsLine & { sonCode?: { sonCode: string } | null }) 
   };
 }
 
+/** Up to the decimals of the unit (UoM Master); a unit not in the master keeps its decimals. */
+export const roundUp = (v: Prisma.Decimal, decimals: number | undefined) => (decimals === undefined ? v : v.toDecimalPlaces(decimals, Prisma.Decimal.ROUND_UP));
+
 /** Calculated material of a Job Order from the Master Card frozen on its order. */
 const requirementOf = (db: DbOrTx, wo: { quantity: Prisma.Decimal; uom: string; pjo: { masterCardRevisionId: string | null } }) =>
   wo.pjo.masterCardRevisionId ? cardRequirement(db, wo.pjo.masterCardRevisionId, { qty: wo.quantity, uom: wo.uom }) : Promise.resolve(null);
@@ -77,6 +80,8 @@ export async function mrsTemplate(db: DbOrTx, workOrderId: string) {
   const requested = await db.mrsLine.groupBy({ by: ["sonCodeId"], where: { mrs: { workOrderId, status: { not: "CANCELLED" } } }, _sum: { requestedQty: true } });
   const already = new Map(requested.map((r) => [r.sonCodeId, D(r._sum.requestedQty)]));
   const need = await requirementOf(db, wo);
+  // Decimals per unit (UoM Master): 0.4 core is asked as 1 core, never less than the need.
+  const units = new Map((await db.unitOfMeasure.findMany({ select: { code: true, decimals: true } })).map((u) => [u.code, u.decimals]));
   const needOf = new Map(need?.lines.map((l) => [l.sonCode, l]) ?? []);
   return {
     workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: q(wo.quantity), uom: wo.uom },
@@ -98,7 +103,7 @@ export async function mrsTemplate(db: DbOrTx, workOrderId: string) {
           alreadyRequested: q(requestedSoFar),
           need: n ? { qpaSource: n.qpaSource, net: n.net, setup: n.setup, running: n.running, total: n.total, formula: n.formula, missing: n.missing } : null,
           /** What is still to request; null = can't be calculated, enter it by hand. */
-          suggestedQty: n?.total ? q(maxQ(D(n.total).minus(requestedSoFar), ZERO)) : null,
+          suggestedQty: n?.total ? q(roundUp(maxQ(D(n.total).minus(requestedSoFar), ZERO), units.get(l.uom ?? l.material.uom))) : null,
         };
       }) ?? [],
   };
@@ -181,6 +186,8 @@ export async function cancelMrs(tx: Tx, a: Actor, id: string, reason: string | n
 export interface MovementInput {
   qty: string | number;
   lotRef?: string | null;
+  /** WMS issue / return document no., keyed in. */
+  wmsRef?: string | null;
   reasonCodeId?: string | null;
   machineId?: string | null;
   woProcessId?: string | null;
@@ -250,6 +257,7 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
       qty,
       uom: line.uom,
       lotRef: input.lotRef ?? null,
+      wmsRef: input.wmsRef ?? null,
       reasonCodeId: reason?.id ?? null,
       machineId: type === "SCRAP" ? (input.machineId ?? null) : null,
       woProcessId: type === "SCRAP" ? (input.woProcessId ?? null) : null,
@@ -262,7 +270,7 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
   const updated = await tx.mrsLine.update({ where: { id: line.id }, data: { [field[type]]: { increment: qty } } });
   if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") await recomputeMrsStatus(tx, mrs.id, a.user.id);
   await audit(tx, a, `MATERIAL_${type}`, "material_requisition", mrs.id, `${mrs.mrsNo} / ${txnNo}`, {
-    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef: input.lotRef ?? null, reason: reason?.code ?? null, process: processName },
+    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef: input.lotRef ?? null, wmsRef: input.wmsRef ?? null, reason: reason?.code ?? null, process: processName },
     remarks: input.remarks ?? null,
   });
   return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated), warnings };

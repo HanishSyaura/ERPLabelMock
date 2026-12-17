@@ -9,6 +9,7 @@ import type { TemplateItem } from "@/modules/qc/api";
 type Answered = TemplateItem & { pass: boolean | null; value: number | null };
 export interface SetupRecord {
   id: string;
+  kind: "SETUP" | "PARAMETERS";
   machine: string;
   process: string;
   workOrder: { id: string; woNo: string };
@@ -34,13 +35,13 @@ export function WorkOrderSetupsCard({ workOrderId }: { workOrderId: string }) {
   const list = useQuery({ queryKey: ["shopfloor", "setups", workOrderId], queryFn: () => api.get<SetupRecord[]>(`/shopfloor/work-orders/${workOrderId}/setups`) });
   if (!list.data?.length) return null;
   return (
-    <Card title="Set-up records" className="mb-4">
+    <Card title="Set-up and parameter records" className="mb-4">
       <ul className="divide-y divide-line text-sm">
         {list.data.map((r) => (
           <li key={r.id} className="py-2 first:pt-0 last:pb-0">
             <details>
               <summary className="cursor-pointer">
-                <span className="font-medium">{r.process}</span> on {r.machine} {r.ok ? <Badge tone="success">Within limits</Badge> : <Badge tone="warning">Outside limits</Badge>}
+                <span className="font-medium">{r.kind === "PARAMETERS" ? "Parameters" : "Set-up"}, {r.process}</span> on {r.machine} {r.ok ? <Badge tone="success">Within limits</Badge> : <Badge tone="warning">Outside limits</Badge>}
                 <span className="block text-xs text-muted">{[formatDateTime(r.recordedAt), r.recordedBy, r.template].filter(Boolean).join(", ")}</span>
               </summary>
               <dl className="mt-2 grid gap-x-8 sm:grid-cols-2">

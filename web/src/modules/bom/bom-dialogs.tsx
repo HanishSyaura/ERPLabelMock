@@ -44,8 +44,8 @@ function useDebouncedDuplicateCheck(labelDescription: string, excludeBomId?: str
   return warnings;
 }
 
-const NoteField = ({ value, onChange, label = "Change note", hint }: { value: string; onChange: (v: string) => void; label?: string; hint?: string }) => (
-  <Field label={label} hint={hint ?? "Optional. Shown in the revision history."}>
+const NoteField = ({ value, onChange, label = "Change note", hint, required, error }: { value: string; onChange: (v: string) => void; label?: string; hint?: string; required?: boolean; error?: string }) => (
+  <Field label={label} hint={hint ?? "Optional. Shown in the revision history."} required={required} error={error}>
     {(p) => <Input {...p} value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} />}
   </Field>
 );
@@ -405,6 +405,7 @@ export function NoteConfirmDialog({
   success,
   onClose,
   reasons,
+  noteRequired,
 }: {
   title: string;
   message: string;
@@ -416,9 +417,13 @@ export function NoteConfirmDialog({
   onClose: () => void;
   /** Reason Code master entries to pick from (optional). */
   reasons?: ReasonOption[];
+  /** The note must be given (the server refuses without one); shown as required, not "Optional". */
+  noteRequired?: boolean;
 }) {
   const toast = useToast();
   const [note, setNote] = useState("");
+  // A field error from the server goes under the note, not only in a toast.
+  const [noteError, setNoteError] = useState<string | undefined>();
   const [reasonCodeId, setReasonCodeId] = useState("");
   const m = useBomMutation((n: string | null) => run(n, reasonCodeId || null));
   return (
@@ -439,7 +444,11 @@ export function NoteConfirmDialog({
                   toast.success(success);
                   onClose();
                 },
-                onError: (e) => toast.error(e),
+                onError: (e) => {
+                  const issue = e instanceof ApiError ? e.issues.find((i) => ["note", "reason"].includes(i.path)) : undefined;
+                  if (issue) setNoteError(issue.message);
+                  else toast.error(e);
+                },
               })
             }
           >
@@ -461,7 +470,7 @@ export function NoteConfirmDialog({
         />
         </div>
       )}
-      <NoteField value={note} onChange={setNote} label={noteLabel} hint="Optional. Recorded in the history." />
+      <NoteField value={note} onChange={(v) => (setNote(v), setNoteError(undefined))} label={noteLabel} required={noteRequired} error={noteError} hint={noteRequired ? "Recorded in the history." : "Optional. Recorded in the history."} />
     </Dialog>
   );
 }

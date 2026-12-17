@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Deps } from "../../deps";
 import type { Prisma } from "../../generated/prisma/client";
 import { addDays, dateColumn, dateColumnKey, dayKey, dayRange } from "../../lib/day";
-import { ok, query } from "../../lib/http";
+import { body, ok, query } from "../../lib/http";
 import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { requireAuth } from "../../middleware/auth";
 import { hasPermission, requireUser, type AuthUser } from "../../middleware/context";
@@ -339,7 +339,7 @@ export function dashboardBuilder(deps: Deps) {
         productionStartedWaiting: rows.filter((x) => x.woStatus === "IN_PROGRESS" || x.woStatus === "PARTIALLY_COMPLETED").length,
         movements: Object.fromEntries(txns.map((t) => [t.type, t._count._all])),
         waiting: rows.slice(0, 8),
-        external: "Stock availability comes from WMS (not connected): Location Qty in Part Master is recorded manually.",
+        external: "Stock on hand is kept in the WMS, not in this system.",
       };
       for (const m of stranded) {
         const out = m.lines.reduce((acc, l) => acc.plus(lineBalances(l).onHand), ZERO);
@@ -447,7 +447,34 @@ export function dashboardRoutes(deps: Deps) {
   /** Notification pane: the dashboard alerts plus what waits on the schedule. */
   r.get("/notifications", requireAuth, async (req, res) => {
     const user = requireUser(req);
-    res.json(ok(await notifications(deps, user, (await build(user, { period: "today" })).alerts)));
+    const all = await notifications(deps, user, (await build(user, { period: "today" })).alerts);
+    const { all: everything } = query(req, z.object({ all: z.enum(["1"]).optional() }));
+    const now = deps.now();
+    const hides = await db.notificationHide.findMany({ where: { userId: user.id } });
+    // Put away = until the key changes (the situation changed) or until the snooze ends. Critical ones always show.
+    const keys = new Set(all.map((n) => n.key));
+    const gone = hides.filter((h) => !keys.has(h.key) || (h.until && h.until <= now)).map((h) => h.key);
+    if (gone.length) await db.notificationHide.deleteMany({ where: { userId: user.id, key: { in: gone } } });
+    const hidden = new Map(hides.filter((h) => !gone.includes(h.key)).map((h) => [h.key, h.until]));
+    const list = all.map((n) => (hidden.has(n.key) && n.severity !== "critical" ? { ...n, hidden: { until: hidden.get(n.key)?.toISOString() ?? null } } : n));
+    res.json(ok(everything ? list : list.filter((n) => !("hidden" in n))));
+  });
+
+  /** Put one notification away for this user: until it changes (hours null) or for some hours. */
+  r.post("/notifications/hide", requireAuth, async (req, res) => {
+    const user = requireUser(req);
+    const { key, hours } = body(req, z.object({ key: z.string().min(1).max(255), hours: z.number().int().min(1).max(24 * 7).nullable().default(null) }));
+    const until = hours ? new Date(deps.now().getTime() + hours * 3_600_000) : null;
+    await db.notificationHide.upsert({ where: { userId_key: { userId: user.id, key } }, create: { userId: user.id, key, until }, update: { until } });
+    res.json(ok({ key, until: until?.toISOString() ?? null }));
+  });
+
+  /** Show one (key) or every put-away notification again. */
+  r.post("/notifications/show", requireAuth, async (req, res) => {
+    const user = requireUser(req);
+    const { key } = body(req, z.object({ key: z.string().min(1).max(255).optional() }));
+    await db.notificationHide.deleteMany({ where: { userId: user.id, ...(key ? { key } : {}) } });
+    res.json(ok({ shown: true }));
   });
 
   /** Quick find across the records the user may see: PJO, Job Order, Parent Code, product, part, MRS, inspection. */
@@ -496,9 +523,41 @@ export function dashboardRoutes(deps: Deps) {
           .findMany({ where: { type: { in: [...types] }, OR: [{ inspNo: { contains: term } }, { lotRef: { contains: term } }] }, take, orderBy: { inspNo: "desc" } })
           .then((rows) => void hits.push(...rows.map((i) => ({ type: `${i.type} inspection`, label: i.inspNo, detail: `${i.lotRef ? `lot ${i.lotRef} · ` : ""}${humanize(i.status).toLowerCase()}`, path: `/qc/${i.type.toLowerCase()}-check-in-out/${i.id}` })))),
       );
+    if (can("sample.view"))
+      jobs.push(
+        db.sampleRequest
+          .findMany({ where: { OR: [{ requestNo: { contains: term } }, { customerName: { contains: term } }] }, take, orderBy: { requestNo: "desc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "Sample request", label: x.requestNo, detail: `${x.customerName ? `${x.customerName} · ` : ""}${humanize(x.status).toLowerCase()}`, path: `/sample/sample-request/${x.id}` })))),
+      );
+    if (can("qc.ncr.view"))
+      jobs.push(
+        db.ncr
+          .findMany({ where: { OR: [{ ncrNo: { contains: term } }, { customerName: { contains: term } }] }, take, orderBy: { ncrNo: "desc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "NCR", label: x.ncrNo, detail: `${x.customerName ? `${x.customerName} · ` : ""}${humanize(x.status).toLowerCase()}`, path: `/qc/ncr/${x.id}` })))),
+      );
+    if (can("shopfloor.roll.view"))
+      jobs.push(
+        db.productionRoll
+          .findMany({ where: { rollNo: { contains: term } }, take, orderBy: { rollNo: "desc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "Roll", label: x.rollNo, detail: humanize(x.status).toLowerCase(), path: `/shopfloor/roll-tracking?roll=${x.id}` })))),
+      );
+    if (can("planning.ink.view"))
+      jobs.push(
+        db.inkBatch
+          .findMany({ where: { OR: [{ batchNo: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { batchNo: "desc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "Ink batch", label: x.batchNo, detail: x.name, path: `/planning/ink-batch/${x.id}` })))),
+      );
+    if (can("shopfloor.output.view"))
+      jobs.push(
+        db.machine
+          .findMany({ where: { OR: [{ code: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { code: "asc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "Machine", label: x.code, detail: `${x.name} · ${humanize(x.status).toLowerCase()}`, path: `/shopfloor/machine-output-control?tab=history&machineId=${x.id}` })))),
+      );
     await Promise.all(jobs);
     const up = term.toUpperCase();
-    hits.sort((a, b) => Number(!a.label.toUpperCase().startsWith(up)) - Number(!b.label.toUpperCase().startsWith(up)));
+    // Exact number first, then numbers starting with the text, then the rest.
+    const rank = (h: { label: string }) => (h.label.toUpperCase() === up ? 0 : h.label.toUpperCase().startsWith(up) ? 1 : 2);
+    hits.sort((a, b) => rank(a) - rank(b));
     res.json(ok(hits.slice(0, 20)));
   });
 

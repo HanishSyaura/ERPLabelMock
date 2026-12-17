@@ -81,6 +81,8 @@ export const DOC_TYPES: DocTypeDef[] = [
     sections: [
       { key: "job", label: "Job details", kind: "fields" },
       { key: "product", label: "Product", kind: "fields" },
+      { key: "spec", label: "Label specification", kind: "fields" },
+      { key: "customer", label: "Customer requirements", kind: "fields" },
       { key: "artwork", label: "Artwork", kind: "image" },
       {
         key: "route",

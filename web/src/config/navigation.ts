@@ -149,7 +149,7 @@ export const NAV_MODULES: NavModule[] = [
       { id: "customer-master", label: "Customer Master", path: "/master-data/customer-master", permission: "bom.view", phase: 2, built: true, summary: "Customers: the Master Card customer code, the name on parts and shipping labels, packing requirements." },
       { id: "end-user-master", label: "End User Master", path: "/master-data/end-user-master", permission: "bom.view", phase: 2, built: true, summary: "End users of the labelled products (Master Card header), optionally under a customer, with their label requirements." },
       { id: "supplier-master", label: "Supplier Master", path: "/master-data/supplier-master", permission: "bom.view", phase: 2, built: true, summary: "Suppliers of label stock, inks and tooling, picked by Part Master, Die Cut Master and IQC receiving." },
-      { id: "warehouse-master", label: "Warehouse Master", path: "/master-data/warehouse-master", permission: "bom.view", phase: 3, built: true, summary: "Warehouses and storage locations used by Location Qty and the IQC store step." },
+      { id: "warehouse-master", label: "Warehouse Master", path: "/master-data/warehouse-master", permission: "bom.view", phase: 3, built: true, summary: "Warehouses and storage locations for dies, print tools, ink and rolls (stock stays in the WMS)." },
     ],
   },
   {

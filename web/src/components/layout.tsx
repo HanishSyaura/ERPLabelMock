@@ -55,15 +55,17 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   useEffect(() => setOpenId(here), [here]);
   const isOpen = (m: NavModule) => openId === m.id;
   const linkClass = ({ isActive }: { isActive: boolean }) => cn("gap-2", isActive && "menu-active font-semibold");
+  // The one menu item of the page on screen (a grouped item stands for its whole group).
+  const isHere = (p: { id: string; group?: string }) => p.id === activeId || (!!p.group && p.group === active?.group);
 
   // daisyUI menu: one <li> per module, its pages in a nested list.
   const group = (m: NavModule) =>
     m.single && m.pages[0] ? (
       <li key={m.id}>
-        <NavLink to={m.pages[0].path} className={() => cn("gap-2 font-semibold", m.pages[0]!.id === activeId && "menu-active")} onClick={onNavigate}>
+        <Link to={m.pages[0].path} aria-current={m.pages[0].id === activeId ? "page" : undefined} className={cn("gap-2 font-semibold", m.pages[0].id === activeId && "menu-active")} onClick={onNavigate}>
           <m.icon className="size-4 shrink-0" />
           <span className="flex-1 text-left">{m.pages[0].label}</span>
-        </NavLink>
+        </Link>
       </li>
     ) : (
       <li key={m.id}>
@@ -80,9 +82,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             {/* Grouped pages are one item: it opens the first one the user may see. */}
             {m.pages.filter((p, i, all) => !p.group || all.findIndex((x) => x.group === p.group) === i).map((p) => (
               <li key={p.id}>
-                <NavLink to={p.path} className={() => linkClass({ isActive: p.id === activeId || (!!p.group && p.group === active?.group) })} onClick={onNavigate}>
+                {/* Link, not NavLink: a parent path (/bom, /reports) must not light up for its child pages. */}
+                <Link to={p.path} aria-current={isHere(p) ? "page" : undefined} className={linkClass({ isActive: isHere(p) })} onClick={onNavigate}>
                   <span className="min-w-0 flex-1 truncate">{p.group ?? p.label}</span>
-                </NavLink>
+                </Link>
               </li>
             ))}
           </ul>

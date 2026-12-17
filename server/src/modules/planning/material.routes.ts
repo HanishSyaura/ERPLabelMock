@@ -89,13 +89,13 @@ export function planningOpsRoutes(deps: Deps) {
   r.get("/completion/:id", requirePermission("planning.pjo.view"), async (req, res) => {
     const { id } = params(req, idParam);
     const check = await completionCheck(db, id);
-    const pjo = await db.productionJobOrder.findUniqueOrThrow({ where: { id }, select: { closedAt: true, closedById: true, closureNote: true, closureOverride: true } });
+    const pjo = await db.productionJobOrder.findUniqueOrThrow({ where: { id }, select: { closedAt: true, closedById: true, closureNote: true, closureOverride: true, wmsReceiptRef: true } });
     const closedBy = pjo.closedById ? await db.user.findUnique({ where: { id: pjo.closedById }, select: { fullName: true } }) : null;
-    res.json(ok({ ...check, closure: pjo.closedAt ? { closedAt: pjo.closedAt, closedBy: closedBy?.fullName ?? null, note: pjo.closureNote, override: pjo.closureOverride } : null }));
+    res.json(ok({ ...check, closure: pjo.closedAt ? { closedAt: pjo.closedAt, closedBy: closedBy?.fullName ?? null, note: pjo.closureNote, override: pjo.closureOverride, wmsReceiptRef: pjo.wmsReceiptRef } : null }));
   });
   r.post("/completion/:id/complete", requirePermission("planning.completion.complete"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ note: text(500), override: z.boolean().default(false) }));
+    const input = body(req, z.object({ note: text(500), override: z.boolean().default(false), wmsReceiptRef: text(60) }));
     const user = requireUser(req);
     const result = await db.$transaction((tx) => completePjo(tx, actor(req), id, { ...input, canOverride: hasPermission(user, "planning.completion.override") }, deps.now()));
     res.json(ok(result));
@@ -224,6 +224,7 @@ export function materialMovementRoutes(deps: Deps) {
           qty: q(t.qty),
           uom: t.uom,
           lotRef: t.lotRef,
+          wmsRef: t.wmsRef,
           reason: t.reasonCode ? `${t.reasonCode.code} – ${t.reasonCode.description}` : null,
           machine: t.machineId ? (machineOf.get(t.machineId) ?? null) : null,
           process: t.woProcessId ? (stepOf.get(t.woProcessId) ?? null) : null,
@@ -267,6 +268,7 @@ export function materialMovementRoutes(deps: Deps) {
           clientTxnId: txnId,
           qty,
           lotRef: text(80),
+          wmsRef: text(60),
           reasonCodeId: z.uuid().optional().nullable(),
           machineId: z.uuid().optional().nullable(),
           woProcessId: z.uuid().optional().nullable(),
@@ -300,7 +302,7 @@ export function materialMovementRoutes(deps: Deps) {
     const where: Prisma.MaterialTransactionWhereInput = {
       ...(f.type ? { type: f.type } : {}),
       ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(`${f.from}T00:00:00`) } : {}), ...(f.to ? { lt: new Date(`${addDays(f.to, 1)}T00:00:00`) } : {}) } } : {}),
-      ...(f.q ? { OR: [{ txnNo: { contains: f.q } }, { lotRef: { contains: f.q } }, { mrs: { mrsNo: { contains: f.q } } }, { line: { materialCode: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ txnNo: { contains: f.q } }, { lotRef: { contains: f.q } }, { wmsRef: { contains: f.q } }, { mrs: { mrsNo: { contains: f.q } } }, { line: { materialCode: { contains: f.q } } }] } : {}),
     };
     const [total, rows] = await Promise.all([
       db.materialTransaction.count({ where }),
@@ -337,6 +339,7 @@ export function materialMovementRoutes(deps: Deps) {
           qty: q(t.qty),
           uom: t.uom,
           lotRef: t.lotRef,
+          wmsRef: t.wmsRef,
           reason: t.reasonCode ? `${t.reasonCode.code} – ${t.reasonCode.description}` : null,
           machine: t.machineId ? (machineOf.get(t.machineId) ?? null) : null,
           process: t.woProcessId ? (stepOf.get(t.woProcessId) ?? null) : null,

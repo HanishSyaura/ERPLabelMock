@@ -1,4 +1,5 @@
 import type { Machine, WorkOrder, WorkOrderProcess } from "../../generated/prisma/client";
+import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
 import type { Db, DbOrTx, Tx } from "../../lib/prisma";
@@ -125,7 +126,7 @@ export async function machineBlockers(db: DbOrTx, machine: Machine & { categoryI
  * Which route step of this Work Order can run on this machine, or why not.
  * Returns the step (lowest eligible seq) plus blockers when none qualifies.
  */
-export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: Machine, user: AuthUser) {
+export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: Machine, user: AuthUser, now?: Date) {
   const blockers: Blocker[] = [...(await machineBlockers(db, machine, user))];
   if (wo.status === "PLANNED") blockers.push({ code: "WO_NOT_RELEASED", message: `${wo.woNo} is not released for production yet.` });
   else if (wo.status === "ON_HOLD") blockers.push({ code: "WO_ON_HOLD", message: `${wo.woNo} is on hold${wo.holdReason ? `: ${wo.holdReason}` : ""}.` });
@@ -201,8 +202,40 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
   const step = blockers.length ? null : chosen;
   const change = !chosen && WORKABLE_WO.has(wo.status) && machine.isActive && !BLOCKED_MACHINE.has(machine.status) ? movable : null;
   // Warnings never stop Check In: the floor decides (the dashboard keeps "Running without full material" open).
-  const warnings = step ? await materialWarnings(db, wo) : [];
+  const warnings = step ? [...(await materialWarnings(db, wo)), ...(await machineFitWarnings(db, wo, machine, now))] : [];
   return { step, blockers, warnings, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
+}
+
+/**
+ * Does the job fit the machine (Machine Master capacity against the Master Card frozen
+ * on the order), and is the machine due for maintenance? Warnings only, never blockers:
+ * the capacity is what the factory typed, the floor decides. Blank capacity = not checked.
+ */
+export async function machineFitWarnings(db: DbOrTx, wo: WorkOrder, machine: Machine, now?: Date): Promise<Blocker[]> {
+  const out: Blocker[] = [];
+  const card = await db.workOrder.findUnique({ where: { id: wo.id }, select: { pjo: { select: { masterCardRevision: { select: { spec: true } } } } } });
+  const spec = (card?.pjo.masterCardRevision?.spec ?? null) as { bomDetail?: { widthMm?: number | null }[]; colourSpec?: unknown[]; dieCutId?: string | null } | null;
+  if (spec) {
+    const width = Math.max(0, ...(spec.bomDetail ?? []).map((b) => Number(b.widthMm ?? 0)));
+    if (machine.maxWebWidthMm && width > machine.maxWebWidthMm)
+      out.push({ code: "WEB_TOO_WIDE", message: `The web is ${width} mm wide; ${machine.code} takes up to ${machine.maxWebWidthMm} mm.` });
+    const colours = spec.colourSpec?.length ?? 0;
+    if (machine.colourStations && colours > machine.colourStations)
+      out.push({ code: "TOO_MANY_COLOURS", message: `The label has ${colours} colours; ${machine.code} has ${machine.colourStations} stations.` });
+    const die = spec.dieCutId ? await db.dieCut.findUnique({ where: { id: spec.dieCutId }, select: { code: true, repeatMm: true } }) : null;
+    if (die?.repeatMm) {
+      const r = Number(die.repeatMm);
+      if ((machine.minRepeatMm && r < Number(machine.minRepeatMm)) || (machine.maxRepeatMm && r > Number(machine.maxRepeatMm)))
+        out.push({ code: "REPEAT_OUT_OF_RANGE", message: `Die ${die.code} repeat ${r} mm is outside ${machine.code} (${machine.minRepeatMm ? Number(machine.minRepeatMm) : "…"}–${machine.maxRepeatMm ? Number(machine.maxRepeatMm) : "…"} mm).` });
+    }
+  }
+  if (now) {
+    // DATE column = UTC midnight of the plant day (lib/day).
+    const today = dateColumn(dayKey(now));
+    const due = await db.maintenancePlan.findMany({ where: { machineId: machine.id, status: "ACTIVE", nextDueDate: { lt: today } }, select: { title: true, nextDueDate: true }, orderBy: { nextDueDate: "asc" }, take: 3 });
+    if (due.length) out.push({ code: "MAINTENANCE_OVERDUE", message: `Maintenance overdue on ${machine.code}: ${due.map((d) => `${d.title} (due ${dateColumnKey(d.nextDueDate)})`).join(", ")}.` });
+  }
+  return out;
 }
 
 /**
@@ -233,7 +266,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
     const running = await tx.productionSession.findFirstOrThrow({ where: { machineId: machine.id, status: "RUNNING" }, include: { workOrder: { select: { woNo: true } } } });
     throw errors.rule("MACHINE_BUSY", `Machine ${machine.code} is already running ${running.workOrder.woNo}. Check Out first.`);
   }
-  const first = await workOrderEligibility(tx, wo, machine, a.user);
+  const first = await workOrderEligibility(tx, wo, machine, a.user, now);
   if (!first.step) throw errors.rule(first.blockers[0]!.code, first.blockers[0]!.message, { blockers: first.blockers });
   // Lock the chosen step and re-check under the lock.
   await lockProcess(tx, first.step.id);

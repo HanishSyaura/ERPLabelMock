@@ -6,6 +6,7 @@ import { Badge, Spinner } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { HandoverFloorView, type HandoverFloor } from "@/modules/shopfloor/handover-floor";
+import { useProcesses } from "@/modules/planning/api";
 import { useAuth } from "@/stores/auth";
 import { Alert, FormScreen, TextInput } from "./handheld-app";
 import { ModuleBand } from "./handheld-home";
@@ -22,6 +23,9 @@ interface Handover {
   givenAt: string;
   givenBy: string | null;
   mine: boolean;
+  receivedAt: string | null;
+  receivedBy: string | null;
+  receivedNote: string | null;
 }
 interface FloorAnswer {
   day: string;
@@ -58,6 +62,9 @@ export function HandheldHandover() {
   const qc = useQueryClient();
   const record = can("shopfloor.handover.record");
   const list = useQuery({ queryKey: ["handovers", "hh"], queryFn: () => api.get<Handover[]>(`/shopfloor/handovers${qs({ open: "1", page: 1, pageSize: 10 })}`) });
+  // Already received: still readable on the floor (an operator who comes in after the shift leader received it).
+  const recent = useQuery({ queryKey: ["handovers", "hh", "recent"], queryFn: () => api.get<Handover[]>(`/shopfloor/handovers${qs({ page: 1, pageSize: 10 })}`) });
+  const received = (recent.data ?? []).filter((h) => h.receivedAt).slice(0, 5);
   const [open, setOpen] = useState<Handover | null>(null);
   const [writing, setWriting] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -90,24 +97,41 @@ export function HandheldHandover() {
       ) : (
         <div className="grid gap-2">
           {list.data.map((h) => (
-            <button key={h.id} type="button" onClick={() => (setDone(null), setOpen(h))} className="flex min-h-16 w-full items-center gap-3 rounded-md edge press bg-surface p-3 text-left">
-              <span className="min-w-0 flex-1">
-                <span className="block text-lg font-semibold">
-                  {h.shift.name}, {formatDate(h.day)}
-                  {h.area && `, ${h.area}`}
-                </span>
-                <span className="line-clamp-2 block text-sm text-muted">{h.notes}</span>
-                <span className="block text-xs text-muted">
-                  {h.givenBy}, {formatDateTime(h.givenAt)}
-                </span>
-              </span>
-              {h.mine && <Badge tone="neutral">Yours</Badge>}
-              <ChevronRight className="size-6 text-muted" />
-            </button>
+            <Row key={h.id} h={h} onOpen={() => (setDone(null), setOpen(h))} />
           ))}
         </div>
       )}
+      {received.length > 0 && (
+        <>
+          <h2 className="text-lg font-semibold">Received recently</h2>
+          <div className="grid gap-2">
+            {received.map((h) => (
+              <Row key={h.id} h={h} onOpen={() => (setDone(null), setOpen(h))} />
+            ))}
+          </div>
+        </>
+      )}
     </div>
+  );
+}
+
+function Row({ h, onOpen }: { h: Handover; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} className="flex min-h-16 w-full items-center gap-3 rounded-md edge press bg-surface p-3 text-left">
+      <span className="min-w-0 flex-1">
+        <span className="block text-lg font-semibold">
+          {h.shift.name}, {formatDate(h.day)}
+          {h.area && `, ${h.area}`}
+        </span>
+        <span className="line-clamp-2 block text-sm text-muted">{h.notes}</span>
+        <span className="block text-xs text-muted">
+          {h.givenBy}, {formatDateTime(h.givenAt)}
+          {h.receivedAt && ` · received by ${h.receivedBy ?? "—"}`}
+        </span>
+      </span>
+      {h.mine && <Badge tone="neutral">Yours</Badge>}
+      <ChevronRight className="size-6 text-muted" />
+    </button>
   );
 }
 
@@ -133,7 +157,12 @@ function ReadForm({ h, record, onCancel, onDone }: { h: Handover; record: boolea
       <div className="rounded-md edge bg-surface p-3">
         <HandoverFloorView floor={h.floor} links={false} />
       </div>
-      {record && !h.mine ? (
+      {h.receivedAt ? (
+        <p className="text-base text-muted">
+          Received by {h.receivedBy ?? "—"}, {formatDateTime(h.receivedAt)}
+          {h.receivedNote && `: ${h.receivedNote}`}
+        </p>
+      ) : record && !h.mine ? (
         <>
           <TextInput label="Note (optional)" value={note} onChange={setNote} />
           <ErrorBox error={error} />
@@ -152,6 +181,8 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
   const [shiftId, setShiftId] = useState("");
   const floor = useQuery({ queryKey: ["handovers", "floor", "hh", shiftId], queryFn: () => api.get<FloorAnswer>(`/shopfloor/handovers/floor${qs({ shiftId })}`), staleTime: 0, placeholderData: (prev) => prev });
   const [notes, setNotes] = useState("");
+  const [area, setArea] = useState("");
+  const processes = useProcesses("ACTIVE");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const chosen = shiftId || floor.data?.shiftId || "";
@@ -159,7 +190,7 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
     setSaving(true);
     setError(null);
     try {
-      await api.post("/shopfloor/handovers", { day: floor.data?.day, shiftId: chosen, area: null, notes });
+      await api.post("/shopfloor/handovers", { day: floor.data?.day, shiftId: chosen, area: area || null, notes });
       onDone();
     } catch (e) {
       setError(asApiError(e));
@@ -176,6 +207,17 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
           {floor.data?.shifts.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name} ({s.startTime}–{s.endTime})
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="mb-1 block text-base font-medium">Area</span>
+        <select value={area} onChange={(e) => setArea(e.target.value)} className="select h-14 w-full text-lg">
+          <option value="">Whole floor</option>
+          {processes.data?.map((p) => (
+            <option key={p.id} value={p.name}>
+              {p.name}
             </option>
           ))}
         </select>

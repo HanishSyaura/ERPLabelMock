@@ -1,3 +1,5 @@
+import { useUsableDeviations } from "./deviations";
+import { PhotoEvidence } from "./photos";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ClipboardCheck, Plus, RotateCcw, Trash2, XCircle } from "lucide-react";
@@ -166,7 +168,7 @@ function IqcCheckInDialog({ onClose }: { onClose: () => void }) {
   const [search, setSearch] = useState("");
   const parts = useQuery({ queryKey: ["qc", "part-lookup", search], queryFn: () => api.get<PartOption[]>(`/materials/lookup${qs({ q: search })}`) });
   const templates = useInspectionTemplates({ type: "IQC", status: "ACTIVE" });
-  const [form, setForm] = useState({ materialId: "", lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "", templateId: "", remarks: "" });
+  const [form, setForm] = useState({ materialId: "", lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "", templateId: "", remarks: "" });
   const part = parts.data?.find((p) => p.id === form.materialId);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const save = useQcMutation(() => api.post<{ id: string; inspNo: string }>("/qc/iqc", { ...form, templateId: form.templateId || null, sampleSize: form.sampleSize || null }));
@@ -208,6 +210,7 @@ function IqcCheckInDialog({ onClose }: { onClose: () => void }) {
         <Field label={`Quantity${part ? ` (${part.uom})` : ""}`} required error={field("qty")}>{(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} />}</Field>
         <Field label="Supplier" error={field("supplierName")} hint="Defaults to the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={form.supplierName} onChange={set("supplierName")} /><NotInMaster kind="supplierName" value={form.supplierName} /><SupplierNameOptions /></>}</Field>
         <Field label="Delivery order / GRN" error={field("deliveryRef")}>{(p) => <Input {...p} value={form.deliveryRef} onChange={set("deliveryRef")} />}</Field>
+        <Field label="Purchase order no." hint="Keyed in from the Purchase system" error={field("purchaseOrderRef")}>{(p) => <Input {...p} value={form.purchaseOrderRef} onChange={set("purchaseOrderRef")} />}</Field>
         <Field label="Sample size" error={field("sampleSize")} hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={form.sampleSize} onChange={set("sampleSize")} />}</Field>
         <Field label="Template" error={field("templateId")} hint="Empty = the part category's default.">
           {(p) => (
@@ -369,6 +372,7 @@ function InspectionDetailPage({ type }: { type: QcType }) {
                 <Info label="Lot / roll">{i.lotRef}</Info>
                 <Info label="Supplier">{i.supplierName ?? "—"}</Info>
                 <Info label="Delivery / GRN">{i.deliveryRef ?? "—"}</Info>
+                {i.purchaseOrderRef && <Info label="Purchase order">{i.purchaseOrderRef}</Info>}
               </>
             ) : (
               <>
@@ -449,6 +453,9 @@ function InspectionDetailPage({ type }: { type: QcType }) {
           </ul>
         </Card>
       )}
+      <div className="mt-4">
+        <PhotoEvidence target={{ inspectionId: i.id }} title="Photos of the lot and defects" />
+      </div>
       {dialog === "ncr" && <NcrDialog from={{ source: type === "IQC" ? "INCOMING" : "FINAL", qcInspectionId: i.id, label: i.inspNo, workOrder: i.workOrder && { id: i.workOrder.id, label: i.workOrder.woNo } }} onClose={() => setDialog(null)} onDone={(n) => navigate(`/qc/ncr/${n}`)} />}
       {dialog === "dispose" && <DispositionDialog i={i} onClose={() => setDialog(null)} />}
     </>
@@ -610,7 +617,9 @@ export function DispositionDialog({ i, onClose }: { i: InspectionDetail; onClose
   const { field, handle } = useFormError();
   const [disposition, setDisposition] = useState<Disposition | "">("");
   const [note, setNote] = useState("");
-  const save = useQcMutation(() => api.post(`/qc/inspections/${i.id}/disposition`, { disposition, note }));
+  const [deviationId, setDeviationId] = useState("");
+  const usable = useUsableDeviations(i.workOrder?.id, i.type === "OQC");
+  const save = useQcMutation(() => api.post(`/qc/inspections/${i.id}/disposition`, { disposition, note, deviationId: disposition === "USE_AS_IS" && deviationId ? deviationId : null }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, { onSuccess: () => (toast.success(`${i.inspNo}: ${DISPOSITION_LABEL[disposition as Disposition].toLowerCase()}.`), onClose()), onError: handle });
@@ -640,6 +649,20 @@ export function DispositionDialog({ i, onClose }: { i: InspectionDetail; onClose
           ))}
         </div>
         {field("disposition") && <p className="text-sm text-danger">{field("disposition")}</p>}
+        {disposition === "USE_AS_IS" && i.type === "OQC" && (
+          <Field label="Approved deviation" hint={usable.data && !usable.data.length ? "None approved for this Job Order. Ask for one under QC › NCR / CAPA › Deviations if the customer must agree." : "Optional: the deviation or customer concession this decision relies on"} error={field("deviationId")}>
+            {(p) => (
+              <Select {...p} value={deviationId} onChange={(e) => setDeviationId(e.target.value)}>
+                <option value="">None</option>
+                {usable.data?.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.devNo}: {d.description.slice(0, 60)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
         <Field label="Reason" required error={field("note")}>{(p) => <Textarea {...p} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
       </form>
     </Dialog>

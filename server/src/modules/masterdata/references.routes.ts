@@ -7,7 +7,7 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
-import { code, statusSchema, text, wholeNumber } from "./fields";
+import { code, percent, statusSchema, text, wholeNumber } from "./fields";
 
 /**
  * Supporting references (mounted at /master-data): Unit of Measure, Customer, End User,
@@ -109,6 +109,15 @@ const MASTERS: MasterDef[] = [
       paymentTerms: text(60),
       packingNote: text(500),
       salesMayApproveSample: z.preprocess((v) => (v === "true" ? true : v === "false" || v === "" ? false : v), z.boolean()).default(false),
+      // Quality requirements: shown on the Job Order, traveller and OQC; never enforced.
+      overDeliveryPct: percent("the over-delivery allowed"),
+      underDeliveryPct: percent("the under-delivery allowed"),
+      aql: text(40),
+      coaRequired: z.preprocess((v) => (v === "true" ? true : v === "false" || v === "" ? false : v), z.boolean()).default(false),
+      labelsPerRoll: wholeNumber(1, 10_000_000, "the labels per roll"),
+      coreMm: wholeNumber(1, 1000, "the core in mm"),
+      winding: text(20),
+      maxSplicesPerRoll: wholeNumber(0, 100, "the splices per roll"),
       remarks: text(500),
     }),
   },

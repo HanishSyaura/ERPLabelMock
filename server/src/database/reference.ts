@@ -2,7 +2,8 @@ import type { Db } from "../lib/prisma";
 import { NUMBER_SEQUENCES } from "../lib/numbering";
 import { ADMIN_ROLE_CODE, PERMISSIONS, ROLE_TEMPLATES } from "../modules/access/catalog";
 import { DEFAULT_UOMS } from "../modules/bom/uom";
-import { DEFAULT_BREAKDOWN_REASONS } from "../modules/planning/reasons";
+import { DEFAULT_BREAKDOWN_REASONS, STARTER_REASONS } from "../modules/planning/reasons";
+import { STARTER_DEFECTS } from "../modules/qc/defect-defaults";
 
 /**
  * Idempotent reference data, safe in every environment:
@@ -12,9 +13,10 @@ import { DEFAULT_BREAKDOWN_REASONS } from "../modules/planning/reasons";
  *   granted to existing system roles whose template lists them.
  * - document number sequences inserted when missing.
  * - default units of measure inserted when missing (never changed afterwards).
+ * - starter reason codes / defects for a label plant, only where the list is empty.
  */
-export async function syncReferenceData(db: Db) {
-  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0, uoms: 0, breakdownReasons: 0 };
+export async function syncReferenceData(db: Db, opts: { starterLists?: boolean } = {}) {
+  const summary = { permissions: 0, rolesCreated: 0, grantsAdded: 0, sequences: 0, uoms: 0, breakdownReasons: 0, starterReasons: 0, starterDefects: 0 };
   await db.$transaction(async (tx) => {
     const existing = new Set((await tx.permission.findMany({ select: { key: true } })).map((p) => p.key));
     const newKeys = new Set<string>();
@@ -72,6 +74,17 @@ export async function syncReferenceData(db: Db) {
     if (newReasons.length) {
       await tx.reasonCode.createMany({ data: newReasons.map((r) => ({ category: "BREAKDOWN" as const, code: r.code, description: r.description })) });
       summary.breakdownReasons += newReasons.length;
+    }
+
+    // Starter lists for a label plant: only into an empty category / an empty Defect Master.
+    if (opts.starterLists !== false) for (const [category, list] of Object.entries(STARTER_REASONS) as [keyof typeof STARTER_REASONS, { code: string; description: string }[]][]) {
+      if (await tx.reasonCode.count({ where: { category } })) continue;
+      await tx.reasonCode.createMany({ data: list.map((r) => ({ category, code: r.code, description: r.description })) });
+      summary.starterReasons += list.length;
+    }
+    if (opts.starterLists !== false && !(await tx.defectCode.count())) {
+      await tx.defectCode.createMany({ data: STARTER_DEFECTS.map((d) => ({ ...d })) });
+      summary.starterDefects += STARTER_DEFECTS.length;
     }
   });
   return summary;

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardCheck, ClipboardList, Disc3, Droplet, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
+import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardCheck, ClipboardList, Disc3, Droplet, Gauge, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
 import { checkoutLabel, CHECKOUT_TYPES, StatusBadge, statusLabel } from "@/components/status";
@@ -62,6 +62,8 @@ export interface Dashboard {
     firstArticle: { required: boolean; passed: boolean; inspNo: string | null };
     /** Set-up sheet of the process; null = none. */
     setup: { template: string; recorded: boolean } | null;
+    /** Process parameters of the process; null = none. ok = latest record within limits. */
+    parameters: { template: string; lastAt: string | null; ok: boolean | null } | null;
     workOrder: { id: string; woNo: string; status: string; quantity: string; uom: string; pjo: WoView["pjo"] };
     process: { id: string; name: string; seq: number; routeLength: number; quantities: Quantities; rejectLimit: RejectLimit; allowSplit: boolean };
   } | null;
@@ -177,7 +179,7 @@ function HandheldLogin() {
 // Machine dashboard (Steps 3–6)
 // ---------------------------------------------------------------------------
 
-type Panel = { kind: "output" } | { kind: "setup" } | { kind: "inspect" } | { kind: "rolls" } | { kind: "ink" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
+type Panel = { kind: "output" } | { kind: "setup" } | { kind: "parameters" } | { kind: "inspect" } | { kind: "rolls" } | { kind: "ink" } | { kind: "stop" } | { kind: "checkout" } | { kind: "breakdown" } | { kind: "result"; ok: boolean; title: string; lines: string[]; notice?: Notice } | null;
 export type Notice = ReturnType<typeof rejectNotice>;
 
 /** Cut queue: stop this job, start the urgent one, continue the stopped one. */
@@ -256,6 +258,16 @@ export function HandheldMachine() {
   if (panel?.kind === "output" && cur) return <OutputForm session={cur} onCancel={() => setPanel(null)} onDone={(lines, notice) => setPanel({ kind: "result", ok: true, title: "Output saved", lines, notice })} />;
   if (panel?.kind === "checkout" && cur) return <CheckOutForm session={cur} cut={d.cutQueue.stop} onCancel={() => setPanel(null)} onDone={(title, lines, _type, notice) => setPanel({ kind: "result", ok: true, title, lines, notice })} />;
   if (panel?.kind === "stop" && cur) return <StopForm session={cur} onCancel={() => setPanel(null)} onDone={() => (setPanel(null), void refresh())} />;
+  if (panel?.kind === "parameters" && cur)
+    return (
+      <SetupForm
+        kind="PARAMETERS"
+        sessionId={cur.sessionId}
+        subtitle={`${cur.workOrder.woNo}, ${cur.process.name}`}
+        onCancel={() => setPanel(null)}
+        onDone={(ok) => setPanel({ kind: "result", ok, title: "Parameters saved", lines: ok ? [] : ["A parameter is outside its limits. Your supervisor is notified; correct the machine and record again."] })}
+      />
+    );
   if (panel?.kind === "setup" && cur)
     return (
       <SetupForm
@@ -330,6 +342,11 @@ export function HandheldMachine() {
               {cur.setup && can("shopfloor.output.record") && (
                 <Button size="xl" icon={<Wrench className="size-6" />} onClick={() => setPanel({ kind: "setup" })}>
                   {cur.setup.recorded ? "Set-up sheet (recorded)" : "Set-up sheet"}
+                </Button>
+              )}
+              {cur.parameters && can("shopfloor.output.record") && (
+                <Button size="xl" icon={<Gauge className="size-6" />} onClick={() => setPanel({ kind: "parameters" })}>
+                  {cur.parameters.lastAt ? `Process parameters (last ${formatDateTime(cur.parameters.lastAt)}${cur.parameters.ok === false ? ", outside" : ""})` : "Process parameters"}
                 </Button>
               )}
               {!cur.stop && can("shopfloor.output.record") && (
@@ -625,7 +642,7 @@ export function OutputForm({ session, onCancel, onDone }: { session: Session; on
   const tx = useTransaction();
   const save = () =>
     tx.run(`/shopfloor/sessions/${session.sessionId}/outputs`, { goodQty: good || 0, waste: wastePayload(waste) }, (r: { addedReject: string; sessionGood: string; sessionReject: string; rejectLimit: RejectLimit }) =>
-      onDone([`+${good || 0} good, +${r.addedReject} reject`, `This session now: ${r.sessionGood} good / ${r.sessionReject} reject`], rejectNotice(session.process.name, r.rejectLimit)),
+      onDone([`+${formatQty(good || 0)} good, +${formatQty(r.addedReject)} reject`, `This session now: ${formatQty(r.sessionGood)} good / ${formatQty(r.sessionReject)} reject`], rejectNotice(session.process.name, r.rejectLimit)),
     );
   return (
     <FormScreen title="Record output" subtitle={`${session.workOrder.woNo} · ${session.process.name}`} onCancel={onCancel}>
@@ -682,8 +699,8 @@ export function CheckOutForm({ session, cut, onCancel, onDone }: { session: Sess
       (r: { status: string; sessionGood: string; sessionReject: string; processGood: string; outstanding: string; breakdownNo: string | null; machineChange: { status: string } | null; rejectLimit: RejectLimit }) =>
         onDone("Production ended", [
           `${session.workOrder.woNo} – ${checkoutLabel(type)}`,
-          `This session: ${r.sessionGood} good / ${r.sessionReject} reject`,
-          `Process total: ${r.processGood} · outstanding ${r.outstanding}`,
+          `This session: ${formatQty(r.sessionGood)} good / ${formatQty(r.sessionReject)} reject`,
+          `Process total: ${formatQty(r.processGood)} · outstanding ${formatQty(r.outstanding)}`,
           ...(r.breakdownNo ? [`Breakdown ${r.breakdownNo} recorded. Machine blocked until released.`] : []),
           ...(r.machineChange ? [r.machineChange.status === "APPROVED" ? "Machine change applied. Check In on the new machine." : "Machine change waiting for supervisor approval."] : []),
           ...(cut ? [`Next on this machine: ${cut.urgentWoNo} (cut queue)`] : []),
@@ -761,7 +778,7 @@ export function BreakdownForm({ machine, session, onCancel, onDone }: { machine:
       {session && (
         <>
           <QtyInput label="Latest total good this session" value={good} onChange={setGood} unit={session.workOrder.uom} />
-          <p className="text-sm text-muted">Already recorded: {session.machineGood} good / {session.machineReject} reject.</p>
+          <p className="text-sm text-muted">Already recorded: {formatQty(session.machineGood)} good / {formatQty(session.machineReject)} reject.</p>
           <WasteEditor workOrderId={session.workOrder.id} uom={session.workOrder.uom} lines={waste} onChange={setWaste} />
         </>
       )}
@@ -970,7 +987,10 @@ export function QtyInput({ label, value, onChange, unit, autoFocus }: { label: s
       <div className="flex items-center gap-2">
         <input
           value={value}
-          onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
+          // Leading zeros dropped: typing over a prefilled "0" gives 1500, not 01500.
+          onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, "").replace(/^0+(?=\d)/, ""))}
+          // Select the figure so a new count replaces it instead of adding digits.
+          onFocus={(e) => e.currentTarget.select()}
           inputMode="decimal"
           autoFocus={autoFocus}
           className="h-14 min-w-0 flex-1 rounded-md edge bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"

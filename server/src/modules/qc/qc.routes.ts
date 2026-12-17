@@ -70,6 +70,7 @@ export function qcRoutes(deps: Deps) {
     lotRef: i.lotRef,
     supplierName: i.supplierName,
     deliveryRef: i.deliveryRef,
+    purchaseOrderRef: i.purchaseOrderRef,
     workOrder: i.workOrder
       ? { id: i.workOrder.id, woNo: i.workOrder.woNo, pjoId: i.workOrder.pjo.id, pjoNo: i.workOrder.pjo.pjoNo, customerRef: i.workOrder.pjo.customerRef, fatherCode: i.workOrder.pjo.bom.fatherCode, labelDescription: i.workOrder.pjo.artworkRevision.labelDescription }
       : null,
@@ -98,6 +99,7 @@ export function qcRoutes(deps: Deps) {
                 { inspNo: { contains: f.q } },
                 { lotRef: { contains: f.q } },
                 { deliveryRef: { contains: f.q } },
+                { purchaseOrderRef: { contains: f.q } },
                 { supplierName: { contains: f.q } },
                 { material: { code: { contains: f.q } } },
                 { workOrder: { woNo: { contains: f.q } } },
@@ -152,6 +154,7 @@ export function qcRoutes(deps: Deps) {
         lotRef: z.string().trim().min(1, "Enter the lot / roll no.").max(60),
         supplierName: text(120),
         deliveryRef: text(60),
+        purchaseOrderRef: text(60),
         qty,
         uom: text(10),
         sampleSize: optQty,
@@ -207,11 +210,11 @@ export function qcRoutes(deps: Deps) {
 
   r.post("/inspections/:id/disposition", requireAnyPermission("qc.iqc.disposition", "qc.oqc.disposition"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ disposition: z.enum(["USE_AS_IS", "REJECT", "REWORK", "RETURN_TO_SUPPLIER"]), note: z.string().trim().min(1, "Give the reason for this disposition").max(500) }));
+    const input = body(req, z.object({ disposition: z.enum(["USE_AS_IS", "REJECT", "REWORK", "RETURN_TO_SUPPLIER"]), note: z.string().trim().min(1, "Give the reason for this disposition").max(500), deviationId: z.uuid().nullable().optional() }));
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.disposition`)) throw errors.forbidden();
-    res.json(ok(await db.$transaction((tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now()))));
+    res.json(ok(await db.$transaction((tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now(), input.deviationId ?? null))));
   });
 
   r.post("/inspections/:id/reinspect", requirePermission("qc.oqc.inspect"), async (req, res) => {
@@ -234,7 +237,7 @@ export function qcRoutes(deps: Deps) {
     };
     const [total, rows] = await Promise.all([
       db.shippingLabel.count({ where }),
-      db.shippingLabel.findMany({ where, orderBy: [{ createdAt: "desc" }, { cartonNo: "asc" }], skip: (f.page - 1) * f.pageSize, take: f.pageSize, include: { inspection: { select: { id: true, inspNo: true } }, template: { select: { code: true, name: true } } } }),
+      db.shippingLabel.findMany({ where, orderBy: [{ inspection: { inspNo: "desc" } }, { cartonNo: "asc" }, { createdAt: "asc" }] /* newest lot first, its cartons 1/n, 2/n … in order */, skip: (f.page - 1) * f.pageSize, take: f.pageSize, include: { inspection: { select: { id: true, inspNo: true } }, template: { select: { code: true, name: true } } } }),
     ]);
     res.json(
       ok(
@@ -260,19 +263,30 @@ export function qcRoutes(deps: Deps) {
       .filter((x) => x.remaining.gt(0));
   }
 
+  /**
+   * Qty per carton from the Master Card (rolls per carton; × labels per roll when the lot is
+   * counted in labels). A suggestion for the label form only; null when the card lacks either.
+   */
+  const perCarton = (spec: unknown, uom: string) => {
+    const s = (spec ?? {}) as { labelsPerRoll?: number | null; rollsPerCarton?: number | null };
+    if (!s.rollsPerCarton) return null;
+    if (/^ROLLS?$/i.test(uom)) return String(s.rollsPerCarton);
+    return s.labelsPerRoll ? String(s.labelsPerRoll * s.rollsPerCarton) : null;
+  };
+
   /** OQC lots that can still be labelled. */
   r.get("/labels/ready", requirePermission("qc.label.generate"), async (_req, res) => {
     const left = new Map((await lotsToLabel()).map((x) => [x.id, x]));
     const lots = await db.qcInspection.findMany({
       where: { id: { in: [...left.keys()] } },
       orderBy: { checkedOutAt: "desc" },
-      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } } } } } } },
+      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } }, masterCardRevision: { select: { spec: true } } } } } } },
     });
     res.json(
       ok(
         lots.map((i) => {
           const { labelled, remaining } = left.get(i.id)!;
-          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder?.pjo.bom.fatherCode ?? null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining) };
+          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder?.pjo.bom.fatherCode ?? null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining), suggestedPerCarton: perCarton(i.workOrder?.pjo.masterCardRevision?.spec, i.uom) };
         }),
       ),
     );
@@ -317,14 +331,16 @@ export function qcRoutes(deps: Deps) {
       if (cartons > 500) throw errors.validation([{ path: "qtyPerCarton", message: `That makes ${cartons} labels; at most 500 at a time` }]);
       const wo = insp.workOrder!;
       const pjo = wo.pjo;
-      const spec = (pjo.masterCardRevision?.spec ?? {}) as { endUser?: string | null; supplierCode?: string | null; labelsPerRoll?: number | null };
+      const spec = (pjo.masterCardRevision?.spec ?? {}) as { endUser?: string | null; supplierCode?: string | null; labelsPerRoll?: number | null; customerPartCode?: string | null };
+      // A sample order keeps the customer name in customerRef and the request no. in productRef.
+      const sample = pjo.kind === "SAMPLE";
       const company = await tx.documentSetting.findUnique({ where: { id: "company" }, select: { companyName: true } });
       const base: Partial<Record<ShippingField, string | null>> = {
-        customerName: pjo.product?.customerName ?? null,
+        customerName: pjo.product?.customerName ?? (sample ? pjo.customerRef : null),
         productCode: pjo.product?.productCode ?? pjo.productRef ?? null,
         productName: pjo.product?.name ?? null,
-        customerPartNo: pjo.product?.customerPartNo ?? null,
-        customerRef: pjo.customerRef,
+        customerPartNo: pjo.product?.customerPartNo ?? spec.customerPartCode ?? null,
+        customerRef: sample ? pjo.productRef : pjo.customerRef,
         fatherCode: pjo.bom.fatherCode,
         labelDescription: pjo.artworkRevision.labelDescription,
         artworkRevision: String(pjo.artworkRevision.revisionNo).padStart(2, "0"),

@@ -17,6 +17,8 @@ export const TEST_PASSWORD = "Test-password-123";
 
 /** Tables wiped before each test (TRUNCATE bypasses the audit DELETE trigger). */
 const TABLES = [
+  "quality_deviations",
+  "quality_photos",
   "sample_rounds",
   "sample_requests",
   "customer_approvals",
@@ -143,7 +145,8 @@ export function setupDb() {
       },
       { timeout: 60_000 },
     );
-    await syncReferenceData(db);
+    // Test fixtures build their own reason / defect lists (starter lists: shopfloor.test.ts).
+    await syncReferenceData(db, { starterLists: false });
   });
   afterAll(async () => {
     await db.$disconnect();

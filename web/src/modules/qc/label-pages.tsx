@@ -177,7 +177,7 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
   const toast = useToast();
   const templates = useLabelTemplates({ status: "ACTIVE", type: "SHIPPING" });
   const { field, handle } = useFormError();
-  const [form, setForm] = useState({ templateId: "", totalQty: lot.remainingQty, qtyPerCarton: "" });
+  const [form, setForm] = useState({ templateId: "", totalQty: lot.remainingQty, qtyPerCarton: lot.suggestedPerCarton ?? "" });
   const cartons = Number(form.qtyPerCarton) > 0 && Number(form.totalQty) > 0 ? Math.ceil(Number(form.totalQty) / Number(form.qtyPerCarton)) : null;
   const save = useQcMutation(() => api.post<{ ids: string[]; cartons: number }>("/qc/labels", { inspectionId: lot.id, ...form, templateId: form.templateId || templates.data?.[0]?.id }));
   const submit = (e: FormEvent) => {
@@ -213,7 +213,7 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
           )}
         </Field>
         <Field label={`Total to label (${lot.uom})`} required error={field("totalQty")}>{(p) => <Input {...p} inputMode="decimal" value={form.totalQty} onChange={(e) => setForm((f) => ({ ...f, totalQty: e.target.value }))} />}</Field>
-        <Field label={`Qty per carton (${lot.uom})`} required error={field("qtyPerCarton")}>{(p) => <Input {...p} inputMode="decimal" value={form.qtyPerCarton} onChange={(e) => setForm((f) => ({ ...f, qtyPerCarton: e.target.value }))} autoFocus />}</Field>
+        <Field label={`Qty per carton (${lot.uom})`} required error={field("qtyPerCarton")} hint={lot.suggestedPerCarton ? "From the Master Card (labels per roll × rolls per carton)" : undefined}>{(p) => <Input {...p} inputMode="decimal" value={form.qtyPerCarton} onChange={(e) => setForm((f) => ({ ...f, qtyPerCarton: e.target.value }))} autoFocus />}</Field>
         {cartons && (
           <p className="text-sm text-muted sm:col-span-2">
             {cartons} carton label{cartons === 1 ? "" : "s"}

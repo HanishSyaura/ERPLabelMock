@@ -8,8 +8,10 @@ import { answerText, limitText, type SetupState } from "@/modules/shopfloor/setu
 import { Alert, FormScreen, TxButton, TxError, useTransaction } from "./handheld-app";
 
 /** Set-up sheet of the running session, with the settings of last time next to it. Never blocks work. */
-export function SetupForm({ sessionId, subtitle, onCancel, onDone }: { sessionId: string; subtitle: string; onCancel: () => void; onDone: (ok: boolean) => void }) {
-  const state = useQuery({ queryKey: ["hh", "setup", sessionId], queryFn: () => api.get<SetupState>(`/shopfloor/sessions/${sessionId}/setup`) });
+export function SetupForm({ sessionId, subtitle, onCancel, onDone, kind = "SETUP" }: { sessionId: string; subtitle: string; onCancel: () => void; onDone: (ok: boolean) => void; kind?: "SETUP" | "PARAMETERS" }) {
+  const path = kind === "PARAMETERS" ? "parameters" : "setup";
+  const what = kind === "PARAMETERS" ? "process parameters" : "set-up sheet";
+  const state = useQuery({ queryKey: ["hh", path, sessionId], queryFn: () => api.get<SetupState>(`/shopfloor/sessions/${sessionId}/${path}`) });
   const [answers, setAnswers] = useState<Record<number, { pass?: boolean; value?: string }>>({});
   const [remarks, setRemarks] = useState("");
   const tx = useTransaction();
@@ -17,7 +19,7 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone }: { sessionId
   const before = state.data?.before;
   const save = () =>
     tx.run(
-      `/shopfloor/sessions/${sessionId}/setup`,
+      `/shopfloor/sessions/${sessionId}/${path}`,
       { results: items.map((_, index) => ({ index, pass: answers[index]?.pass ?? null, value: answers[index]?.value?.trim() ? Number(answers[index].value.replace(",", ".")) : null })), remarks },
       (r: { ok: boolean }) => onDone(r.ok),
     );
@@ -27,10 +29,10 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone }: { sessionId
     return was ? answerText(was) : null;
   };
   return (
-    <FormScreen title={state.data?.template?.name ?? "Set-up sheet"} subtitle={subtitle} onCancel={onCancel}>
+    <FormScreen title={state.data?.template?.name ?? (kind === "PARAMETERS" ? "Process parameters" : "Set-up sheet")} subtitle={subtitle} onCancel={onCancel}>
       {state.isPending && <Spinner />}
       {state.error && <Alert tone="danger">{(state.error as Error).message}</Alert>}
-      {state.data && !state.data.template && <Alert tone="info">This process has no set-up sheet.</Alert>}
+      {state.data && !state.data.template && <Alert tone="info">This process has no {what}.</Alert>}
       {state.data?.last && <Alert tone="info">Recorded {formatDateTime(state.data.last.recordedAt)}. Saving again adds a new record.</Alert>}
       {before && (
         <p className="text-base text-muted">
@@ -79,7 +81,7 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone }: { sessionId
             <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
           </label>
           <TxButton tx={tx} size="xl" variant="primary" className="w-full" onClick={save}>
-            Save set-up
+            {kind === "PARAMETERS" ? "Save parameters" : "Save set-up"}
           </TxButton>
           <TxError tx={tx} onRetry={save} />
         </>

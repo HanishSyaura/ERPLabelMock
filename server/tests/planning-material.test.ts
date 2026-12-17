@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addDays, dayKey } from "../src/lib/day";
+import { D } from "../src/lib/qty";
+import { roundUp } from "../src/modules/planning/material.service";
 import { setupDb } from "./db-helpers";
 
 /**
@@ -297,5 +299,14 @@ describe("Check In without material", () => {
   it("starts anyway and says so", async () => {
     const r = (await w.admin.post("/shopfloor/check-in", { machineId: w.machines.fx1, workOrderId: w.wo.id, clientTxnId: txn() }).expect(201)).body.data;
     expect(r.warnings).toEqual([expect.stringContaining("No MRS")]);
+  });
+});
+
+describe("MRS suggestion in whole units", () => {
+  it("rounds up to the decimals of the unit, never below the need", () => {
+    expect(roundUp(D("0.4"), 0).toString()).toBe("1");
+    expect(roundUp(D("34.6037"), 2).toString()).toBe("34.61");
+    expect(roundUp(D("3"), 0).toString()).toBe("3");
+    expect(roundUp(D("0.1234"), undefined).toString()).toBe("0.1234");
   });
 });

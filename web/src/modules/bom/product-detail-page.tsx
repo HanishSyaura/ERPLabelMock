@@ -45,6 +45,7 @@ import {
   type QpaLine,
 } from "./product-api";
 import { CardApproval } from "./approval-page";
+import { CompareRevisions } from "./card-compare";
 import { buildColours, ColourEditor, colourRows, ColoursCard, colourText } from "./card-colours";
 
 type Tab = "card" | "bom" | "process" | "orders" | "history";
@@ -146,6 +147,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
       {tab === "history" && (
         <div className="space-y-5">
           <Revisions p={p} />
+          <CompareRevisions p={p} />
           <HistoryView id={p.id} />
         </div>
       )}

@@ -19,6 +19,8 @@ import { inkFormulaRoutes } from "./modules/planning/ink-formula.routes";
 import { inkRoutes } from "./modules/planning/ink.routes";
 import { ncrRoutes } from "./modules/qc/ncr.routes";
 import { processInspectionRoutes } from "./modules/qc/process-inspection.routes";
+import { qualityPhotoRoutes } from "./modules/qc/photos.routes";
+import { deviationRoutes } from "./modules/qc/deviation.routes";
 import { reportRoutes } from "./modules/reports/reports.routes";
 import { downtimeRoutes } from "./modules/shopfloor/downtime.routes";
 import { handoverRoutes } from "./modules/shopfloor/handover.routes";
@@ -126,6 +128,8 @@ export function createApp(deps: Deps) {
     ["/ink/formulas", inkFormulaRoutes(deps)],
     ["/ink", inkRoutes(deps)],
     ["/qc/process-inspections", processInspectionRoutes(deps)],
+    ["/qc/photos", qualityPhotoRoutes(deps)],
+    ["/qc/deviations", deviationRoutes(deps)],
     ["/qc/ncrs", ncrRoutes(deps)],
     ["/qc", qcMasterRoutes(deps)],
     ["/qc", qcRoutes(deps)],

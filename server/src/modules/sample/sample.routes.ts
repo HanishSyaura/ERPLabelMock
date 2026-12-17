@@ -45,6 +45,7 @@ export function sampleRoutes(deps: Deps) {
   const SETUP = [requirePermission("sample.manage"), requirePermission("bom.create"), requirePermission("bom.material.manage")];
   const MANAGE = requirePermission("sample.manage");
   const APPROVE = requirePermission("sample.approve");
+  const ACCEPT = requirePermission("sample.accept");
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
 
   const roundInclude = {
@@ -208,7 +209,7 @@ export function sampleRoutes(deps: Deps) {
     res.json(ok({ id }));
   });
 
-  r.post("/:id/decision", APPROVE, async (req, res) => {
+  r.post("/:id/decision", ACCEPT, async (req, res) => {
     const { id } = params(req, idParam);
     const input = body(req, z.object({ decision: z.enum(["ACCEPTED", "DECLINED"], { message: "Choose the decision" }), note: text(1000) }));
     await db.$transaction((tx) => svc.decideRequest(tx, actor(req), id, input.decision, input.note, deps.now()));

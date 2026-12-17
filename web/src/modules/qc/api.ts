@@ -6,7 +6,7 @@ import { api, qs } from "@/lib/api";
 
 export type QcType = "IQC" | "OQC";
 /** IPQC = first article and in-process checks, SETUP = machine set-up sheet; they have templates but no lot. */
-export type TemplateType = QcType | "IPQC" | "SETUP";
+export type TemplateType = QcType | "IPQC" | "SETUP" | "PARAMETERS";
 export type QcStatus = "IN_INSPECTION" | "PASSED" | "PENDING_DISPOSITION" | "ACCEPTED" | "REJECTED" | "REWORK" | "RETURNED";
 export type Disposition = "USE_AS_IS" | "REJECT" | "REWORK" | "RETURN_TO_SUPPLIER";
 export type Severity = "MINOR" | "MAJOR" | "CRITICAL";
@@ -113,6 +113,7 @@ export interface InspectionRow {
   lotRef: string | null;
   supplierName: string | null;
   deliveryRef: string | null;
+  purchaseOrderRef: string | null;
   workOrder: { id: string; woNo: string; pjoId: string; pjoNo: string; customerRef: string | null; fatherCode: string; labelDescription: string } | null;
   template: { id: string; code: string; name: string } | null;
   reinspection: { id: string; inspNo: string; status: QcStatus } | null;
@@ -186,6 +187,8 @@ export interface ReadyLot {
   releasedQty: string;
   labelledQty: string;
   remainingQty: string;
+  /** From the Master Card (labels per roll × rolls per carton); null = not on the card. */
+  suggestedPerCarton?: string | null;
 }
 
 /** What waits on the Shipping Label page; `ready` is null without permission to make labels. */

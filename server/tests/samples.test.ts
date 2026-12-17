@@ -154,7 +154,7 @@ describe("sample rounds", () => {
     expect((await detail(id)).stage).toBe("NEW_ROUND");
     const r2 = await round(id, await draft());
     await make(r2.workOrderId, 10);
-    await qc.post(`/samples/rounds/${r2.id}/internal`, { decision: "PASS" }).expect(200);
+    await qc.post(`/samples/rounds/${r2.id}/internal`, { decision: "PASS", note: "Enough to judge" }).expect(200);
     await planner.post(`/samples/rounds/${r2.id}/dispatch`, { sentQty: 10, sentVia: "By hand" }).expect(200);
     expect((await answer(r2.id, { decision: "REJECTED" }).expect(422)).body.issues[0].path).toBe("feedback");
     await answer(r2.id, { decision: "REJECTED", feedback: "Red too dark" }).expect(200);
@@ -170,7 +170,7 @@ describe("sample rounds", () => {
     const id = await request({ source: "INTERNAL", customerName: null, reason: "MATERIAL_CHANGE", sampleType: "MATERIAL" });
     const r = await round(id, await draft());
     await make(r.workOrderId, 5);
-    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(200);
+    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS", note: "Enough to judge" }).expect(200);
     expect((await detail(id)).rounds[0]).toMatchObject({ status: "APPROVED", golden: true });
   });
 });
@@ -184,7 +184,7 @@ describe("golden sample before release", () => {
     const r = await round(id, cardId);
     expect((await product()).samples[0].releaseProblems).toEqual([expect.stringContaining("no sample of Rev 01 was approved")]);
     await make(r.workOrderId, 5);
-    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(200);
+    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS", note: "Enough to judge" }).expect(200);
     // A newer draft doesn't stop the sample revision from being released.
     await admin.post(`/products/${productId}/cards`).expect(201);
     await admin.post(`/products/${productId}/cards/${cardId}/release`).expect(200);
@@ -209,7 +209,7 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
   const sent = async (id: string, cardId: string, extra: object = {}) => {
     const r = await round(id, cardId, extra);
     await make(r.workOrderId, 20);
-    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(200);
+    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS", note: "Enough to judge" }).expect(200);
     await planner.post(`/samples/rounds/${r.id}/dispatch`, { sentQty: 10, sentVia: "Courier" }).expect(200);
     return r;
   };
@@ -295,5 +295,66 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
     const next = await draft({ colourSpec: [{ name: "Blue", standardId: blue }] });
     await admin.post(`/products/${productId}/cards/${next}/release`).expect(200);
     expect(await bell()).toEqual([]);
+  });
+});
+
+describe("roles, sample MRS and judging the sample (end-user review 2026-12-17)", () => {
+  it("lets Sales / Customer Service accept a request, but not judge the sample", async () => {
+    await t.createUser("sales1", ["SALES_CS"]);
+    const sales = await t.login("sales1");
+    const id = (await sales.post("/samples", { source: "CUSTOMER", reason: "NEW_PRODUCT", sampleType: "PRE_PRODUCTION", productId, description: "New label", customerName: "ACME", quantity: 50, uom: "PCS" }).expect(201)).body.data.id;
+    await sales.post(`/samples/${id}/decision`, { decision: "ACCEPTED" }).expect(200);
+    const r = await round(id, await draft());
+    await make(r.workOrderId, 50);
+    await sales.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(403);
+    expect((await admin.get("/dashboard/notifications").expect(200)).body.data.some((x: { type: string }) => x.type === "Sample request")).toBe(false);
+  });
+
+  it("gives the sample Job Order its MRS from the Master Card", async () => {
+    const id = await request();
+    const r = await round(id, await draft());
+    const mrs = await t.db.materialRequisition.findMany({ where: { workOrderId: r.workOrderId }, include: { lines: true } });
+    expect(mrs).toHaveLength(1);
+    expect(mrs[0]!.lines.length).toBeGreaterThan(0);
+    expect(mrs[0]!.remarks).toMatch(/worked out from the Master Card/);
+  });
+
+  it("judges a sample only off the machine, and a short one with a reason", async () => {
+    const id = await request();
+    const r = await round(id, await draft());
+    const s = (await op.post("/shopfloor/check-in", { machineId: press, workOrderId: r.workOrderId, clientTxnId: txn() }).expect(201)).body.data.sessionId;
+    await op.post(`/shopfloor/sessions/${s}/outputs`, { goodQty: 40, waste: [], clientTxnId: txn() }).expect(201);
+    expect((await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(422)).body.code).toBe("SAMPLE_STILL_RUNNING");
+    await op.post(`/shopfloor/sessions/${s}/check-out`, { type: "PARTIAL", totalGood: 40, waste: [], remarks: "Sample", clientTxnId: txn() }).expect(200);
+    expect((await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS" }).expect(422)).body.issues[0].path).toBe("note");
+    await qc.post(`/samples/rounds/${r.id}/internal`, { decision: "PASS", note: "40 is enough for the customer" }).expect(200);
+  });
+});
+
+describe("machine fit at Check In (end-user review 2026-12-17)", () => {
+  it("warns, never blocks, when the web is wider than the machine or maintenance is overdue", async () => {
+    const sonCode = (await t.db.bomSonCode.findFirstOrThrow()).sonCode;
+    const id = await request();
+    const r = await round(id, await draft({ bomDetail: [{ sonCode, widthMm: 330 }] }));
+    await admin.patch(`/planning/machines/${press}`, { maxWebWidthMm: 250 }).expect(200);
+    await admin.post("/maintenance/plans", { machineId: press, title: "Monthly service", intervalDays: 30, checklist: ["Grease"], nextDueDate: addDays(today(), -2) }).expect(201);
+    const scan = (await op.get(`/shopfloor/work-orders/by-number/${r.woNo}?machineId=${press}`).expect(200)).body.data.eligibility;
+    expect(scan.canStart).toBe(true);
+    expect(scan.warnings.map((w: { code: string }) => w.code)).toEqual(expect.arrayContaining(["WEB_TOO_WIDE", "MAINTENANCE_OVERDUE"]));
+    const checkIn = (await op.post("/shopfloor/check-in", { machineId: press, workOrderId: r.workOrderId, clientTxnId: txn() }).expect(201)).body.data;
+    expect(checkIn.warnings.join(" ")).toMatch(/330 mm wide/);
+    expect((await admin.patch(`/planning/machines/${press}`, { minRepeatMm: 300, maxRepeatMm: 200 }).expect(422)).body.issues[0].path).toBe("maxRepeatMm");
+  });
+});
+
+describe("customer requirements on the Job Order (end-user review 2026-12-17)", () => {
+  it("shows the Customer Master quality requirements of the card's customer", async () => {
+    await admin.post("/master-data/customers", { code: "ACME", name: "ACME Foods", overDeliveryPct: "5", underDeliveryPct: 2.5, aql: "II / 0.65", coaRequired: "true", labelsPerRoll: 1000, coreMm: 76, winding: "3", maxSplicesPerRoll: 2 }).expect(201);
+    const id = await request();
+    const r = await round(id, await draft({ customerCode: "acme" }));
+    const c = (await admin.get(`/planning/work-orders/${r.workOrderId}/customer`).expect(200)).body.data;
+    expect(c.customer.code).toBe("ACME");
+    expect(c.requirements).toMatchObject({ overDeliveryPct: "5", underDeliveryPct: "2.5", aql: "II / 0.65", coaRequired: true, labelsPerRoll: 1000, coreMm: 76, maxSplicesPerRoll: 2 });
+    expect((await admin.post("/master-data/customers", { code: "BAD", name: "Bad", overDeliveryPct: 150 }).expect(422)).body.issues[0].path).toBe("overDeliveryPct");
   });
 });

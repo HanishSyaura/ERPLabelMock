@@ -42,10 +42,10 @@ export type TemplateItem = z.infer<typeof templateItem>;
 function acceptOnlyLots(type: string, acceptRejectQty: number | null | undefined) {
   if (acceptRejectQty != null && type !== "IQC" && type !== "OQC") throw errors.validation([{ path: "acceptRejectQty", message: "Only IQC and OQC templates have an accept number" }]);
 }
-/** Inspections judge every measurement; a set-up sheet may just record one. */
+/** Inspections judge every measurement; a set-up sheet or parameter list may just record one. */
 function needLimits(type: string, items: TemplateItem[] | undefined) {
   const issues =
-    type === "SETUP"
+    type === "SETUP" || type === "PARAMETERS"
       ? []
       : (items ?? []).flatMap((it, i) =>
           it.kind !== "MEASURE"
@@ -75,7 +75,7 @@ const defectSchema = z.object({
 const inspTemplateSchema = z.object({
   code: code(20, "template code"),
   name: z.string().trim().min(1, "Enter the name").max(80),
-  type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]),
+  type: z.enum(["IQC", "OQC", "IPQC", "SETUP", "PARAMETERS"]),
   partCategoryId: z.uuid().nullable().optional(),
   items: z.array(templateItem).min(1, "Add at least one check").max(40),
   /** IQC / OQC accept number: up to this reject qty the lot still passes. Empty = any reject fails. */
@@ -170,7 +170,7 @@ export function qcMasterRoutes(deps: Deps) {
     const f = query(
       req,
       z.object({
-        type: z.enum(["IQC", "OQC", "IPQC", "SETUP"]).optional(),
+        type: z.enum(["IQC", "OQC", "IPQC", "SETUP", "PARAMETERS"]).optional(),
         status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
         /** Fill Master Card targets from this Job Order's card (what the inspector is measuring against). */
         workOrderId: z.uuid().optional(),

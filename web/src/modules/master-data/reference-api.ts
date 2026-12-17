@@ -36,6 +36,14 @@ export interface Customer extends Base {
   paymentTerms: string | null;
   packingNote: string | null;
   salesMayApproveSample: boolean;
+  overDeliveryPct: string | null;
+  underDeliveryPct: string | null;
+  aql: string | null;
+  coaRequired: boolean;
+  labelsPerRoll: number | null;
+  coreMm: number | null;
+  winding: string | null;
+  maxSplicesPerRoll: number | null;
   remarks: string | null;
 }
 export interface EndUser extends Base {

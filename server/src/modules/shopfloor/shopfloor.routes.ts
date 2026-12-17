@@ -15,7 +15,7 @@ import { machinePlan, workedTime } from "../planning/schedule.service";
 import { plannedMachines } from "./machine-lock";
 import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import { openStops } from "./downtime.service";
-import { setupState } from "./setup.routes";
+import { parametersState, setupState } from "./setup.routes";
 import { firstArticleState } from "../qc/process-inspection.service";
 import { activeReasons } from "../planning/reasons";
 import * as svc from "./session.service";
@@ -134,6 +134,7 @@ export function shopfloorRoutes(deps: Deps) {
         stop: (await openStops(db, id)).get(id) ?? null,
         firstArticle: await firstArticleState(db, await db.workOrderProcess.findUniqueOrThrow({ where: { id: session.woProcessId } }), id),
         setup: await setupState(db, session),
+        parameters: await parametersState(db, session),
         workOrder: { id: wo.id, woNo: wo.woNo, status: wo.status, quantity: wo.quantity, uom: wo.uom, pjo: wo.pjo },
         process: { id: step.id, name: step.process.name, seq: step.seq, routeLength: wo.processes.length, quantities: step.quantities, rejectLimit: step.rejectLimit, allowSplit: step.allowSplit },
       };
@@ -173,7 +174,7 @@ export function shopfloorRoutes(deps: Deps) {
     const candidates = [...planned.sort((a, b) => plan.get(a.id)!.seq - plan.get(b.id)!.seq), ...others];
     const out = [];
     for (const wo of candidates) {
-      const e = await svc.workOrderEligibility(db, wo, machine, user);
+      const e = await svc.workOrderEligibility(db, wo, machine, user, deps.now());
       if (!e.step) continue;
       const qty = processQuantities(wo, await db.workOrderProcess.findMany({ where: { workOrderId: wo.id } }), e.step);
       out.push({
@@ -211,7 +212,13 @@ export function shopfloorRoutes(deps: Deps) {
     if (machineId) {
       const machine = await db.machine.findUnique({ where: { id: machineId } });
       if (!machine) throw errors.notFound("Machine");
-      const e = await svc.workOrderEligibility(db, wo, machine, user);
+      const e = await svc.workOrderEligibility(db, wo, machine, user, deps.now());
+      // Same check as Check In: one running session per machine.
+      const busy = await db.productionSession.findFirst({ where: { machineId: machine.id, status: "RUNNING" }, select: { workOrder: { select: { woNo: true } } } });
+      if (busy && e.step) {
+        e.blockers.push({ code: "MACHINE_BUSY", message: `Machine ${machine.code} is already running ${busy.workOrder.woNo}. Check Out first.` });
+        e.step = null;
+      }
       eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers, warnings: e.warnings, change: e.change };
     }
     res.json(ok({ ...view, eligibility }));

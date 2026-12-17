@@ -239,7 +239,8 @@ Run typecheck, test and build before declaring work done.
   on hold and the applied plan of the next shift. Which shift leaves / comes next only in
   `handover.rules.ts` (Shift Calendar, breaks included); a shift that has not started can't
   hand over. Shown by `HandoverFloorView` (desktop with links, handheld `/hh/handover` without);
-  older handovers have running + down only. `server/tests/handover-rules.test.ts`.
+  older handovers have running + down only. Handheld first (2026-12-17): area, received ones stay
+  readable, operators read (`shopfloor.handover.view`). `server/tests/handover-rules.test.ts`.
 - **Print production follow-up (2026-12-14):** Master Card colours = `spec.colourSpec`
   (standard revision frozen at release, `card-colours.tsx`). Customer approval per artwork /
   colour revision: `approval.service.ts` (`approvalStates()`), blocks release only with
@@ -277,6 +278,23 @@ Run typecheck, test and build before declaring work done.
   `withCardTargets()` (`qc/checks.ts`); IQC / OQC accept number frozen on the inspection; colour
   readings judged on the frozen revision (`judgeReadings(…, frozen)`); a lookup with unpicked
   text never saves (`FormDialog`).
+  **Decided for the user (same day, DEVELOPMENT_PLAN "Decisions taken"):** hold = `planning.jo.hold`;
+  sample request accept = `sample.accept` (role Sales / Customer Service); sample round makes its
+  MRS (`sampleMrs()`); internal pass refused while running, reason when short; starter reasons /
+  defects only into empty lists (`STARTER_REASONS`, `STARTER_DEFECTS`); machine capacity and overdue
+  maintenance = Check In warnings (`machineFitWarnings()`); customer requirements + frozen label spec
+  via `customerRequirements()` (`GET /planning/work-orders/:id/customer`, Job Order page, traveller);
+  notifications put away per user (`notification_hides`, never critical).
+- **External MES review (2026-12-17):** Sales / Purchase / WMS numbers are keyed-in text only
+  (`salesOrderRef`, `customerPoRef`, `wmsReceiptRef` on the PJO, `purchaseOrderRef` on IQC,
+  `wmsRef` on movements) – never an integration or a check. Yield and quantity not accounted for
+  only in `planning/reconciliation.ts` (`jobReconciliation()`, warn % per process). Process
+  parameters = template type PARAMETERS on the process, recorded like the set-up sheet
+  (`setup_records.kind`), never blocks. OQC FAIL holds the job's open finished rolls and only the
+  QC decision releases them (`qc/hold-propagation.ts`). Photos: `qc/photos.routes.ts` (own
+  unattached image uploads, append-only). Deviations: `qc/deviation.routes.ts` (decided once by
+  someone else; optional backing of OQC use as is). Card compare: `bom/card-compare.ts`.
+  RFID, effective dates, cost and backup are not built (DEVELOPMENT_PLAN).
 - **Don't invent business rules** listed under "needs confirmation" in the
   plan. Build configurable structures and record the assumption.
 - **No fake functionality.** No hard-coded figures, no buttons that do nothing,

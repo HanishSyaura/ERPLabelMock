@@ -85,6 +85,7 @@ export interface MovementRow {
   qty: string;
   uom: string;
   lotRef: string | null;
+  wmsRef: string | null;
   reason: string | null;
   machine: string | null;
   process: string | null;
@@ -141,7 +142,7 @@ export interface CompletionCheck {
   goodOutput: string;
   jobOrders: { id: string; woNo: string; status: WoStatus; quantity: string; finalGood: string }[];
   materials: { mrsId: string; mrsNo: string; status: MrsStatus; woNo: string; lines: Omit<MrsLineView, "id" | "lineNo" | "sonCode" | "materialId">[] }[];
-  closure: { closedAt: string; closedBy: string | null; note: string | null; override: boolean } | null;
+  closure: { closedAt: string; closedBy: string | null; note: string | null; override: boolean; wmsReceiptRef: string | null } | null;
 }
 
 export const MOVEMENT_PATH: Record<MovementType, string> = { ISSUE: "issue", ADDITIONAL_ISSUE: "additional-issue", RETURN: "return", REJECT: "reject", SCRAP: "scrap" };

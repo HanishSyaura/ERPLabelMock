@@ -1,3 +1,4 @@
+import { usableDeviation } from "./deviation.routes";
 import type { Prisma, QcDisposition, QcStatus } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
@@ -8,6 +9,7 @@ import type { Actor } from "../planning/orders.service";
 import type { CardSpec } from "../bom/product.service";
 import { jobCardSpec, withCardTargets } from "./checks";
 import type { TemplateItem } from "./masters.routes";
+import { holdRollsForOqc, releaseRollsForOqc } from "./hold-propagation";
 
 /**
  * IQC / OQC inspections.
@@ -72,6 +74,7 @@ export interface IqcCheckIn {
   lotRef: string;
   supplierName?: string | null;
   deliveryRef?: string | null;
+  purchaseOrderRef?: string | null;
   qty: string | number;
   uom?: string | null;
   sampleSize?: string | number | null;
@@ -98,6 +101,7 @@ export async function checkInIqc(tx: Tx, a: Actor, input: IqcCheckIn, now: Date)
       lotRef: input.lotRef,
       supplierName: input.supplierName ?? part.supplierName,
       deliveryRef: input.deliveryRef ?? null,
+      purchaseOrderRef: input.purchaseOrderRef ?? null,
       qty: D(input.qty),
       uom: input.uom || part.uom,
       sampleSize: input.sampleSize != null ? D(input.sampleSize) : null,
@@ -205,6 +209,10 @@ export async function checkOut(tx: Tx, a: Actor, id: string, input: CheckOutInpu
   if (input.defects.length) {
     await tx.qcDefect.createMany({ data: input.defects.map((d) => ({ inspectionId: id, defectCodeId: d.defectCodeId, qty: D(d.qty), remark: d.remark ?? null })) });
   }
+  if (insp.type === "OQC") {
+    if (failed) await holdRollsForOqc(tx, a, insp, now);
+    else await releaseRollsForOqc(tx, a, insp, now);
+  }
   await audit(tx, a, `${insp.type}_CHECKED_OUT`, id, insp.inspNo, {
     next: { result: failed ? "FAIL" : "PASS", good: q(insp.qty.minus(reject)), reject: q(reject), defects: input.defects.length, failedChecks: recorded.filter((c) => c.pass === false).length },
   });
@@ -214,13 +222,17 @@ export async function checkOut(tx: Tx, a: Actor, id: string, input: CheckOutInpu
 const DISPOSITIONS: Record<"IQC" | "OQC", QcDisposition[]> = { IQC: ["USE_AS_IS", "REJECT", "RETURN_TO_SUPPLIER"], OQC: ["USE_AS_IS", "REJECT", "REWORK"] };
 const DISPOSITION_STATUS: Record<QcDisposition, QcStatus> = { USE_AS_IS: "ACCEPTED", REJECT: "REJECTED", REWORK: "REWORK", RETURN_TO_SUPPLIER: "RETURNED" };
 
-export async function dispose(tx: Tx, a: Actor, id: string, disposition: QcDisposition, note: string, now: Date) {
+export async function dispose(tx: Tx, a: Actor, id: string, disposition: QcDisposition, note: string, now: Date, deviationId: string | null = null) {
   const insp = await lockInspection(tx, id);
   if (insp.status !== "PENDING_DISPOSITION") throw errors.rule("NO_DISPOSITION_NEEDED", `${insp.inspNo} isn't waiting for a disposition.`);
   if (!DISPOSITIONS[insp.type].includes(disposition)) throw errors.validation([{ path: "disposition", message: `Not a ${insp.type} disposition` }]);
   const status = DISPOSITION_STATUS[disposition];
-  await tx.qcInspection.update({ where: { id }, data: { disposition, dispositionNote: note, dispositionAt: now, dispositionById: a.user.id, status } });
-  await audit(tx, a, `${insp.type}_DISPOSITION`, id, insp.inspNo, { previous: { status: insp.status }, next: { status, disposition }, remarks: note });
+  // An approved deviation / customer concession may back a use-as-is decision (never required).
+  if (deviationId && disposition !== "USE_AS_IS") throw errors.validation([{ path: "deviationId", message: "A deviation backs a use-as-is decision only" }]);
+  const deviation = deviationId ? await usableDeviation(tx, deviationId, insp.workOrderId, now) : null;
+  await tx.qcInspection.update({ where: { id }, data: { disposition, dispositionNote: note, dispositionAt: now, dispositionById: a.user.id, status, deviationId: deviation?.id ?? null } });
+  if (insp.type === "OQC" && status === "ACCEPTED") await releaseRollsForOqc(tx, a, insp, now);
+  await audit(tx, a, `${insp.type}_DISPOSITION`, id, insp.inspNo, { previous: { status: insp.status }, next: { status, disposition, deviation: deviation?.devNo ?? null }, remarks: note });
   return { status };
 }
 

@@ -111,7 +111,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
   };
 }
 
-export async function completePjo(tx: Tx, a: Actor, pjoId: string, input: { note: string | null; override: boolean; canOverride: boolean }, now: Date) {
+export async function completePjo(tx: Tx, a: Actor, pjoId: string, input: { note: string | null; override: boolean; canOverride: boolean; wmsReceiptRef?: string | null }, now: Date) {
   await tx.$queryRaw`SELECT id FROM production_job_orders WHERE id = ${pjoId} FOR UPDATE`;
   const check = await completionCheck(tx, pjoId);
   if (check.blockers.length) throw errors.rule("COMPLETION_BLOCKED", check.blockers[0]!, { blockers: check.blockers });
@@ -122,7 +122,7 @@ export async function completePjo(tx: Tx, a: Actor, pjoId: string, input: { note
   }
   await tx.productionJobOrder.update({
     where: { id: pjoId },
-    data: { status: "CLOSED", closedAt: now, closedById: a.user.id, closureNote: input.note, closureOverride: check.warnings.length > 0, updatedById: a.user.id },
+    data: { status: "CLOSED", closedAt: now, closedById: a.user.id, closureNote: input.note, closureOverride: check.warnings.length > 0, wmsReceiptRef: input.wmsReceiptRef ?? null, updatedById: a.user.id },
   });
   const toClose = check.materials.filter((m) => m.status !== "CLOSED");
   for (const m of toClose) {

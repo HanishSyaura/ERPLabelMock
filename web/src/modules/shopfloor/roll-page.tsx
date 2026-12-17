@@ -26,6 +26,8 @@ interface Roll {
   uom: string;
   location: string | null;
   status: RollStatus;
+  /** Held by a failed OQC lot: only the QC decision releases it. */
+  qcHold?: boolean;
   remarks: string | null;
   createdAt: string;
 }
@@ -80,7 +82,7 @@ export function RollPage() {
     { key: "process", header: "Made by", cell: (r) => r.process },
     { key: "qty", header: "Quantity", className: "text-right whitespace-nowrap tabular-nums", cell: (r) => `${formatQty(r.qty)} ${r.uom}` },
     { key: "loc", header: "Location", cell: (r) => r.location ?? "—" },
-    { key: "status", header: "Status", cell: (r) => <RollBadge status={r.status} /> },
+    { key: "status", header: "Status", cell: (r) => (<span className="inline-flex items-center gap-1"><RollBadge status={r.status} />{r.qcHold && <Badge tone="danger">QC hold</Badge>}</span>) },
   ];
   return (
     <>
@@ -280,6 +282,7 @@ function RollDialog({ id, manage, onOpen, onClose }: { id: string; manage: boole
         <dt className="text-muted">Status</dt>
         <dd>
           <RollBadge status={r.status} />
+          {r.qcHold && <Badge tone="danger">QC hold: released by the OQC decision</Badge>}
         </dd>
         <dt className="text-muted">Quantity</dt>
         <dd className="font-semibold tabular-nums">

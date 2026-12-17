@@ -1,13 +1,15 @@
 import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronDown, Info, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { api } from "@/lib/api";
 import { ErrorState, LoadingState } from "@/components/common";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { CutQueueNote } from "@/modules/planning/cut-queue-note";
 import { MachineDownNote } from "@/modules/planning/machine-down";
 import { when } from "@/modules/planning/schedule-timeline";
-import { groupByType, useNotifications, type Area, type Notification, type Severity } from "./api";
+import { groupByType, useHideNotification, useNotifications, type Area, type Notification, type Severity } from "./api";
 
 /**
  * Notification pane: everything that waits for somebody, worst first; the same
@@ -84,6 +86,7 @@ export default function NotificationPane({ isNew, onClose }: { isNew: (key: stri
             </ul>
           )}
         </div>
+        <ShowAgain />
       </aside>
     </div>
   );
@@ -148,7 +151,43 @@ function Item({ n, fresh, inGroup, onClose }: { n: Notification; fresh: boolean;
             </p>
           </>
         )}
+        {n.severity !== "critical" && <PutAway k={n.key} />}
       </div>
     </li>
+  );
+}
+
+/** Done with it for now: hide until it changes, or snooze (only for you; critical ones always show). */
+function PutAway({ k }: { k: string }) {
+  const hide = useHideNotification();
+  const btn = "rounded-sm px-1.5 py-0.5 text-xs text-muted hover:bg-neutral-soft hover:text-base-content disabled:opacity-50";
+  return (
+    <p className="flex flex-wrap gap-1 pt-0.5" aria-label="Put away">
+      <button type="button" className={btn} disabled={hide.isPending} onClick={() => hide.mutate({ key: k, hours: null })} title="Hidden until the situation changes">
+        Dismiss
+      </button>
+      <button type="button" className={btn} disabled={hide.isPending} onClick={() => hide.mutate({ key: k, hours: 4 })}>
+        Snooze 4 h
+      </button>
+      <button type="button" className={btn} disabled={hide.isPending} onClick={() => hide.mutate({ key: k, hours: 24 })}>
+        Until tomorrow
+      </button>
+    </p>
+  );
+}
+
+/** How many are put away, with a way to bring them all back. */
+function ShowAgain() {
+  const hide = useHideNotification();
+  const all = useQuery({ queryKey: ["planning", "notifications", "all"], queryFn: () => api.get<Notification[]>("/dashboard/notifications?all=1") });
+  const n = all.data?.filter((x) => x.hidden).length ?? 0;
+  if (!n) return null;
+  return (
+    <p className="flex shrink-0 items-center justify-between border-t border-line px-4 py-2 text-sm text-muted">
+      {n} put away
+      <button type="button" className="font-medium text-primary hover:underline" disabled={hide.isPending} onClick={() => hide.mutate({ show: null })}>
+        Show all again
+      </button>
+    </p>
   );
 }

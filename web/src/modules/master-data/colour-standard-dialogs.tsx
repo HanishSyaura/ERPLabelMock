@@ -104,7 +104,7 @@ export function TargetDialog({ standard, onClose, onSaved }: { standard: ColourS
         )}
         <Section title="Target">
           <div className="grid grid-cols-3 gap-4">
-            {txt("labL", "L*", { required: true })}
+            {txt("labL", "L* (lightness)", { required: true })}
             {txt("labA", "a*", { required: true })}
             {txt("labB", "b*", { required: true })}
           </div>

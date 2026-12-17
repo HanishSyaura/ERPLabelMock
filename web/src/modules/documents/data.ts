@@ -4,7 +4,7 @@ import { formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { fileUrl, thumbUrl, type FileInfo } from "@/modules/bom/api";
 import { groupQty, needParts } from "@/modules/bom/material-need";
 import type { ProductDetail } from "@/modules/bom/product-api";
-import type { PjoDetail, WoView } from "@/modules/planning/api";
+import { jobCustomerLines, type JobCustomer, type PjoDetail, type WoView } from "@/modules/planning/api";
 import type { MrsDetail } from "@/modules/planning/ops-api";
 import { DEFECT_CATEGORY_LABEL, DISPOSITION_LABEL, type InspectionDetail } from "@/modules/qc/api";
 import type { DocType } from "./config";
@@ -72,7 +72,8 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
       };
     }
     case "JOB_ORDER": {
-      const w = await api.get<WoView>(`/planning/work-orders/${id}`);
+      const [w, c] = await Promise.all([api.get<WoView>(`/planning/work-orders/${id}`), api.get<JobCustomer>(`/planning/work-orders/${id}/customer`)]);
+      const lines = jobCustomerLines(c);
       return {
         docNo: w.woNo,
         docDate: formatDate(w.releasedAt ?? w.plannedDate),
@@ -94,13 +95,15 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Artwork", rev(w.pjo.artworkRevision)],
             ["Component Codes", rev(w.pjo.componentRevision)],
           ]),
+          spec: fields(lines.spec),
+          customer: fields(lines.customer),
           artwork: art(w.pjo.artworkFile, `${w.pjo.fatherCode} · Artwork ${rev(w.pjo.artworkRevision)}`),
           route: {
             kind: "table",
             rows: w.processes.map((p) => ({
               seq: String(p.seq),
               process: p.process.name,
-              machine: p.assignedMachine?.code ?? "",
+              machine: p.assignedMachine?.code ?? p.plannedMachine?.code ?? "",
               target: n(p.quantities.target),
               good: Number(p.quantities.good) ? n(p.quantities.good) : "",
               reject: Number(p.quantities.reject) ? n(p.quantities.reject) : "",

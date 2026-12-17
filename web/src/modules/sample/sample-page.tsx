@@ -405,7 +405,7 @@ export function SampleDetailPage() {
           <>
             {open && manage && <Button onClick={() => setDialog({ kind: "edit" })}>Edit</Button>}
             {open && manage && !openRound && <Button onClick={() => setDialog({ kind: "cancel" })}>Cancel request</Button>}
-            {r.status === "REQUESTED" && can("sample.approve") && (
+            {r.status === "REQUESTED" && can("sample.accept") && (
               <Button variant="primary" onClick={() => setDialog({ kind: "decide" })}>
                 Accept or decline
               </Button>
@@ -460,6 +460,7 @@ export function SampleDetailPage() {
               </p>
             </Card>
           )}
+          {r.rounds.length > 1 && <CompareRounds rounds={r.rounds} productId={r.product?.id ?? null} />}
           {r.rounds.map((x) => (
             <RoundCard key={x.id} r={r} round={x} onAction={(kind) => setDialog({ kind, round: x })} />
           ))}
@@ -793,6 +794,8 @@ function RoundDialog({ r, onClose }: { r: RequestDetail; onClose: () => void }) 
 
 function InternalDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round; onClose: () => void }) {
   const [form, setForm] = useState({ decision: "", note: "" });
+  // Fewer made than planned: passing needs a reason (the server checks the same).
+  const short = Number(o.made) < Number(o.quantity);
   return (
     <FormDialog
       title={`Sample round ${o.roundNo}: pass or fail`}
@@ -814,7 +817,7 @@ function InternalDialog({ r, round: o, onClose }: { r: RequestDetail; round: Rou
               </Select>
             )}
           </Field>
-          <Field label={form.decision === "FAIL" ? "What is wrong" : "Note"} required={form.decision === "FAIL"} error={field("note")} className="sm:col-span-2">
+          <Field label={form.decision === "FAIL" ? "What is wrong" : short ? "Why it can pass short" : "Note"} required={form.decision === "FAIL" || (form.decision === "PASS" && short)} error={field("note")} className="sm:col-span-2">
             {(p) => <Textarea {...p} rows={2} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />}
           </Field>
         </>
@@ -1006,5 +1009,57 @@ function AnswerDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round
         </>
       )}
     </FormDialog>
+  );
+}
+
+/** Every round side by side: what was made, how it was judged inside and what the customer said. Figures as recorded; nothing added here. */
+function CompareRounds({ rounds, productId }: { rounds: Round[]; productId: string | null }) {
+  const cols = [...rounds].sort((a, b) => a.roundNo - b.roundNo);
+  const cards = new Set(cols.map((x) => x.card.id));
+  const yes = (v: boolean | null | undefined) => (v === undefined || v === null ? "—" : v ? "Passed" : "Failed");
+  const rows: [string, (x: Round) => ReactNode][] = [
+    ["Master Card", (x) => `Rev ${String(x.card.revisionNo).padStart(2, "0")} (${humanize(x.card.status).toLowerCase()})`],
+    ["Status", (x) => humanize(x.status)],
+    ["Made / asked", (x) => `${formatQty(x.made)} / ${formatQty(x.quantity)} ${x.uom}`],
+    ["Colour variants", (x) => (x.variants.length ? x.variants.map((v) => (v.chosen ? `${v.code} (chosen)` : v.code)).join(", ") : "—")],
+    ["First article / in-process", (x) => (x.processInspections.length ? x.processInspections.map((i) => `${i.inspNo} ${humanize(i.result).toLowerCase()}`).join(", ") : "—")],
+    ["Inside check", (x) => (x.internal ? `${yes(x.internal.passed)}${x.internal.note ? `: ${x.internal.note}` : ""}` : "—")],
+    ["Sent", (x) => (x.sent ? `${formatDate(x.sent.at)}, ${formatQty(x.sent.quantity)} ${x.uom}` : "—")],
+    ["Customer answer", (x) => (x.answer ? humanize(x.answer.decision) : "—")],
+    ["Chosen variant", (x) => x.answer?.chosenVariant ?? "—"],
+    ["Customer feedback", (x) => x.answer?.feedback ?? "—"],
+    ["Not OK", (x) => x.answer?.evaluation?.filter((e) => !e.ok).map((e) => `${e.aspect}${e.comment ? `: ${e.comment}` : ""}`).join("; ") || "—"],
+    ["Golden sample", (x) => (x.golden ? "Yes" : "—")],
+  ];
+  return (
+    <Card title="Compare rounds">
+      <div className="overflow-x-auto">
+        <table className="table table-sm">
+          <thead>
+            <tr>
+              <th />
+              {cols.map((x) => (
+                <th key={x.id}>Round {x.roundNo}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, cell]) => (
+              <tr key={label}>
+                <td className="font-medium whitespace-nowrap">{label}</td>
+                {cols.map((x) => (
+                  <td key={x.id} className="min-w-40 align-top">{cell(x)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {cards.size > 1 && productId && (
+        <p className="mt-2 text-sm text-muted">
+          The rounds used different Master Card revisions. <Link className="link" to={`/bom/master-card/${productId}?tab=history`}>Compare the revisions</Link>
+        </p>
+      )}
+    </Card>
   );
 }

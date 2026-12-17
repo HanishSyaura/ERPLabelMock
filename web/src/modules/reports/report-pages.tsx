@@ -28,6 +28,14 @@ interface Report {
 }
 const show = (v: Cell | undefined, type: CellType) => (v === null || v === undefined || v === "" ? "—" : type === "day" ? formatDate(String(v)) : type === "datetime" ? formatDateTime(String(v)) : type === "pct" ? `${formatQty(v)}%` : type === "text" ? String(v) : formatQty(v));
 
+/** Labels in use (voided ones only counted): a void label never shipped, so it is not part of the range. */
+function labelRange(labels: { labelNo: string; status: string }[]) {
+  const live = labels.filter((l) => l.status !== "VOID");
+  const voided = labels.length - live.length;
+  const range = live.length ? `, labels ${live[0]!.labelNo}${live.length > 1 ? ` to ${live.at(-1)!.labelNo}` : ""}` : "";
+  return `${range}${voided ? ` (${voided} void)` : ""}`;
+}
+
 export function ReportsPage() {
   const { can } = useAuth();
   const toast = useToast();
@@ -293,7 +301,7 @@ function JobCard({ job: j }: { job: JobTrace }) {
           <List
             rows={[
               ...j.processInspections.map((x) => ({ to: `/qc/in-process-inspection/${x.id}`, no: x.inspNo, text: `${KIND_LABEL[x.kind]}, ${formatDateTime(x.inspectedAt)}`, badge: <ResultBadge result={x.result} /> })),
-              ...j.oqc.map((x) => ({ to: `/qc/oqc-check-in-out/${x.id}`, no: x.inspNo, text: `OQC of ${formatQty(x.qty)} ${x.uom}${x.labels.length ? `, labels ${x.labels[0]!.labelNo}${x.labels.length > 1 ? ` to ${x.labels.at(-1)!.labelNo}` : ""}` : ""}`, badge: <StatusBadge kind="qc" value={x.status} /> })),
+              ...j.oqc.map((x) => ({ to: `/qc/oqc-check-in-out/${x.id}`, no: x.inspNo, text: `OQC of ${formatQty(x.qty)} ${x.uom}${labelRange(x.labels)}`, badge: <StatusBadge kind="qc" value={x.status} /> })),
               ...j.ncrs.map((x) => ({ to: `/qc/ncr/${x.id}`, no: x.ncrNo, text: x.title, badge: <StatusBadge kind="ncr" value={x.status} /> })),
             ]}
             empty="No inspection or NCR."

@@ -185,6 +185,7 @@ model StoredFile {
 
   artworkRevisions BomArtworkRevision[]
   sampleFiles      SampleFile[]
+  qualityPhotos    QualityPhoto[]
 
   @@index([sha256])
   @@index([originalName])
@@ -675,21 +676,26 @@ model Process {
   rejectWarnPct       Decimal?     @map("reject_warn_pct") @db.Decimal(5, 2)
   /// Reject % above which a supervisor must approve before work continues (null = never).
   rejectApprovalPct   Decimal?     @map("reject_approval_pct") @db.Decimal(5, 2)
+  /// Reconciliation: warn when a completed step leaves more than this % of its input unaccounted (optional, none shipped).
+  unaccountedWarnPct  Decimal?     @map("unaccounted_warn_pct") @db.Decimal(5, 2)
   /// Good output needs a passed first article inspection of this step on this machine.
   requireFirstArticle Boolean      @default(false) @map("require_first_article")
   /// Set-up sheet (inspection template of type SETUP) operators fill in on this process.
   setupTemplateId     String?      @map("setup_template_id") @db.Char(36)
+  /// Process parameters the operator records during the run (template type PARAMETERS); never blocks.
+  parameterTemplateId String?      @map("parameter_template_id") @db.Char(36)
   status              RecordStatus @default(ACTIVE)
   createdAt           DateTime     @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt           DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
   createdById         String?      @map("created_by") @db.Char(36)
   updatedById         String?      @map("updated_by") @db.Char(36)
 
-  categories    MachineCategoryProcess[]
-  routineSteps  RoutineStep[]
-  woProcesses   WorkOrderProcess[]
-  machineRates  MachineProcessRate[]
-  setupTemplate InspectionTemplate?      @relation(fields: [setupTemplateId], references: [id], onDelete: Restrict)
+  categories        MachineCategoryProcess[]
+  routineSteps      RoutineStep[]
+  woProcesses       WorkOrderProcess[]
+  machineRates      MachineProcessRate[]
+  setupTemplate     InspectionTemplate?      @relation("ProcessSetup", fields: [setupTemplateId], references: [id], onDelete: Restrict)
+  parameterTemplate InspectionTemplate?      @relation("ProcessParameters", fields: [parameterTemplateId], references: [id], onDelete: Restrict)
 
   @@map("processes")
 }
@@ -745,6 +751,11 @@ model Machine {
   description     String?         @db.VarChar(255)
   location        String?         @db.VarChar(80)
   remarks         String?         @db.VarChar(500)
+  /// What the machine can take (blank = not checked). Check In warns, never blocks, when a job does not fit.
+  maxWebWidthMm   Int?            @map("max_web_width_mm")
+  colourStations  Int?            @map("colour_stations")
+  minRepeatMm     Decimal?        @map("min_repeat_mm") @db.Decimal(10, 3)
+  maxRepeatMm     Decimal?        @map("max_repeat_mm") @db.Decimal(10, 3)
   /// Master record active / deactivated (never deleted).
   isActive        Boolean         @default(true) @map("is_active")
   status          MachineStatus   @default(AVAILABLE)
@@ -965,6 +976,11 @@ model ProductionJobOrder {
   masterCardRevisionId String?               @map("master_card_revision_id") @db.Char(36)
   customerRef          String?               @map("customer_ref") @db.VarChar(120)
   productRef           String?               @map("product_ref") @db.VarChar(120)
+  /// Keyed in from the Sales system (no integration): sales order no. and the customer PO no.
+  salesOrderRef        String?               @map("sales_order_ref") @db.VarChar(60)
+  customerPoRef        String?               @map("customer_po_ref") @db.VarChar(60)
+  /// Keyed in at completion: the WMS receipt of the finished goods.
+  wmsReceiptRef        String?               @map("wms_receipt_ref") @db.VarChar(60)
   orderQty             Decimal               @map("order_qty") @db.Decimal(18, 4)
   uom                  String                @db.VarChar(10)
   requiredDate         DateTime?             @map("required_date") @db.Date
@@ -1614,6 +1630,8 @@ model MaterialTransaction {
   qty          Decimal             @db.Decimal(18, 4)
   uom          String              @db.VarChar(10)
   lotRef       String?             @map("lot_ref") @db.VarChar(80)
+  /// Keyed in from the WMS (no integration): its issue / return document no.
+  wmsRef       String?             @map("wms_ref") @db.VarChar(60)
   reasonCodeId String?             @map("reason_code_id") @db.Char(36)
   machineId    String?             @map("machine_id") @db.Char(36)
   woProcessId  String?             @map("wo_process_id") @db.Char(36)
@@ -1771,6 +1789,8 @@ enum InspectionTemplateType {
   IPQC
   /// Machine set-up sheet
   SETUP
+  /// Process parameters recorded while the machine runs (speed, tension, temperature …)
+  PARAMETERS
 }
 
 /// Inspection Template: the checks an IQC / OQC inspection records. Items are
@@ -1796,7 +1816,8 @@ model InspectionTemplate {
 
   inspections        QcInspection[]
   processInspections ProcessInspection[]
-  setupProcesses     Process[]
+  setupProcesses     Process[]           @relation("ProcessSetup")
+  parameterProcesses Process[]           @relation("ProcessParameters")
   setupRecords       SetupRecord[]
 
   @@map("inspection_templates")
@@ -1840,6 +1861,8 @@ model QcInspection {
   lotRef           String?             @map("lot_ref") @db.VarChar(60)
   supplierName     String?             @map("supplier_name") @db.VarChar(120)
   deliveryRef      String?             @map("delivery_ref") @db.VarChar(60)
+  /// Keyed in from the Purchase system (no integration).
+  purchaseOrderRef String?             @map("purchase_order_ref") @db.VarChar(60)
   /// OQC: the Job Order whose finished output is offered.
   workOrderId      String?             @map("work_order_id") @db.Char(36)
   reinspectionOfId String?             @unique @map("reinspection_of_id") @db.Char(36)
@@ -1859,6 +1882,8 @@ model QcInspection {
   checkedOutById   String?             @map("checked_out_by") @db.Char(36)
   disposition      QcDisposition?
   dispositionNote  String?             @map("disposition_note") @db.VarChar(500)
+  /// Approved deviation / customer concession the USE_AS_IS disposition relied on (optional).
+  deviationId      String?             @map("deviation_id") @db.Char(36)
   dispositionAt    DateTime?           @map("disposition_at") @db.DateTime(3)
   dispositionById  String?             @map("disposition_by") @db.Char(36)
   createdAt        DateTime            @default(now()) @map("created_at") @db.DateTime(3)
@@ -2415,8 +2440,15 @@ model CustomerApproval {
 }
 
 /// Settings and checks of one set-up on a machine. Append-only.
+enum SetupRecordKind {
+  SETUP
+  PARAMETERS
+}
+
+/// Set-up sheet or process parameter record of a running session. Append-only.
 model SetupRecord {
   id           BigInt             @id @default(autoincrement())
+  kind         SetupRecordKind    @default(SETUP)
   sessionId    String             @map("session_id") @db.Char(36)
   workOrderId  String             @map("work_order_id") @db.Char(36)
   woProcessId  String             @map("wo_process_id") @db.Char(36)
@@ -2481,20 +2513,22 @@ enum RollEventType {
 
 /// A roll a process made. Identity and place only: output quantities stay on production_outputs.
 model ProductionRoll {
-  id          String           @id @default(uuid()) @db.Char(36)
-  rollNo      String           @unique @map("roll_no") @db.VarChar(30)
-  workOrderId String           @map("work_order_id") @db.Char(36)
+  id                 String           @id @default(uuid()) @db.Char(36)
+  rollNo             String           @unique @map("roll_no") @db.VarChar(30)
+  workOrderId        String           @map("work_order_id") @db.Char(36)
   /// Process that made it (a split or merged roll keeps its parent's).
-  woProcessId String           @map("wo_process_id") @db.Char(36)
-  qty         Decimal          @db.Decimal(18, 4)
-  uom         String           @db.VarChar(10)
-  location    String?          @db.VarChar(60)
-  status      RollStatus       @default(OPEN)
-  remarks     String?          @db.VarChar(500)
-  createdAt   DateTime         @map("created_at") @db.DateTime(3)
-  createdById String           @map("created_by") @db.Char(36)
-  workOrder   WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
-  woProcess   WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
+  woProcessId        String           @map("wo_process_id") @db.Char(36)
+  qty                Decimal          @db.Decimal(18, 4)
+  uom                String           @db.VarChar(10)
+  location           String?          @db.VarChar(60)
+  status             RollStatus       @default(OPEN)
+  /// Put on hold by a failed OQC lot of its Job Order (qc/hold-propagation.ts); released only by the QC decision.
+  heldByInspectionId String?          @map("held_by_inspection_id") @db.Char(36)
+  remarks            String?          @db.VarChar(500)
+  createdAt          DateTime         @map("created_at") @db.DateTime(3)
+  createdById        String           @map("created_by") @db.Char(36)
+  workOrder          WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  woProcess          WorkOrderProcess @relation(fields: [woProcessId], references: [id], onDelete: Restrict)
 
   events   RollEvent[]
   parents  RollLink[]  @relation("RollChild")
@@ -2502,6 +2536,7 @@ model ProductionRoll {
 
   @@index([status, location])
   @@index([workOrderId])
+  @@index([heldByInspectionId])
   @@map("production_rolls")
 }
 
@@ -2835,6 +2870,15 @@ model Customer {
   packingNote           String?      @map("packing_note") @db.VarChar(500)
   /// The customer lets sales confirm samples for them (Sample answer "Sales, for the customer").
   salesMayApproveSample Boolean      @default(false) @map("sales_may_approve_sample")
+  /// Customer quality requirements (all optional; shown on Job Orders, travellers and OQC, never enforced).
+  overDeliveryPct       Decimal?     @map("over_delivery_pct") @db.Decimal(5, 2)
+  underDeliveryPct      Decimal?     @map("under_delivery_pct") @db.Decimal(5, 2)
+  aql                   String?      @db.VarChar(40)
+  coaRequired           Boolean      @default(false) @map("coa_required")
+  labelsPerRoll         Int?         @map("labels_per_roll")
+  coreMm                Int?         @map("core_mm")
+  winding               String?      @db.VarChar(20)
+  maxSplicesPerRoll     Int?         @map("max_splices_per_roll")
   remarks               String?      @db.VarChar(500)
   status                RecordStatus @default(ACTIVE)
   createdAt             DateTime     @default(now()) @map("created_at") @db.DateTime(3)
@@ -2931,4 +2975,68 @@ model StorageLocation {
 
   @@unique([warehouseId, code])
   @@map("storage_locations")
+}
+
+/// A notification one user put away: until its key changes (until null) or snoozed until a time.
+/// A personal view setting, not a record of the business (no audit). Critical ones can't be put away.
+model NotificationHide {
+  userId    String    @map("user_id") @db.Char(36)
+  key       String    @db.VarChar(255)
+  until     DateTime? @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@id([userId, key])
+  @@map("notification_hides")
+}
+
+/// Photo evidence of a quality finding (end-user review 2026-12-17): one of IQC / OQC inspection,
+/// first article / in-process inspection or NCR. Append-only; the photo is a normal stored file.
+model QualityPhoto {
+  id                  String     @id @default(uuid()) @db.Char(36)
+  fileId              String     @map("file_id") @db.Char(36)
+  inspectionId        String?    @map("inspection_id") @db.Char(36)
+  processInspectionId String?    @map("process_inspection_id") @db.Char(36)
+  ncrId               String?    @map("ncr_id") @db.Char(36)
+  note                String?    @db.VarChar(300)
+  createdAt           DateTime   @map("created_at") @db.DateTime(3)
+  createdById         String     @map("created_by") @db.Char(36)
+  file                StoredFile @relation(fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([inspectionId])
+  @@index([processInspectionId])
+  @@index([ncrId])
+  @@map("quality_photos")
+}
+
+enum DeviationStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+}
+
+/// Deviation / customer concession (end-user review 2026-12-17): permission to make or ship something
+/// that differs from the Master Card, asked for and approved by QC. Decided once; never edited after.
+model QualityDeviation {
+  id            String          @id @default(uuid()) @db.Char(36)
+  devNo         String          @unique @map("dev_no") @db.VarChar(30)
+  status        DeviationStatus @default(REQUESTED)
+  workOrderId   String?         @map("work_order_id") @db.Char(36)
+  inspectionId  String?         @map("inspection_id") @db.Char(36)
+  ncrId         String?         @map("ncr_id") @db.Char(36)
+  /// What differs from the specification and why it is acceptable.
+  description   String          @db.VarChar(1000)
+  /// Keyed in: the customer concession / approval reference (from Sales).
+  customerRef   String?         @map("customer_ref") @db.VarChar(80)
+  qtyLimit      Decimal?        @map("qty_limit") @db.Decimal(18, 4)
+  uom           String?         @db.VarChar(10)
+  validUntil    DateTime?       @map("valid_until") @db.Date
+  requestedAt   DateTime        @map("requested_at") @db.DateTime(3)
+  requestedById String          @map("requested_by") @db.Char(36)
+  decidedAt     DateTime?       @map("decided_at") @db.DateTime(3)
+  decidedById   String?         @map("decided_by") @db.Char(36)
+  decisionNote  String?         @map("decision_note") @db.VarChar(500)
+
+  @@index([status])
+  @@index([workOrderId])
+  @@map("quality_deviations")
 }

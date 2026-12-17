@@ -73,15 +73,17 @@ const Empty = ({ text }: { text: string }) => <p className="px-4 py-12 text-cent
 
 function ProcessDialog({ process, onClose }: { process: Process | null; onClose: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "" });
+  const [form, setForm] = useState({ code: process?.code ?? "", name: process?.name ?? "", description: process?.description ?? "", sequence: String(process?.sequence ?? 0), rejectWarnPct: process?.rejectWarnPct ?? "", rejectApprovalPct: process?.rejectApprovalPct ?? "", unaccountedWarnPct: process?.unaccountedWarnPct ?? "" });
   const [usesDie, setUsesDie] = useState(process?.usesDie ?? false);
   const [requireFirstArticle, setFirstArticle] = useState(process?.requireFirstArticle ?? false);
   const [setupTemplateId, setSetup] = useState(process?.setupTemplateId ?? "");
   const sheets = useInspectionTemplates({ type: "SETUP", status: "ACTIVE" });
+  const [parameterTemplateId, setParameters] = useState(process?.parameterTemplateId ?? "");
+  const parameterLists = useInspectionTemplates({ type: "PARAMETERS", status: "ACTIVE" });
   const { field, handle } = useFormError();
   const save = usePlanningMutation(() => {
     const { code, ...rest } = form;
-    const payload = { ...rest, setupTemplateId: setupTemplateId || null, sequence: Number(form.sequence) || 0, usesDie, requireFirstArticle, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null };
+    const payload = { ...rest, setupTemplateId: setupTemplateId || null, parameterTemplateId: parameterTemplateId || null, sequence: Number(form.sequence) || 0, usesDie, requireFirstArticle, rejectWarnPct: form.rejectWarnPct.trim() || null, rejectApprovalPct: form.rejectApprovalPct.trim() || null, unaccountedWarnPct: form.unaccountedWarnPct.trim() || null };
     return process ? api.patch(`/planning/processes/${process.id}`, payload) : api.post("/planning/processes", { ...payload, code });
   });
   const submit = (e: FormEvent) => {
@@ -100,6 +102,18 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           {(p) => <Input {...p} inputMode="numeric" value={form.sequence} onChange={set("sequence")} />}
         </Field>
         <Field label="Description" className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
+        <Field label="Process parameters" className="sm:col-span-2" error={field("parameterTemplateId")} hint={parameterLists.data && !parameterLists.data.length ? "None yet: add one under Master Data › Inspection Template, type process parameters." : "Recorded on the handheld while the machine runs. Outside a limit = a notification, never a stop."}>
+          {(p) => (
+            <Select {...p} value={parameterTemplateId} onChange={(e) => setParameters(e.target.value)}>
+              <option value="">None</option>
+              {parameterLists.data?.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
         <Field label="Set-up sheet" className="sm:col-span-2" error={field("setupTemplateId")} hint={sheets.data && !sheets.data.length ? "None yet: add one under Master Data › Inspection Template, type set-up sheet." : "Operators fill it in on the handheld. It never stops production."}>
           {(p) => (
             <Select {...p} value={setupTemplateId} onChange={(e) => setSetup(e.target.value)}>
@@ -136,6 +150,9 @@ function ProcessDialog({ process, onClose }: { process: Process | null; onClose:
           </Field>
           <Field label="Supervisor approval above (%)" error={field("rejectApprovalPct")} hint="No new Check In until approved">
             {(p) => <Input {...p} inputMode="decimal" value={form.rejectApprovalPct} onChange={set("rejectApprovalPct")} />}
+          </Field>
+          <Field label="Warn when not accounted for above (%)" className="sm:col-span-2" error={field("unaccountedWarnPct")} hint="Completed process: input − good − reject, as a % of its input (Job Order › Yield & reconciliation). Empty means no warning.">
+            {(p) => <Input {...p} inputMode="decimal" value={form.unaccountedWarnPct} onChange={set("unaccountedWarnPct")} />}
           </Field>
         </fieldset>
       </form>
@@ -422,12 +439,19 @@ function MachineDialog({ machine, onClose }: { machine: Machine | null; onClose:
     description: machine?.description ?? "",
     location: machine?.location ?? "",
     remarks: machine?.remarks ?? "",
+    maxWebWidthMm: machine?.maxWebWidthMm != null ? String(machine.maxWebWidthMm) : "",
+    colourStations: machine?.colourStations != null ? String(machine.colourStations) : "",
+    minRepeatMm: machine?.minRepeatMm != null ? String(Number(machine.minRepeatMm)) : "",
+    maxRepeatMm: machine?.maxRepeatMm != null ? String(Number(machine.maxRepeatMm)) : "",
   });
   const [active, setActive] = useState(machine?.isActive ?? true);
+  // Capacity: blank = not checked (null), else a number.
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+  const payload = () => ({ ...form, maxWebWidthMm: num(form.maxWebWidthMm), colourStations: num(form.colourStations), minRepeatMm: num(form.minRepeatMm), maxRepeatMm: num(form.maxRepeatMm) });
   const { field, handle } = useFormError();
   const save = usePlanningMutation(async () => {
-    if (!machine) return api.post("/planning/machines", form);
-    const { code: _code, ...rest } = form;
+    if (!machine) return api.post("/planning/machines", payload());
+    const { code: _code, ...rest } = payload();
     void _code;
     await api.patch(`/planning/machines/${machine.id}`, rest);
     if (active !== machine.isActive) await api.put(`/planning/machines/${machine.id}/active`, { isActive: active });
@@ -461,6 +485,11 @@ function MachineDialog({ machine, onClose }: { machine: Machine | null; onClose:
         <Field label="Location" error={field("location")}>{(p) => <Input {...p} value={form.location} onChange={set("location")} />}</Field>
         <Field label="Description" className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
         <Field label="Operational remarks" className="sm:col-span-2" error={field("remarks")}>{(p) => <Textarea {...p} value={form.remarks} onChange={set("remarks")} />}</Field>
+        <p className="text-sm font-medium sm:col-span-2">What it can take <span className="font-normal text-muted">(blank = not checked; Check In warns when a job does not fit)</span></p>
+        <Field label="Largest web width (mm)" error={field("maxWebWidthMm")}>{(p) => <Input {...p} inputMode="numeric" value={form.maxWebWidthMm} onChange={set("maxWebWidthMm")} />}</Field>
+        <Field label="Colour stations" error={field("colourStations")}>{(p) => <Input {...p} inputMode="numeric" value={form.colourStations} onChange={set("colourStations")} />}</Field>
+        <Field label="Smallest repeat (mm)" error={field("minRepeatMm")}>{(p) => <Input {...p} inputMode="decimal" value={form.minRepeatMm} onChange={set("minRepeatMm")} />}</Field>
+        <Field label="Largest repeat (mm)" error={field("maxRepeatMm")}>{(p) => <Input {...p} inputMode="decimal" value={form.maxRepeatMm} onChange={set("maxRepeatMm")} />}</Field>
         {machine && (
           <div className="sm:col-span-2">
             <Checkbox label="Machine is active" description="Deactivated machines can't be used. History is kept." checked={active} onChange={(e) => setActive(e.target.checked)} />

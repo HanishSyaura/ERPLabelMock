@@ -479,6 +479,89 @@ switches or values a person sets, none is shipped.
   older colour revision than one the customer approved later shows "Master Card on
   an old colour" (release a new card revision); nothing changes by itself.
 
+Follow-up (same day, clear defects from the review list, no new business rules):
+scanning a Job Order on the handheld picks the MRS of exactly that number (not
+the other Job Orders of a PJO with the same digits); a typed figure replaces a
+prefilled 0; a scan on a machine already running answers MACHINE_BUSY like Check
+In; the new MRS picker lists only Job Orders that can still take material; the
+MRS suggestion is rounded **up** to the decimals of its unit in the UoM Master
+(0.4 core -> 1); the Job Order completion note shows as required when output is
+short and the server message appears under it; shipping labels list by lot and
+carton (1/2 before 2/2) and the trace range leaves void labels out; global search
+also finds sample requests, NCR, rolls, ink batches and machines (exact number
+first); old wording (Location Qty, IQC store, Father code in history) replaced.
+
+**Decisions taken for the user (2026-12-17, "decide for me and proceed").** Each is a
+default the factory can change; none blocks production unless stated.
+
+- **Roles:** hold / release hold is its own key `planning.jo.hold` (Planner, Production
+  Supervisor, QC Supervisor), no longer tied to release. Accepting a sample request is
+  `sample.accept` (new role template **Sales / Customer Service**, and QC Supervisor);
+  judging the sample stays `sample.approve` (QC). Dev account `dev.sales`.
+- **Sample:** a round's Job Order gets its MRS at once from the Master Card calculation
+  (lines that can't be worked out are left out; none = no MRS). Internal pass is refused
+  while the sample Job Order is still running on a machine, and needs a reason when fewer
+  were made than planned (OQC is not required for a sample).
+- **Starter lists:** `db:seed` adds label-press breakdown reasons (UV lamp, anilox, web
+  break, die station, tension, pneumatic) and starter stop / hold / machine change /
+  additional issue / reject / scrap reasons and a label Defect Master (foil, varnish,
+  die strike, winding …) **only where the list is still empty**; a factory list is never
+  changed.
+- **Machine capacity** (Machine Master: largest web width, colour stations, repeat range;
+  blank = not checked) and **maintenance overdue** are Check In / scan warnings, never
+  blockers.
+- **Customer quality requirements** (Customer Master: over / under delivery %, AQL text,
+  CoA, labels per roll, core, winding, splices per roll) are shown on the Job Order page and
+  the traveller with the frozen label spec; never enforced.
+- **Shipping labels:** qty per carton is suggested from the card (rolls per carton, × labels
+  per roll unless the lot is in rolls); customer part no. falls back to the card's customer
+  part code; a sample label shows the customer name and the request no. as reference.
+- **Notifications:** each user may dismiss one (hidden until its situation changes) or
+  snooze it 4 h / 24 h; critical ones can't be put away. A personal view setting, not audited.
+- **Shift handover is a floor task:** the handheld (`/hh/handover`) writes (with area),
+  receives and keeps the last received ones readable; operators may read (`shopfloor.handover.view`,
+  migration grants it to the system role), the shift leader / supervisor writes and receives. The
+  desktop page stays for the office (history, search, links).
+- **Menu highlight:** only the item of the page on screen is lit (Link + `aria-current` from
+  `locateNav`), never a parent path such as /bom or /reports as well.
+- **Kept as they are (deliberately):** a started Job Order is not cancelled (complete it
+  short with a note); QPA stays per label (the MRS rounds up per unit); the Master Card
+  keeps one releaser (a second-person check needs the factory's approval rules first).
+
+**External MES review (2026-12-17, user: "Sales, Purchase and WMS data = key-in fields only;
+decide the rest").** What was built, and what was decided not to build:
+
+- **Key-in references, no integration:** Sales order no. and customer PO no. on the PJO,
+  supplier purchase order no. on IQC, WMS document no. on every material movement and the
+  WMS receipt no. when an order is completed. Plain text, searchable, printed nowhere new;
+  never checked against another system.
+- **Yield & reconciliation** (`planning/reconciliation.ts`, Job Order tab): per step input
+  (previous good + extra allowed), good, reject, yield %, and once the step is completed the
+  quantity not accounted for; per material issued − returned − rejected − scrapped against
+  the Master Card need for the finished good. Warning per process
+  (`processes.unaccounted_warn_pct`, blank = none shipped) as a notification, never a block.
+- **Process parameters:** an inspection template of type PARAMETERS named on the process
+  (speed, tension, UV power, temperatures … with limits) is recorded on a running session
+  like the set-up sheet (`setup_records.kind`); a value outside its limits is a notification,
+  never a block.
+- **QC hold reaches the rolls:** an OQC lot that fails puts every open roll of the Job Order's
+  last step on hold (assumption: the lot is not tied to particular rolls, so all are held);
+  only the QC decision (pass on reinspection, use as is) releases them, not the roll page.
+  An IQC lot found bad after it was issued to an open Job Order is a notification.
+- **Photo evidence:** camera / file photos on IQC / OQC inspections, in-process inspections
+  (handheld) and NCRs (`quality_photos`, append-only).
+- **Deviation / customer concession** (QC › NCR / CAPA › Deviations): asked by
+  `qc.deviation.request`, decided once by somebody else with `qc.deviation.approve` (QC
+  Supervisor); optional quantity, last day and keyed-in customer concession ref. An OQC
+  use-as-is decision may name an approved one; it is never required.
+- **Compare:** two Master Card revisions field by field (header, components, spec; list
+  items matched by step / code) and sample rounds side by side.
+- **Not built (decided):** RFID (scope is fixed and the factory has not asked); an effective
+  date on a revision (release = in force now; a PJO keeps the revision it was made with);
+  cost and pricing (not in scope); backup and disaster recovery (an operations task for the
+  database server, not an application screen). The MES stays owner of its own master data
+  (parts, Master Cards, processes, machines); Sales, Purchase and WMS only give numbers.
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed

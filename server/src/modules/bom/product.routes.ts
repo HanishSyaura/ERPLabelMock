@@ -13,6 +13,7 @@ import { fileView } from "./files.routes";
 import * as svc from "./product.service";
 import { uomCode } from "./uom";
 import { checkUoms } from "../masterdata/references.routes";
+import { compareCards } from "./card-compare";
 
 const text = (max: number) =>
   z
@@ -121,6 +122,13 @@ export function productRoutes(deps: Deps) {
   r.get("/:id", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, idParam);
     res.json(ok(await svc.productDetail(db, id)));
+  });
+
+  // Two Master Card revisions side by side: artwork, Component Codes, routine and every changed spec field.
+  r.get("/:id/compare", requirePermission("bom.view"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const f = query(req, z.object({ from: z.uuid({ message: "Choose the first revision" }), to: z.uuid({ message: "Choose the second revision" }) }));
+    res.json(ok(await compareCards(db, id, f.from, f.to)));
   });
 
   r.get("/:id/history", requirePermission("bom.view"), async (req, res) => {

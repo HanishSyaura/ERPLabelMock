@@ -70,6 +70,22 @@ export const wholeNumber = (min: number, max: number, label: string) =>
       return n;
     });
 
+/** Optional percentage 0–100 (two decimals) as a decimal string; "" / null = not recorded. */
+export const percent = (label: string) =>
+  z
+    .union([z.number(), z.string(), z.null()])
+    .optional()
+    .transform((v, ctx) => {
+      if (v === undefined) return undefined;
+      if (v === null || String(v).trim() === "") return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > 100 || Math.round(n * 100) !== n * 100) {
+        ctx.addIssue({ code: "custom", message: `Enter ${label} as a % between 0 and 100 (two decimals at most)` });
+        return z.NEVER;
+      }
+      return String(n);
+    });
+
 export const statusSchema = z.object({ status: z.enum(["ACTIVE", "INACTIVE"]) });
 
 /** Decimal columns as canonical strings for API output and audit. */

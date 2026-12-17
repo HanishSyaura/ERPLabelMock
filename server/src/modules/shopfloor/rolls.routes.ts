@@ -39,6 +39,8 @@ const view = (x: Row) => ({
   uom: x.uom,
   location: x.location,
   status: x.status,
+  /** Held by a failed OQC lot: released by the QC decision only. */
+  qcHold: x.heldByInspectionId !== null,
   remarks: x.remarks,
   createdAt: x.createdAt,
 });
@@ -167,6 +169,11 @@ export function rollRoutes(deps: Deps) {
       const [x] = await lockRolls(tx, [id]);
       if (input.action === "RELEASE") {
         if (x!.status !== "HOLD") throw errors.rule("ROLL_NOT_HELD", `${x!.rollNo} is not on hold.`);
+        // Held by a failed OQC lot: only the QC decision releases it (qc/hold-propagation.ts).
+        if (x!.heldByInspectionId) {
+          const i = await tx.qcInspection.findUnique({ where: { id: x!.heldByInspectionId }, select: { inspNo: true } });
+          throw errors.rule("ROLL_QC_HOLD", `${x!.rollNo} is held by ${i?.inspNo ?? "an OQC inspection"}. It is released when QC accepts the lot or its reinspection passes.`);
+        }
         await change(tx, a, id, { status: "OPEN" }, { type: "RELEASED", note: input.note });
       } else if (input.action === "MOVE") {
         // A held roll may be moved, e.g. to the quarantine rack.

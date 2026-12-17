@@ -258,9 +258,17 @@ export function CustomerMasterPage() {
       { key: "paymentTerms", label: "Payment terms", hint: "As agreed, e.g. 30 days" },
       { key: "packingNote", label: "Packing / labelling requirements", kind: "textarea" },
       { key: "salesMayApproveSample", label: "Sales may confirm samples", kind: "select", options: { false: "No, the customer confirms", true: "Yes, the customer lets sales decide" } },
+      { key: "overDeliveryPct", label: "Over-delivery allowed (%)", kind: "number", hint: "Quality requirements below are shown on the Job Order, traveller and OQC" },
+      { key: "underDeliveryPct", label: "Under-delivery allowed (%)", kind: "number" },
+      { key: "aql", label: "AQL / sampling", hint: "As agreed, e.g. II / 0.65 major" },
+      { key: "coaRequired", label: "Certificate of analysis", kind: "select", options: { false: "Not needed", true: "Send a CoA with every delivery" } },
+      { key: "labelsPerRoll", label: "Labels per roll", kind: "number" },
+      { key: "coreMm", label: "Core (mm)", kind: "number" },
+      { key: "winding", label: "Winding", hint: "e.g. 1 (out, head first)" },
+      { key: "maxSplicesPerRoll", label: "Splices per roll at most", kind: "number" },
       { key: "remarks", label: "Remarks", kind: "textarea" },
     ],
-    defaults: { salesMayApproveSample: "false" },
+    defaults: { salesMayApproveSample: "false", coaRequired: "false" },
   };
   return <ReferenceMasterPage config={config} rows={rows} {...f} />;
 }

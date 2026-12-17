@@ -14,7 +14,8 @@ import { useAuth } from "@/stores/auth";
 import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
-import { type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
+import { ReconciliationPanel } from "./reconciliation-panel";
+import { jobCustomerLines, useJobCustomer, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
@@ -188,6 +189,9 @@ export function PjoDetailPage() {
             <Info label="Status"><StatusBadge kind="pjo" value={p.status} /></Info>
             <Info label="Customer reference">{p.customerRef ?? "—"}</Info>
             {p.productRef && <Info label="Product reference">{p.productRef}</Info>}
+            {p.salesOrderRef && <Info label="Sales order no.">{p.salesOrderRef}</Info>}
+            {p.customerPoRef && <Info label="Customer PO no.">{p.customerPoRef}</Info>}
+            {p.wmsReceiptRef && <Info label="WMS receipt no.">{p.wmsReceiptRef}</Info>}
             <Info label="Order quantity">{formatQty(p.orderQty)} {p.uom}</Info>
             <Info label="In Job Orders">{formatQty(p.allocatedQty)} {p.uom}</Info>
             <Info label="Required date">{formatDate(p.requiredDate)}</Info>
@@ -444,7 +448,7 @@ export function JobOrderDetailPage() {
 function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "journey" ? "journey" : params.get("tab") === "conversion" ? "conversion" : "route";
+  const tab = (["journey", "conversion", "reconciliation"] as const).find((t) => t === params.get("tab")) ?? "route";
   const [dialog, setDialog] = useState<WoDialog | null>(null);
   const holdReasons = useQuery({ queryKey: ["planning", "hold-reasons"], queryFn: () => api.get<ReasonOption[]>("/planning/hold-reasons"), enabled: dialog?.kind === "hold" });
   const close = () => (setDialog(null), refetch());
@@ -469,11 +473,11 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
                 Edit
               </Button>
             )}
+            {workable && can("planning.jo.hold") && <Button onClick={() => setDialog({ kind: "hold" })}>Put on hold</Button>}
+            {wo.status === "ON_HOLD" && can("planning.jo.hold") && <Button onClick={() => setDialog({ kind: "unhold" })}>Release hold</Button>}
             {wo.status !== "COMPLETED" && wo.status !== "CANCELLED" && can("planning.jo.release") && (
               <>
                 {wo.status !== "PLANNED" && <Button onClick={() => setDialog({ kind: "priority" })}>Priority</Button>}
-                {workable && <Button onClick={() => setDialog({ kind: "hold" })}>Put on hold</Button>}
-                {wo.status === "ON_HOLD" && <Button onClick={() => setDialog({ kind: "unhold" })}>Release hold</Button>}
                 {(wo.status === "PLANNED" || wo.status === "RELEASED") && <Button onClick={() => setDialog({ kind: "cancel" })}>Cancel</Button>}
               </>
             )}
@@ -523,6 +527,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         </Card>
       </div>
 
+      <JobSpecCard workOrderId={wo.id} />
       <WorkOrderToolsCard workOrderId={wo.id} artworkRevision={wo.pjo.artworkRevision} />
       <WorkOrderSetupsCard workOrderId={wo.id} />
       <Tabs
@@ -531,10 +536,13 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
         tabs={[
           { id: "route", label: "Progress by process" },
           { id: "journey", label: "Who worked on it" },
+          { id: "reconciliation", label: "Yield & reconciliation" },
           { id: "conversion", label: "Unit conversion" },
         ]}
       />
-      {tab === "conversion" ? (
+      {tab === "reconciliation" ? (
+        <ReconciliationPanel workOrderId={wo.id} />
+      ) : tab === "conversion" ? (
         <ConversionPanel path={`/planning/work-orders/${wo.id}/conversion`} initialQty={wo.quantity} uom={wo.uom} />
       ) : tab === "route" ? (
         <div className="space-y-2">
@@ -597,6 +605,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
           message={`Every process is completed. Final good output ${formatQty(last?.quantities.good)} of ${formatQty(wo.quantity)} ${wo.uom}. A note is required if it is below target.`}
           confirmLabel="Confirm completion"
           noteLabel="Completion note"
+          noteRequired={Number(last?.quantities.good ?? 0) < Number(wo.quantity)}
           run={(note) => api.post(`/planning/work-orders/${wo.id}/complete`, { note })}
           success={`${wo.woNo} completed.`}
           onClose={close}
@@ -842,6 +851,32 @@ function JourneyView({ wo }: { wo: WoView }) {
         );
       })}
       {correcting && <CorrectOutputDialog wo={wo} {...correcting} onClose={() => setCorrecting(null)} />}
+    </div>
+  );
+}
+
+/** The label as made and what the customer asked for (Customer Master), from the card frozen on the order. */
+function JobSpecCard({ workOrderId }: { workOrderId: string }) {
+  const c = useJobCustomer(workOrderId);
+  if (!c.data) return null;
+  const { spec, customer } = jobCustomerLines(c.data);
+  if (!spec.length && !customer.length) return null;
+  const list = (rows: [string, string][]) => (
+    <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[11rem_1fr]">
+      {rows.map(([label, value]) => (
+        <Info key={label} label={label}>
+          <span className="whitespace-pre-line">{value}</span>
+        </Info>
+      ))}
+    </dl>
+  );
+  return (
+    <div className="mb-4 grid gap-4 lg:grid-cols-2">
+      {spec.length > 0 && <Card title="Label specification">{list(spec)}</Card>}
+      <Card title="Customer requirements">
+        {list(customer)}
+        {!c.data.requirements && <p className="mt-2 text-sm text-muted">{c.data.customer ? "No quality requirements recorded for this customer." : "The customer is not in the Customer Master, so there are no requirements to show."}</p>}
+      </Card>
     </div>
   );
 }

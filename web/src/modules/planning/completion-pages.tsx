@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { ErrorState, LoadingState, PageHeader, Paged } from "@/components/common";
 import { StatusBadge } from "@/components/status";
-import { Badge, Button, Card, Checkbox, Dialog, Field, Textarea } from "@/components/ui";
+import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
 import { formatDateTime, formatQty } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
@@ -28,6 +28,7 @@ export function CompletionChecks({ c }: { c: CompletionCheck }) {
           <CheckCircle2 className="size-4" /> Completed {formatDateTime(c.closure.closedAt)} by {c.closure.closedBy ?? "—"}
         </p>
         {c.closure.override && <Badge tone="warning">Completed with authorised override</Badge>}
+        {c.closure.wmsReceiptRef && <p>WMS receipt {c.closure.wmsReceiptRef}</p>}
         {c.closure.note && <p className="text-muted">{c.closure.note}</p>}
       </div>
     ) : c.blockers.length === 0 && c.warnings.length === 0 ? (
@@ -95,9 +96,10 @@ export function CompleteDialog({ check, onClose }: { check: CompletionCheck; onC
   const toast = useToast();
   const [note, setNote] = useState("");
   const [override, setOverride] = useState(false);
+  const [wmsReceiptRef, setWmsReceiptRef] = useState("");
   const { field, handle } = useFormError();
   const needsOverride = check.warnings.length > 0;
-  const save = usePlanningMutation(() => api.post<{ mrsClosed: number }>(`/planning/completion/${check.pjo.id}/complete`, { note: note || null, override }));
+  const save = usePlanningMutation(() => api.post<{ mrsClosed: number }>(`/planning/completion/${check.pjo.id}/complete`, { note: note || null, override, wmsReceiptRef: wmsReceiptRef || null }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, { onSuccess: (r) => (toast.success(`${check.pjo.pjoNo} completed${r.mrsClosed ? `; ${r.mrsClosed} MRS closed` : ""}.`), onClose()), onError: handle });
@@ -135,6 +137,7 @@ export function CompleteDialog({ check, onClose }: { check: CompletionCheck; onC
             )}
           </>
         )}
+        <Field label="WMS receipt no." hint="Keyed in from the WMS: the receipt of the finished goods (optional)" error={field("wmsReceiptRef")}>{(p) => <Input {...p} value={wmsReceiptRef} onChange={(e) => setWmsReceiptRef(e.target.value)} />}</Field>
         <Field label={needsOverride ? "Reason" : "Note"} required={needsOverride} error={field("note")}>{(p) => <Textarea {...p} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
       </form>
     </Dialog>

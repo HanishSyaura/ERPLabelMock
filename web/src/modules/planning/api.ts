@@ -23,10 +23,14 @@ export interface Process extends ProcessRef {
   requireFirstArticle: boolean;
   /** Set-up sheet the operator is offered while this process runs. */
   setupTemplateId: string | null;
+  /** Process parameters recorded during the run; null = none. */
+  parameterTemplateId: string | null;
   status: RecordStatus;
   /** Reject % that warns / needs a supervisor's approval; null = no limit. */
   rejectWarnPct: string | null;
   rejectApprovalPct: string | null;
+  /** Reconciliation: warn above this % of input not accounted for; null = no warning. */
+  unaccountedWarnPct: string | null;
   categoryCount: number;
 }
 export interface MachineCategory {
@@ -48,6 +52,10 @@ export interface Machine {
   description: string | null;
   location: string | null;
   remarks: string | null;
+  maxWebWidthMm: number | null;
+  colourStations: number | null;
+  minRepeatMm: string | null;
+  maxRepeatMm: string | null;
   isActive: boolean;
   status: MachineStatus;
   statusChangedAt: string;
@@ -110,6 +118,9 @@ export interface PjoDetail {
   status: PjoStatus;
   customerRef: string | null;
   productRef: string | null;
+  salesOrderRef: string | null;
+  customerPoRef: string | null;
+  wmsReceiptRef: string | null;
   orderQty: string;
   uom: string;
   requiredDate: string | null;
@@ -298,3 +309,90 @@ export function usePlanningMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
 }
 
 export const PRIORITIES: Priority[] = ["LOW", "NORMAL", "HIGH", "URGENT"];
+
+/** Customer, their quality requirements (Customer Master) and the label spec from the frozen Master Card. */
+export interface JobCustomer {
+  customer: { id: string; code: string; name: string } | null;
+  customerName: string | null;
+  customerRef: string | null;
+  card: {
+    productCode: string | null;
+    revisionNo: number;
+    customerPartCode: string | null;
+    size: string | null;
+    shape: string | null;
+    across: number | null;
+    die: { code: string; repeatMm: string | null; across: number | null; around: number | null } | null;
+    plateRef: string | null;
+    printMethod: string | null;
+    colours: string | null;
+    varnish: string | null;
+    finishing: string | null;
+    coreMm: number | null;
+    winding: string | null;
+    labelsPerRoll: number | null;
+    rollsPerCarton: number | null;
+    maxRollDiameterMm: number | null;
+    packingInstruction: string | null;
+    specialInstruction: string | null;
+  } | null;
+  requirements: {
+    overDeliveryPct: string | null;
+    underDeliveryPct: string | null;
+    aql: string | null;
+    coaRequired: boolean;
+    labelsPerRoll: number | null;
+    coreMm: number | null;
+    winding: string | null;
+    maxSplicesPerRoll: number | null;
+    packingNote: string | null;
+  } | null;
+}
+export const useJobCustomer = (workOrderId: string | undefined) =>
+  useQuery({ queryKey: ["planning", "wo-customer", workOrderId], queryFn: () => api.get<JobCustomer>(`/planning/work-orders/${workOrderId}/customer`), enabled: !!workOrderId });
+
+/** Label lines for the Job Order page and traveller: [label, value] with blanks left out. */
+export function jobCustomerLines(c: JobCustomer): { spec: [string, string][]; customer: [string, string][] } {
+  const k = c.card;
+  const r = c.requirements;
+  const spec: [string, string | null | undefined][] = k
+    ? [
+        ["Master Card", `${k.productCode ?? ""} Rev ${String(k.revisionNo).padStart(2, "0")}`.trim()],
+        ["Customer part code", k.customerPartCode],
+        ["Label size", k.size],
+        ["Shape", k.shape],
+        ["Across", k.across != null ? String(k.across) : null],
+        ["Die", k.die ? `${k.die.code}${k.die.repeatMm ? ` · repeat ${k.die.repeatMm} mm` : ""}${k.die.across ? ` · ${k.die.across} × ${k.die.around}` : ""}` : null],
+        ["Plate", k.plateRef],
+        ["Print method", k.printMethod],
+        ["Colours", k.colours],
+        ["Varnish", k.varnish],
+        ["Finishing", k.finishing],
+        ["Core", k.coreMm != null ? `${k.coreMm} mm` : null],
+        ["Winding", k.winding],
+        ["Labels per roll", k.labelsPerRoll != null ? k.labelsPerRoll.toLocaleString("en-MY") : null],
+        ["Rolls per carton", k.rollsPerCarton != null ? String(k.rollsPerCarton) : null],
+        ["Max roll diameter", k.maxRollDiameterMm != null ? `${k.maxRollDiameterMm} mm` : null],
+        ["Packing", k.packingInstruction],
+        ["Special instruction", k.specialInstruction],
+      ]
+    : [];
+  const customer: [string, string | null | undefined][] = [
+    ["Customer", c.customer ? `${c.customer.name} (${c.customer.code})` : c.customerName],
+    ["Customer ref.", c.customerRef],
+    ...(r
+      ? ([
+          ["Delivery tolerance", r.overDeliveryPct || r.underDeliveryPct ? `+${r.overDeliveryPct ?? "0"}% / −${r.underDeliveryPct ?? "0"}%` : null],
+          ["AQL", r.aql],
+          ["CoA", r.coaRequired ? "Required with every delivery" : null],
+          ["Customer labels per roll", r.labelsPerRoll != null ? r.labelsPerRoll.toLocaleString("en-MY") : null],
+          ["Customer core", r.coreMm != null ? `${r.coreMm} mm` : null],
+          ["Customer winding", r.winding],
+          ["Splices per roll", r.maxSplicesPerRoll != null ? `at most ${r.maxSplicesPerRoll}` : null],
+          ["Packing (customer)", r.packingNote],
+        ] as [string, string | null][])
+      : []),
+  ];
+  const keep = (l: [string, string | null | undefined][]) => l.filter((x): x is [string, string] => !!x[1]);
+  return { spec: keep(spec), customer: keep(customer) };
+}

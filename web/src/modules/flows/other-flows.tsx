@@ -215,14 +215,14 @@ export function HoldCancelFlow({ flow }: { flow: SystemFlow }) {
             </InlineStep>
           ) : (
             <Card title="What do you want to do?">
-              {!can("planning.jo.release") && <p className="mb-3 text-sm text-muted">Your role can't hold or cancel Job Orders.</p>}
+              {!can("planning.jo.hold") && <p className="mb-3 text-sm text-muted">Your role can't hold Job Orders.</p>}
               <div className="flex flex-wrap gap-2">
                 {wo.data.status === "ON_HOLD" ? (
-                  <Button variant="primary" disabled={!can("planning.jo.release")} onClick={() => p.set({ action: "unhold" })}>
+                  <Button variant="primary" disabled={!can("planning.jo.hold")} onClick={() => p.set({ action: "unhold" })}>
                     Release hold
                   </Button>
                 ) : (
-                  <Button disabled={!can("planning.jo.release") || !["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.data.status)} onClick={() => p.set({ action: "hold" })}>
+                  <Button disabled={!can("planning.jo.hold") || !["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.data.status)} onClick={() => p.set({ action: "hold" })}>
                     Put on hold
                   </Button>
                 )}

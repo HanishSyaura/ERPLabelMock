@@ -5,7 +5,7 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { StatusBadge } from "@/components/status";
 import { Button, Spinner } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { lotNote, MOVEMENT_LABEL, MOVEMENT_PATH, MOVEMENT_PERMISSION, useLineLots, type MovementType, type MrsDetail, type MrsLineView, type MrsRow } from "@/modules/planning/ops-api";
 import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput, TxButton, TxError, useTransaction } from "./handheld-app";
@@ -35,9 +35,9 @@ function lineAllowed(type: MovementType, l: MrsLineView) {
   return Number(l.onHand) > 0;
 }
 function lineLimit(type: MovementType, l: MrsLineView) {
-  if (type === "ISSUE") return `${l.remainingToIssue} ${l.uom} to issue`;
-  if (type === "ADDITIONAL_ISSUE") return `request fully issued (${l.issued} ${l.uom})`;
-  return `${l.onHand} ${l.uom} out on this line`;
+  if (type === "ISSUE") return `${formatQty(l.remainingToIssue)} ${l.uom} to issue`;
+  if (type === "ADDITIONAL_ISSUE") return `request fully issued (${formatQty(l.issued)} ${l.uom})`;
+  return `${formatQty(l.onHand)} ${l.uom} out on this line`;
 }
 
 export function HandheldMaterial() {
@@ -73,7 +73,11 @@ function FindMrs({ type, title, onBack, onPick }: { type: MovementType; title: s
     queryFn: () => api.list<MrsRow>(`/material/requisitions${qs({ q: code ?? "", pageSize: 20, ...(outward ? {} : { withOnHand: "1" }) })}`),
     enabled: code !== null,
   });
-  const open = (found.data?.data ?? []).filter((m) => !["CLOSED", "CANCELLED"].includes(m.status));
+  const all = (found.data?.data ?? []).filter((m) => !["CLOSED", "CANCELLED"].includes(m.status));
+  // A scanned barcode is a whole number: JO-2026-00063 must not also match PJO-2026-00063's other Job Orders.
+  const scanned = (code ?? "").trim().toUpperCase();
+  const exact = all.filter((m) => m.mrsNo.toUpperCase() === scanned || m.workOrder.woNo.toUpperCase() === scanned);
+  const open = exact.length ? exact : all;
   const single = code !== null && found.data && open.length === 1 ? open[0]!.id : null;
   // One match: go straight to it (the scan already identified the sheet).
   useEffect(() => {
@@ -155,6 +159,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
   const device = useQuery({ queryKey: ["hh", "device"], queryFn: () => api.get<{ assignedMachine: { id: string; code: string } | null }>("/shopfloor/device"), enabled: type === "SCRAP" });
   const [qty, setQty] = useState("");
   const [lot, setLot] = useState("");
+  const [wmsRef, setWmsRef] = useState("");
   const [reason, setReason] = useState("");
   const [step, setStep] = useState("");
   const [remarks, setRemarks] = useState("");
@@ -175,7 +180,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
           ok
           title={`${MOVEMENT_LABEL[type]} saved`}
           notice={done.warnings?.length ? { tone: "warning", text: done.warnings.join(" ") } : undefined}
-          lines={[`${done.txnNo}${done.replayed ? " (already saved earlier)" : ""}`, `${qty} ${line.uom} ${line.materialCode}`, `Out on line now: ${done.line.onHand} ${line.uom}`, ...(type === "ISSUE" ? [`Still to issue: ${done.line.remainingToIssue}`] : [])]}
+          lines={[`${done.txnNo}${done.replayed ? " (already saved earlier)" : ""}`, `${qty} ${line.uom} ${line.materialCode}`, `Out on line now: ${formatQty(done.line.onHand)} ${line.uom}`, ...(type === "ISSUE" ? [`Still to issue: ${formatQty(done.line.remainingToIssue)} ${line.uom}`] : [])]}
           onDone={() => onDone("new")}
         />
         <Button size="lg" className="w-full" onClick={() => onDone("line")}>
@@ -192,6 +197,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
       {
         qty,
         lotRef: lot || null,
+        wmsRef: wmsRef || null,
         reasonCodeId: reason || null,
         machineId: type === "SCRAP" ? (device.data?.assignedMachine?.id ?? null) : null,
         woProcessId: step || null,
@@ -211,6 +217,7 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
         <p className="text-sm text-muted">{lineLimit(type, line)}</p>
       </div>
       <QtyInput label="Quantity" value={qty} onChange={setQty} unit={line.uom} autoFocus />
+      <TextInput label="WMS document no. (optional)" value={wmsRef} onChange={setWmsRef} />
       <TextInput label="Lot / roll no. (scan or type)" value={lot} onChange={setLot} list={issuing ? `lots-${lineId}` : undefined} hint={issuing ? lotNote(lot, lots.data)?.text : undefined} />
       {issuing && (
         <datalist id={`lots-${lineId}`}>

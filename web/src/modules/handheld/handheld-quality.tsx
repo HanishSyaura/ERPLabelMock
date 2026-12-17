@@ -1,3 +1,4 @@
+import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, ClipboardCheck, Minus, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -56,7 +57,7 @@ export function HandheldIqc() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [part, setPart] = useState<PartOption | null>(null);
-  const [lot, setLot] = useState({ lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "" });
+  const [lot, setLot] = useState({ lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "" });
   const supplierHint = useMasterHint("supplierName", lot.supplierName, "Empty = the part's supplier.");
   const [inspId, setInspId] = useState<string | null>(null);
   const toModule = () => navigate("/hh/module/quality");
@@ -99,6 +100,7 @@ export function HandheldIqc() {
           <TextInput label="Supplier" list={SUPPLIER_NAMES_LIST} hint={supplierHint} value={lot.supplierName} onChange={(v) => setLot((l) => ({ ...l, supplierName: v }))} />
           <SupplierNameOptions />
           <TextInput label="DO / delivery ref." value={lot.deliveryRef} onChange={(v) => setLot((l) => ({ ...l, deliveryRef: v }))} />
+          <TextInput label="Purchase order no." value={lot.purchaseOrderRef} onChange={(v) => setLot((l) => ({ ...l, purchaseOrderRef: v }))} />
           {error && <Alert tone="danger">{error}</Alert>}
           <BigButton
             variant="primary"
@@ -106,7 +108,7 @@ export function HandheldIqc() {
             disabled={!lot.lotRef.trim() || !(Number(lot.qty) > 0)}
             onClick={() =>
               void run(async () => {
-                const r = await api.post<{ id: string; inspNo: string }>("/qc/iqc", { materialId: part.id, lotRef: lot.lotRef, supplierName: lot.supplierName, deliveryRef: lot.deliveryRef, qty: lot.qty, uom: part.uom, sampleSize: lot.sampleSize || null });
+                const r = await api.post<{ id: string; inspNo: string }>("/qc/iqc", { materialId: part.id, lotRef: lot.lotRef, supplierName: lot.supplierName, deliveryRef: lot.deliveryRef, purchaseOrderRef: lot.purchaseOrderRef || null, qty: lot.qty, uom: part.uom, sampleSize: lot.sampleSize || null });
                 setInspId(r.id);
                 setStep("inspect");
               })
@@ -133,7 +135,7 @@ export function HandheldIqc() {
           inspId={inspId}
           onAnother={() => {
             setPart(null);
-            setLot({ lotRef: "", supplierName: "", deliveryRef: "", qty: "", sampleSize: "" });
+            setLot({ lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "" });
             setInspId(null);
             setStep("part");
           }}
@@ -426,6 +428,7 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
   const [found, setFound] = useState<Record<string, number>>({});
   const [rejectQty, setRejectQty] = useState("");
   const [remarks, setRemarks] = useState("");
+  const [photos, setPhotos] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const i = insp.data;
@@ -457,6 +460,7 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
           .map(([defectCodeId, q]) => ({ defectCodeId, qty: String(q) })),
         remarks,
       });
+      await attachPhotos({ inspectionId: inspId }, photos);
       await qc.invalidateQueries({ queryKey: ["qc"] });
       onDone();
     } catch (e) {
@@ -545,6 +549,7 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
 
       <QtyInput label="Reject quantity" value={rejectQty} onChange={setRejectQty} unit={i.uom} />
       <TextInput label="Remarks" value={remarks} onChange={setRemarks} />
+      <PhotoPicker files={photos} onChange={setPhotos} large />
       {missing > 0 && <Alert tone="info">{missing} required check{missing === 1 ? "" : "s"} still to record.</Alert>}
       {error && <Alert tone="danger">{error}</Alert>}
       <BigButton variant="primary" loading={busy} disabled={missing > 0} onClick={() => void submit()}>

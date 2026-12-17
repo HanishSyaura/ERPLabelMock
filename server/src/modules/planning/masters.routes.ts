@@ -41,12 +41,15 @@ export function planningMasterRoutes(deps: Deps) {
 
   // ----- Process ---------------------------------------------------------
   const limit = pctIn.nullable().optional();
-  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional(), setupTemplateId: z.uuid().nullable().optional() });
+  const processSchema = z.object({ code, name, description: text(255), sequence: z.number().int().min(0).max(999).default(0), rejectWarnPct: limit, rejectApprovalPct: limit, unaccountedWarnPct: limit, usesDie: z.boolean().optional(), requireFirstArticle: z.boolean().optional(), setupTemplateId: z.uuid().nullable().optional(), parameterTemplateId: z.uuid().nullable().optional() });
+  const checkParameters = async (tx: Tx, id: string | null | undefined) => {
+    if (id && !(await tx.inspectionTemplate.count({ where: { id, type: "PARAMETERS", status: "ACTIVE" } }))) throw errors.validation([{ path: "parameterTemplateId", message: "Choose an active process parameter template" }]);
+  };
   const checkSetup = async (tx: Tx, id: string | null | undefined) => {
     if (id && !(await tx.inspectionTemplate.count({ where: { id, type: "SETUP", status: "ACTIVE" } }))) throw errors.validation([{ path: "setupTemplateId", message: "Choose an active set-up sheet" }]);
   };
   const pct = (v: Process["rejectWarnPct"]) => (v === null ? null : q(v));
-  const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct) });
+  const processView = <T extends Pick<Process, "rejectWarnPct" | "rejectApprovalPct" | "unaccountedWarnPct">>(p: T): Omit<T, "rejectWarnPct" | "rejectApprovalPct" | "unaccountedWarnPct"> & { rejectWarnPct: string | null; rejectApprovalPct: string | null; unaccountedWarnPct: string | null } => ({ ...p, rejectWarnPct: pct(p.rejectWarnPct), rejectApprovalPct: pct(p.rejectApprovalPct), unaccountedWarnPct: pct(p.unaccountedWarnPct) });
   /** The warning must come before the approval. */
   const checkLimits = (p: { rejectWarnPct?: string | null; rejectApprovalPct?: string | null }) => {
     if (p.rejectWarnPct != null && p.rejectApprovalPct != null && Number(p.rejectWarnPct) >= Number(p.rejectApprovalPct))
@@ -68,6 +71,7 @@ export function planningMasterRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       if (await tx.process.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This process code already exists" }]);
       await checkSetup(tx, input.setupTemplateId);
+      await checkParameters(tx, input.parameterTemplateId);
       const p = await tx.process.create({ data: { ...input, createdById: user.id, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_CREATED", entityType: "process", entityId: p.id, recordRef: p.code, next: input });
       return processView(p);
@@ -88,6 +92,7 @@ export function planningMasterRoutes(deps: Deps) {
       const change = diff(before, input);
       if (!change.changed) return before;
       if (input.setupTemplateId !== before.setupTemplateId) await checkSetup(tx, input.setupTemplateId);
+      if (input.parameterTemplateId !== before.parameterTemplateId) await checkParameters(tx, input.parameterTemplateId);
       const p = await tx.process.update({ where: { id }, data: { ...input, updatedById: user.id } });
       await recordAudit(tx, req.ctx, { module: "planning", action: "PROCESS_UPDATED", entityType: "process", entityId: id, recordRef: p.code, previous: change.previous, next: change.next });
       return processView(p);
@@ -204,7 +209,19 @@ export function planningMasterRoutes(deps: Deps) {
   });
 
   // ----- Machine ---------------------------------------------------------
-  const machineSchema = z.object({ code, name, categoryId: z.uuid({ message: "Choose a machine category" }), description: text(255), location: text(80), remarks: text(500) });
+  // Capacity: blank = not checked. Check In only warns when a job does not fit (machineFitWarnings).
+  const capacity = {
+    maxWebWidthMm: z.number({ message: "Enter the width in mm" }).int("Whole mm").min(1).max(5000).nullable().optional(),
+    colourStations: z.number({ message: "Enter the number of stations" }).int("Whole stations").min(1).max(30).nullable().optional(),
+    minRepeatMm: z.number({ message: "Enter the repeat in mm" }).min(1).max(5000).nullable().optional(),
+    maxRepeatMm: z.number({ message: "Enter the repeat in mm" }).min(1).max(5000).nullable().optional(),
+  };
+  const repeatRange = (m: { minRepeatMm?: number | null; maxRepeatMm?: number | null }, before?: { minRepeatMm: unknown; maxRepeatMm: unknown }) => {
+    const min = m.minRepeatMm !== undefined ? m.minRepeatMm : before?.minRepeatMm != null ? Number(before.minRepeatMm) : null;
+    const max = m.maxRepeatMm !== undefined ? m.maxRepeatMm : before?.maxRepeatMm != null ? Number(before.maxRepeatMm) : null;
+    if (min != null && max != null && min > max) throw errors.validation([{ path: "maxRepeatMm", message: "The largest repeat must not be below the smallest" }]);
+  };
+  const machineSchema = z.object({ code, name, categoryId: z.uuid({ message: "Choose a machine category" }), description: text(255), location: text(80), remarks: text(500), ...capacity });
   r.get("/machines", VIEW, async (req, res) => {
     const q = query(req, listSchema.extend({ categoryId: z.uuid().optional() }));
     const rows = await db.machine.findMany({
@@ -233,6 +250,7 @@ export function planningMasterRoutes(deps: Deps) {
   r.post("/machines", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const input = body(req, machineSchema);
+    repeatRange(input);
     const row = await db.$transaction(async (tx) => {
       if (await tx.machine.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This machine code already exists" }]);
       await activeCategory(tx, input.categoryId);
@@ -249,7 +267,8 @@ export function planningMasterRoutes(deps: Deps) {
     const row = await db.$transaction(async (tx) => {
       const before = await tx.machine.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Machine");
-      const change = diff(before, input);
+      repeatRange(input, before);
+      const change = diff({ ...before, minRepeatMm: before.minRepeatMm == null ? null : Number(before.minRepeatMm), maxRepeatMm: before.maxRepeatMm == null ? null : Number(before.maxRepeatMm) }, input);
       if (!change.changed) return before;
       if (input.categoryId && input.categoryId !== before.categoryId) {
         await activeCategory(tx, input.categoryId);

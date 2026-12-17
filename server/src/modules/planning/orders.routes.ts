@@ -19,6 +19,8 @@ import { isStanding, processQuantities, qtyView } from "../shopfloor/state";
 import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
 import * as svc from "./orders.service";
+import { customerRequirements } from "./customer-requirements";
+import { jobReconciliation } from "./reconciliation";
 import { activeReasons } from "./reasons";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
@@ -42,6 +44,8 @@ const pjoSchema = z.object({
   priority: priority.optional(),
   customerRef: text(120),
   productRef: text(120),
+  salesOrderRef: text(60),
+  customerPoRef: text(60),
   remarks: text(500),
 });
 const woSchema = z.object({
@@ -183,7 +187,7 @@ export function orderRoutes(deps: Deps) {
     const pjoStatus = statusIn(f.status, PJO_STATUSES);
     const search: Prisma.ProductionJobOrderWhereInput = {
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
-      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { bom: { fatherCode: { contains: f.q } } }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { bom: { fatherCode: { contains: f.q } } }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
     const where: Prisma.ProductionJobOrderWhereInput = f.stage ? { AND: [search, PJO_STAGE[f.stage]] } : search;
     const [total, rows, planned, inProgress, completed] = await Promise.all([
@@ -262,6 +266,9 @@ export function orderRoutes(deps: Deps) {
         status: p.status,
         customerRef: p.customerRef,
         productRef: p.productRef,
+        salesOrderRef: p.salesOrderRef,
+        customerPoRef: p.customerPoRef,
+        wmsReceiptRef: p.wmsReceiptRef,
         orderQty: q(p.orderQty),
         uom: p.uom,
         requiredDate: p.requiredDate,
@@ -380,6 +387,19 @@ export function orderRoutes(deps: Deps) {
   r.get("/work-orders/:id", requireAnyPermission("planning.jo.view", "shopfloor.wip.view", "shopfloor.handheld"), async (req, res) => {
     const { id } = params(req, idParam);
     res.json(ok(await workOrderView(db, id)));
+  });
+
+  /** The customer and their quality requirements (Customer Master), for the Job Order page, traveller and OQC. */
+  // Yield and reconciliation: input vs output per process, material used vs the Master Card need.
+  r.get("/work-orders/:id/reconciliation", requireAnyPermission("planning.jo.view", "shopfloor.output.view", "reports.view"), async (req, res) => {
+    res.json(ok(await jobReconciliation(db, params(req, idParam).id)));
+  });
+
+  r.get("/work-orders/:id/customer", requireAnyPermission("planning.jo.view", "shopfloor.wip.view", "shopfloor.handheld", "qc.oqc.view"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const c = await customerRequirements(db, id);
+    if (!c) throw errors.notFound("Job Order");
+    res.json(ok(c));
   });
 
   /** A quantity in labels, metres, m², rolls and kg, from the Master Card revision frozen on the order. */
@@ -526,13 +546,13 @@ export function orderRoutes(deps: Deps) {
   r.get("/hold-reasons", requirePermission("planning.jo.release"), async (_req, res) => {
     res.json(ok(await activeReasons(db, "HOLD")));
   });
-  r.post("/work-orders/:id/hold", requirePermission("planning.jo.release"), async (req, res) => {
+  r.post("/work-orders/:id/hold", requirePermission("planning.jo.hold"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason, reasonCodeId } = body(req, reasonSchema.extend({ reasonCodeId: z.uuid().nullish() }));
     const wo = await db.$transaction((tx) => svc.holdWorkOrder(tx, actor(req), id, true, reason, deps.now(), reasonCodeId));
     res.json(ok({ status: wo.status }));
   });
-  r.post("/work-orders/:id/unhold", requirePermission("planning.jo.release"), async (req, res) => {
+  r.post("/work-orders/:id/unhold", requirePermission("planning.jo.hold"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason } = body(req, reasonSchema);
     const wo = await db.$transaction((tx) => svc.holdWorkOrder(tx, actor(req), id, false, reason, deps.now()));
