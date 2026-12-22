@@ -1,5 +1,4 @@
 import { Field, Input, Select } from "@/components/ui";
-import { UomSelect } from "@/modules/master-data/reference-pickers";
 import { categoriesFor, useMachineCategories, useMachines, type Machine } from "@/modules/planning/api";
 import type { CardSpec, ProcessDetailRow } from "./product-api";
 
@@ -45,17 +44,21 @@ export const buildProcess = (rows: (StepValues & { seq: number })[]): ProcessDet
       outputPerPress: num(r.outputPerPress),
       noOfPrint: num(r.noOfPrint),
       speed: num(r.speed),
-      speedUom: r.speedUom || null,
+      speedUom: r.speedUom.trim() || null,
     }));
 
-export const printingValues = (spec: CardSpec): PrintingValues => ({
+export function printingValues(spec: CardSpec): PrintingValues {
+  // Older cards kept these figures on each machine row.
+  const old = (spec.printingMachines?.[0] ?? {}) as { noOfPrint?: number; setupMins?: number; outputPerPress?: number; speed?: number };
+  return {
   machines: [0, 1, 2].map((i) => ({ machineCategoryId: text(spec.printingMachines?.[i]?.machineCategoryId), machineId: text(spec.printingMachines?.[i]?.machineId) })),
-  noOfPrint: text(spec.printNoOfPrint),
-  setupMins: text(spec.printSetupMins),
-  outputPerPress: text(spec.printOutputPerPress),
-  speed: text(spec.printSpeed),
+  noOfPrint: text(spec.printNoOfPrint ?? old.noOfPrint),
+  setupMins: text(spec.printSetupMins ?? old.setupMins),
+  outputPerPress: text(spec.printOutputPerPress ?? old.outputPerPress),
+  speed: text(spec.printSpeed ?? old.speed),
   speedUom: text(spec.printSpeedUom),
-});
+  };
+}
 /** Rows keep their place (1 to 3); empty ones after the last filled one are left out. */
 export function buildPrinting(v: PrintingValues): Partial<CardSpec> {
   const last = v.machines.reduce((n, m, i) => (m.machineCategoryId || m.machineId ? i + 1 : n), 0);
@@ -66,7 +69,7 @@ export function buildPrinting(v: PrintingValues): Partial<CardSpec> {
     ...n("printSetupMins", v.setupMins),
     ...n("printOutputPerPress", v.outputPerPress),
     ...n("printSpeed", v.speed),
-    ...(v.speedUom ? { printSpeedUom: v.speedUom } : {}),
+    ...(v.speedUom.trim() ? { printSpeedUom: v.speedUom.trim() } : {}),
   };
 }
 
@@ -124,7 +127,7 @@ export function ProcessStepFields({ processId, value, onChange, path, field, dis
       {input("noOfPrint", "No. of print")}
       {input("speed", "Speed time")}
       <Field label="Speed UOM" error={field(`${path}.speedUom`)}>
-        {(p) => <UomSelect {...p} value={value.speedUom} disabled={disabled} placeholder="Not set" onChange={(speedUom) => set({ speedUom })} />}
+        {(p) => <Input {...p} value={value.speedUom} disabled={disabled} maxLength={20} placeholder="m/min" onChange={(e) => set({ speedUom: e.target.value })} />}
       </Field>
     </div>
   );
@@ -178,7 +181,7 @@ export function PrintingMachineFields({ value, onChange, field, disabled }: { va
           {input("outputPerPress", "printOutputPerPress", "Output per press")}
           {input("speed", "printSpeed", "Speed time")}
           <Field label="Speed UOM" error={field("spec.printSpeedUom")}>
-            {(p) => <UomSelect {...p} value={value.speedUom} disabled={disabled} placeholder="Not set" onChange={(speedUom) => onChange({ ...value, speedUom })} />}
+            {(p) => <Input {...p} value={value.speedUom} disabled={disabled} maxLength={20} placeholder="m/min" onChange={(e) => onChange({ ...value, speedUom: e.target.value })} />}
           </Field>
         </div>
       </div>

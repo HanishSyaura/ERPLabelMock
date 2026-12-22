@@ -858,6 +858,7 @@ function ProcessView({ card }: { card: CardView }) {
   const machineName = (id?: string | null) => machines.data?.find((m) => m.id === id)?.code ?? "—";
   const steps = card.routine?.stepDetail ?? [];
   const { spec } = card;
+  const printing = printingValues(spec);
   const detail = new Map((spec.processDetail ?? []).map((r) => [r.seq, r]));
   return (
     <div className="space-y-5">
@@ -928,10 +929,10 @@ function ProcessView({ card }: { card: CardView }) {
           </table>
           <Facts
             items={[
-              ["No. of print", spec.printNoOfPrint ?? "—"],
-              ["Setup time (mins)", spec.printSetupMins ?? "—"],
-              ["Output per press", spec.printOutputPerPress ?? "—"],
-              ["Speed time", spec.printSpeed != null ? `${spec.printSpeed} ${spec.printSpeedUom ?? ""}`.trim() : "—"],
+              ["No. of print", printing.noOfPrint || "—"],
+              ["Setup time (mins)", printing.setupMins || "—"],
+              ["Output per press", printing.outputPerPress || "—"],
+              ["Speed time", printing.speed ? `${printing.speed} ${printing.speedUom}`.trim() : "—"],
             ]}
           />
         </div>

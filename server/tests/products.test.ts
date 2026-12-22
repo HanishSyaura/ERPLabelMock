@@ -289,12 +289,11 @@ describe("Master Card sections and QPA", () => {
     const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", winding: "3", sampleCount: 300 };
     const save = (spec: object) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...base, ...spec } });
     const issue = async (spec: object) => (await save(spec).expect(422)).body.issues[0];
-    const step = { seq: 1, machineCategoryId: press, defaultMachineId: fp, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "M" };
+    const step = { seq: 1, machineCategoryId: press, defaultMachineId: fp, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "m/min" };
     expect(await issue({ processDetail: [{ ...step, defaultMachineId: sr }] })).toEqual({ path: "spec.processDetail.0.defaultMachineId", message: "SR-01 is not in that machine category" });
     expect((await issue({ processDetail: [{ seq: 1, defaultMachineId: sr }] })).message).toBe("SR-01 can't do Printing");
-    expect((await issue({ processDetail: [{ ...step, speedUom: "NOPE" }] })).path).toBe("spec.processDetail.0.speedUom");
     expect((await issue({ printingMachines: [{ machineCategoryId: press, machineId: sr }] })).path).toBe("spec.printingMachines.0.machineId");
-    const printing = { printingMachines: [{ machineCategoryId: press, machineId: fp }], printNoOfPrint: 1, printSetupMins: 20, printOutputPerPress: 6, printSpeed: 50, printSpeedUom: "M" };
+    const printing = { printingMachines: [{ machineCategoryId: press, machineId: fp }], printNoOfPrint: 1, printSetupMins: 20, printOutputPerPress: 6, printSpeed: 50, printSpeedUom: "m/min" };
     await save({ processDetail: [step], ...printing }).expect(200);
 
     // One core serves a roll of labels: its BOM quantity never counts per label. Pcs per roll come from Part Master.

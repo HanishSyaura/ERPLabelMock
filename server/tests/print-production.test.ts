@@ -70,9 +70,11 @@ describe("colours on the Master Card", () => {
     await release(card).expect(200);
     await revise(57);
     expect((await product()).released.colours[0].standard).toMatchObject({ revisionNo: 2, current: false });
-    // The next draft is back on the current revision.
+    // The card format has no colour list: a new draft starts without one, the released card keeps its own.
     await admin.post(`/products/${productId}/cards`).expect(201);
-    expect((await product()).draft.colours[0].standard).toMatchObject({ revisionNo: 3, current: true });
+    const after = await product();
+    expect(after.draft.colours).toEqual([]);
+    expect(after.released.colours).toHaveLength(2);
   });
 
   it("refuse an unknown or retired standard", async () => {
