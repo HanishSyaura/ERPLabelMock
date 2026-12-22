@@ -280,11 +280,11 @@ describe("Master Card sections and QPA", () => {
     const core = (await w.admin.post("/parts/categories", { code: "CORE", name: "Core", kind: "CORE" }).expect(201)).body.data.id;
     const cr = (await w.admin.post("/materials", { code: "CORE76", description: "Core 76", uom: "PCS", categoryId: core }).expect(201)).body.data.id;
     await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: cr, quantity: 1 }] }).expect(201);
-    const part = (await newProduct(w.planner, w.bomId2, "FG-FMT").expect(201)).body.data;
+    const part = (await newProduct(w.planner, w.bomId2).expect(201)).body.data;
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const get = async () => (await w.planner.get(`/products/${id}`).expect(200)).body.data;
-    expect((await get()).draft.spec).toEqual({ sampleCount: 300 });
+    expect((await get()).draft.spec).toEqual({ customerCode: "A012", sampleCount: 300 });
 
     const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", winding: "3", sampleCount: 300 };
     const save = (spec: object) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...base, ...spec } });
