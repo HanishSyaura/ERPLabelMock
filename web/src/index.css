@@ -209,6 +209,7 @@ body {
 .doc-paper .doc-accent-text { color: var(--doc-accent); }
 .doc-paper .doc-accent-border { border-color: var(--doc-accent); }
 .doc-paper .doc-table th { background: var(--doc-accent-soft); }
+.doc-paper .doc-marked { background: var(--doc-ink); color: #ffffff; }
 .doc-paper .doc-barcode canvas,
 .doc-paper .doc-barcode img { max-height: 100%; max-width: 100%; margin-left: auto; }
 .doc-page { flex-shrink: 0; overflow: hidden; box-shadow: 0 1px 4px rgb(15 23 42 / 0.18); }

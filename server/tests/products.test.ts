@@ -226,6 +226,23 @@ describe("Master Card sections and QPA", () => {
     const bad = await save(slitter).expect(422);
     expect(bad.body.issues[0]).toMatchObject({ path: "spec.processDetail.0.machineCategoryId", message: "Machines in SLITTER can't do Printing" });
     await save(press).expect(200);
+    // The printed Process Detail shows the category's active machines with their setup time and speed.
+    const fp = (await w.admin.post("/planning/machines", { code: "FP-01", name: "Flexo 1", categoryId: press }).expect(201)).body.data.id;
+    await w.admin.post("/planning/machines", { code: "FP-02", name: "Flexo 2", categoryId: press }).expect(201);
+    await t.db.machineProcessRate.create({ data: { machineId: fp, processId: pr, rate: 60, rateUom: "M", ratePer: "MINUTE", setupMinutes: 30 } });
+    await w.planner.patch(`/materials/${part.id}`, { pcsPerRoll: 2000, packQty: 12, cartonsPerPallet: 40 }).expect(200);
+    const printed = (await w.planner.get(`/products/${id}`).expect(200)).body.data;
+    expect(printed.part).toMatchObject({ pcsPerRoll: "2000", packQty: "12", cartonsPerPallet: 40 });
+    expect(printed.draft.routine.stepDetail).toEqual([
+      expect.objectContaining({
+        seq: 1,
+        machineCategory: { code: "PRESS", name: "Press" },
+        machines: [
+          { code: "FP-01", rate: { setupMinutes: 30, rate: "60", rateUom: "M", ratePer: "MINUTE" } },
+          { code: "FP-02", rate: null },
+        ],
+      }),
+    ]);
 
     await w.planner
       .patch(`/products/${id}/cards/${d.id}`, {

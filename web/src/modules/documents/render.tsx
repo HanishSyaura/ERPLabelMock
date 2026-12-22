@@ -121,7 +121,7 @@ export function DocumentPages(props: Props) {
         </div>
         {sections.map(({ s, def: d, block }) => (
           <div key={s.key} data-m={`sec-${s.key}`} className="flow-root">
-            <Section title={s.title || d.label} def={d} columns={s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />
+            <Section title={s.title || (d.untitled ? "" : d.label)} def={d} columns={s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />
           </div>
         ))}
         <div data-m="notes" className="flow-root">
@@ -148,7 +148,7 @@ export function DocumentPages(props: Props) {
                 const x = sections.find((y) => y.s.key === it.key);
                 if (!x) return null;
                 const block = it.rows && x.block.kind === "table" ? { ...x.block, rows: x.block.rows.slice(it.rows[0], it.rows[1]) } : x.block;
-                return <Section key={k} title={`${x.s.title || x.def.label}${it.cont ? " (continued)" : ""}`} def={x.def} columns={x.s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />;
+                return <Section key={k} title={`${x.s.title || (x.def.untitled ? "" : x.def.label)}${it.cont ? " (continued)" : ""}`} def={x.def} columns={x.s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />;
               })}
             </div>
             <Footer {...props} page={i + 1} pages={total} />
@@ -269,13 +269,14 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
   const cell = density === "compact" ? "px-[1.5mm] py-[0.8mm]" : "px-[2mm] py-[1.4mm]";
   return (
     <div className="pb-[4mm]">
-      <SectionTitle>{title}</SectionTitle>
+      {title && <SectionTitle>{title}</SectionTitle>}
       {block.kind === "fields" && (
         <div className={cn("doc-grid grid border-t border-l", landscape ? "grid-cols-3" : "grid-cols-2")}>
           {block.items.map((it) => (
             <div key={it.label} className={cn("flex gap-[2mm] border-r border-b", cell)}>
               <span className="doc-muted w-[34%] shrink-0">{it.label}</span>
               <span className="min-w-0 font-medium break-words whitespace-pre-line">{it.value}</span>
+              {it.image && <img src={it.image} alt="" className="ml-auto h-[12mm] w-auto shrink-0 object-contain" />}
             </div>
           ))}
         </div>
@@ -289,8 +290,45 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
           <figcaption className="doc-muted mt-[1mm] text-[0.85em]">{block.caption}</figcaption>
         </figure>
       )}
+      {block.kind === "revision" && <Revision block={block} cell={cell} />}
+      {block.kind === "table" && block.caption && <p className="mb-[1mm] font-medium">{block.caption}</p>}
       {block.kind === "table" && <Table def={def} columns={columns} rows={block.rows} cell={cell} />}
     </div>
+  );
+}
+
+/** Revision strip (20 numbers, the printed revision marked), who prepared / approved it and the NMI No. */
+function Revision({ block, cell }: { block: Extract<Block, { kind: "revision" }>; cell: string }) {
+  const from = Math.floor(((block.revisionNo ?? 1) - 1) / 20) * 20 + 1;
+  return (
+    <table className="doc-table w-full table-fixed border-collapse">
+      <tbody>
+        <tr>
+          <th colSpan={4} className={cn("border text-left font-semibold", cell)}>
+            REVISION
+          </th>
+          {Array.from({ length: 20 }, (_, i) => from + i).map((no) => (
+            <td key={no} className={cn("border py-[0.8mm] text-center tabular-nums", no === block.revisionNo && "doc-marked font-bold")}>
+              {no}
+            </td>
+          ))}
+        </tr>
+        <tr>
+          {(
+            [
+              ["PREPARED BY", block.preparedBy],
+              ["APPROVED BY", block.approvedBy],
+              ["NMI No", block.nmiNo],
+            ] as const
+          ).map(([label, value]) => (
+            <td key={label} colSpan={8} className={cn("h-[14mm] border align-top break-words", cell)}>
+              <span className="doc-muted block">{label}</span>
+              <span className="font-medium">{value}</span>
+            </td>
+          ))}
+        </tr>
+      </tbody>
+    </table>
   );
 }
 
@@ -325,7 +363,7 @@ function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string
         {rows.map((r, i) => (
           <tr key={i}>
             {cols.map((c) => (
-              <td key={c.key} className={cn("border align-top break-words", cell, c.blank && "h-[8mm]", c.align === "right" && "text-right tabular-nums", c.align === "center" && "text-center")}>
+              <td key={c.key} className={cn("border align-top break-words whitespace-pre-line", cell, c.blank && "h-[8mm]", c.align === "right" && "text-right tabular-nums", c.align === "center" && "text-center")}>
                 {r[c.key] ?? ""}
               </td>
             ))}

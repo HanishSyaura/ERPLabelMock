@@ -118,7 +118,10 @@ Run typecheck, test and build before declaring work done.
   `data.ts` from the normal detail endpoints. `render.tsx` measures and paginates
   (tables split by row with repeated headings); print and PDF (html-to-image +
   jsPDF, loaded on demand) use the same pages. Paper colours are the fixed
-  `.doc-paper` tokens (always light). Shipping labels keep their own label templates.
+  `.doc-paper` tokens (always light). The **Master Card** prints only the customer's sheet (2026-12-22, user
+  request: Art No … Packing, revision strip, prepared / approved by, NMI No); its built-in layout has no
+  letterhead or footer (`bare`), artwork is an optional section, and Machine / Setup / Speed list the
+  machines of the step's category (`stepMachines()`), never a chosen machine. Shipping labels keep their own label templates.
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
   print through a label template of their type (System › Label Templates): fields,
   order, caption, size, barcode, company / logo, title, bottom line; one default per

@@ -18,6 +18,8 @@ import p8 from "./winding/position-8.svg";
  */
 const IMAGES: Record<number, string> = { 1: p1, 2: p2, 3: p3, 4: p4, 5: p5, 6: p6, 7: p7, 8: p8 };
 
+export const windingImage = (position: number): string | undefined => IMAGES[position];
+
 export function WindingIcon({ position, className }: { position: number; className?: string }) {
   const src = IMAGES[position];
   if (!src) return null;

@@ -600,7 +600,32 @@ type CardRow = Prisma.MasterCardRevisionGetPayload<{ include: typeof CARD_INCLUD
 
 type DieRow = { id: string; code: string; description: string; across: number; around: number; repeatMm: Prisma.Decimal | null; labelWidthMm: Prisma.Decimal; labelHeightMm: Prisma.Decimal };
 
-function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, rules: { requireApproval: boolean; requireSample: boolean }, golden: Set<string>) {
+/** Machine categories named on the cards, with their active machines and rates (for the printed Process Detail). */
+async function stepCategories(db: DbOrTx, specs: CardSpec[]) {
+  const ids = [...new Set(specs.flatMap((s) => (s.processDetail ?? []).flatMap((p) => (p.machineCategoryId ? [p.machineCategoryId] : []))))];
+  if (!ids.length) return new Map<string, never>();
+  const rows = await db.machineCategory.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, code: true, name: true, machines: { where: { isActive: true }, orderBy: { code: "asc" }, select: { code: true, processRates: { select: { processId: true, setupMinutes: true, rate: true, rateUom: true, ratePer: true } } } } },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
+}
+type StepCategories = Awaited<ReturnType<typeof stepCategories>>;
+
+/** The card names a category only: `machines` are those that can run the step today, not a choice. */
+function stepMachines(categories: StepCategories, spec: CardSpec, seq: number, processId: string) {
+  const id = spec.processDetail?.find((x) => x.seq === seq)?.machineCategoryId;
+  const cat = id ? categories.get(id) : undefined;
+  return {
+    machineCategory: cat ? { code: cat.code, name: cat.name } : null,
+    machines: (cat?.machines ?? []).map((m) => {
+      const r = m.processRates.find((x) => x.processId === processId);
+      return { code: m.code, rate: r ? { setupMinutes: r.setupMinutes, rate: q(r.rate), rateUom: r.rateUom, ratePer: r.ratePer } : null };
+    }),
+  };
+}
+
+function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, rules: { requireApproval: boolean; requireSample: boolean }, golden: Set<string>, categories: StepCategories) {
   const spec = (c.spec ?? {}) as CardSpec;
   const die = spec.dieCutId ? (dies.get(spec.dieCutId) ?? null) : null;
   const material = materialSpec(spec, c.componentRevision?.lines ?? [], die);
@@ -624,7 +649,7 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
         }
       : null,
     routine: c.routine
-      ? { id: c.routine.id, code: c.routine.code, name: c.routine.name, steps: c.routine.steps.map((s) => s.process.name), stepDetail: c.routine.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) }
+      ? { id: c.routine.id, code: c.routine.code, name: c.routine.name, steps: c.routine.steps.map((s) => s.process.name), stepDetail: c.routine.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name, ...stepMachines(categories, spec, s.seq, s.process.id) })) }
       : null,
     die: die ? { id: die.id, code: die.code, description: die.description, across: die.across, around: die.around, repeatMm: die.repeatMm ? q(die.repeatMm) : null, labelWidthMm: q(die.labelWidthMm), labelHeightMm: q(die.labelHeightMm) } : null,
     dieSpec: material.die,
@@ -646,7 +671,7 @@ export async function productDetail(db: DbOrTx, id: string) {
   const p = await db.product.findUnique({
     where: { id },
     include: {
-      part: { select: { id: true, code: true, nmiNo: true, description: true } },
+      part: { select: { id: true, code: true, nmiNo: true, description: true, pcsPerRoll: true, packQty: true, cartonsPerPallet: true } },
       bom: { select: { id: true, fatherCode: true, status: true, labelDescription: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
       cards: { orderBy: { revisionNo: "desc" }, include: CARD_INCLUDE },
       productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, kind: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },
@@ -661,7 +686,8 @@ export async function productDetail(db: DbOrTx, id: string) {
   const look = await colourLookup(db, p.cards.map((c) => (c.spec ?? {}) as CardSpec));
   const approvals = await approvalStates(db, p.id);
   const golden = await goldenCards(db, p.id);
-  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p, golden));
+  const categories = await stepCategories(db, p.cards.map((c) => (c.spec ?? {}) as CardSpec));
+  const cards = p.cards.map((c) => cardView(c, names, current, dies, look, approvals, p, golden, categories));
   const released = cards.find((c) => c.status === "RELEASED") ?? null;
   const draft = cards.find((c) => c.status === "DRAFT") ?? null;
   /** Revisions frozen for a sample and not released (newest first). */
@@ -671,7 +697,7 @@ export async function productDetail(db: DbOrTx, id: string) {
     id: p.id,
     productCode: p.productCode,
     name: p.name,
-    part: p.part,
+    part: { ...p.part, pcsPerRoll: p.part.pcsPerRoll ? q(p.part.pcsPerRoll) : null, packQty: p.part.packQty ? q(p.part.packQty) : null },
     customerName: p.customerName,
     customerPartNo: p.customerPartNo,
     uom: p.uom,
