@@ -135,6 +135,15 @@ export interface ProductRow {
   releasedAt: string | null;
 }
 
+export interface StepDetail {
+  seq: number;
+  processId: string;
+  process: string;
+  machineCategory: { code: string; name: string } | null;
+  /** Active machines of the category (auto schedule picks one per Job Order). */
+  machines: { code: string; rate: { setupMinutes: number; rate: string; rateUom: string; ratePer: "MINUTE" | "HOUR" } | null }[];
+}
+
 export interface CardView {
   id: string;
   revisionNo: number;
@@ -160,7 +169,7 @@ export interface CardView {
       uom: string | null;
     }[];
   } | null;
-  routine: { id: string; code: string; name: string; steps: string[]; stepDetail: { seq: number; processId: string; process: string }[] } | null;
+  routine: { id: string; code: string; name: string; steps: string[]; stepDetail: StepDetail[] } | null;
   die: { id: string; code: string; description: string; across: number; around: number; repeatMm: string | null; labelWidthMm: string; labelHeightMm: string } | null;
   dieSpec: DieSpecView;
   qpa: QpaLine[];
@@ -181,7 +190,7 @@ export interface ProductDetail {
   id: string;
   productCode: string;
   name: string;
-  part: { id: string; code: string; nmiNo: string | null; description: string };
+  part: { id: string; code: string; nmiNo: string | null; description: string; pcsPerRoll: string | null; packQty: string | null; cartonsPerPallet: number | null };
   customerName: string | null;
   customerPartNo: string | null;
   uom: string;

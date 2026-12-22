@@ -397,7 +397,7 @@ function ContentTab({ type, draft, setDraft, set }: { type: DocType; draft: DocL
               <li key={s.key} className={cn("rounded-md border p-2.5", s.enabled ? "border-line" : "border-dashed border-line opacity-70")}>
                 <div className="flex items-center gap-2">
                   <input type="checkbox" checked={s.enabled} onChange={(e) => update(i, { enabled: e.target.checked })} aria-label={`Show ${sd.label}`} className="size-4 accent-primary" />
-                  <Input value={s.title} onChange={(e) => update(i, { title: e.target.value })} className="h-8 min-w-0 flex-1 text-sm" aria-label={`${sd.label} title`} maxLength={80} />
+                  <Input value={s.title} onChange={(e) => update(i, { title: e.target.value })} className="h-8 min-w-0 flex-1 text-sm" aria-label={`${sd.label} title`} placeholder={sd.untitled ? `${sd.label} (no heading)` : sd.label} maxLength={80} />
                   <span className="hidden text-[11px] text-muted sm:inline">{sd.kind}</span>
                   <button className="rounded p-1 text-muted hover:bg-neutral-soft disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
                     <ArrowUp className="size-4" />

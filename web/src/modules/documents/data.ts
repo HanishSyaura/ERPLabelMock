@@ -4,6 +4,7 @@ import { formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { fileUrl, thumbUrl, type FileInfo } from "@/modules/bom/api";
 import { groupQty, needParts } from "@/modules/bom/material-need";
 import type { ProductDetail } from "@/modules/bom/product-api";
+import { windingImage } from "@/modules/bom/winding-icon";
 import { jobCustomerLines, type JobCustomer, type PjoDetail, type WoView } from "@/modules/planning/api";
 import type { MrsDetail } from "@/modules/planning/ops-api";
 import { DEFECT_CATEGORY_LABEL, DISPOSITION_LABEL, type InspectionDetail } from "@/modules/qc/api";
@@ -14,8 +15,9 @@ import type { DocType } from "./config";
  * detail endpoints the screens use. Nothing here is stored.
  */
 export type Block =
-  | { kind: "fields"; items: { label: string; value: string }[] }
-  | { kind: "table"; rows: Record<string, string>[] }
+  | { kind: "fields"; items: { label: string; value: string; image?: string }[] }
+  | { kind: "table"; caption?: string; rows: Record<string, string>[] }
+  | { kind: "revision"; nmiNo: string; revisionNo: number | null; preparedBy: string; approvedBy: string }
   | { kind: "text"; text: string }
   | { kind: "image"; src: string | null; caption: string };
 export interface DocData {
@@ -158,71 +160,81 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
     }
     case "MASTER_CARD": {
       const p = await api.get<ProductDetail>(`/products/${id}`);
-      const c = p.released ?? p.draft;
+      // The same revision as the Master Card page: in production, else frozen for a sample, else the draft.
+      const c = p.released ?? p.samples[0] ?? p.draft;
       const s = c?.spec ?? {};
+      const mm = (v: number | null | undefined, digits = 2) => (v == null ? "" : `${v.toFixed(digits)} mm`);
+      const qty = (v: string | number | null | undefined, unit = "") => (v == null || v === "" ? "" : `${n(v)}${unit}`);
+      const form = s.afrfForm?.toLowerCase() ?? "";
+      // Roll or sheet comes from the card's Form; the units stay out when it says neither.
+      const piece = form.includes("sheet") ? "SHEET" : form.includes("roll") ? "ROLL" : null;
+      const colours = c?.colours.map((x) => x.name).join(", ");
       return {
         docNo: `${p.productCode} ${rev(c?.revisionNo)}`,
         docDate: formatDate(c?.releasedAt ?? c?.createdAt),
         barcode: p.productCode,
         blocks: {
-          header: fields([
-            ["Product code", p.productCode],
-            ["Description", p.name],
-            ["Part code", p.part.code],
-            ["NMI No.", t(p.part.nmiNo)],
-            ["Customer code", t(s.customerCode)],
-            ["Customer part code", t(s.customerPartCode)],
-            ["End user", t(s.endUser)],
-            ["Parent Code", `${p.fatherCode.fatherCode} · Artwork ${rev(c?.artwork.revisionNo)}`],
-            ["Card", c ? `${rev(c.revisionNo)} · ${statusLabel("card", c.status)}` : "No card yet"],
-            ["Prepared", c ? `${t(c.createdBy)} · ${formatDate(c.createdAt)}` : "—"],
-            ["Approved", c?.releasedAt ? `${t(c.releasedBy)} · ${formatDate(c.releasedAt)}` : "Not released"],
+          general: fields([
+            ["Art No", p.fatherCode.fatherCode],
+            ["Part Code", p.part.code],
+            ["Customer Code", s.customerCode ?? ""],
+            ["Customer Part Code", s.customerPartCode ?? ""],
+            ["End User", s.endUser ?? ""],
+            ["Part Description", p.name],
+            ["Measurement (H x W)", s.labelHeightMm != null && s.labelWidthMm != null ? `${mm(s.labelHeightMm)} (H) x ${mm(s.labelWidthMm)} (W)` : ""],
           ]),
           artwork: art(c?.artwork.file ?? p.artworkFile, `${p.fatherCode.fatherCode} · ${c?.artwork.labelDescription ?? p.fatherCode.labelDescription}`),
-          afrf: fields([
-            ["Material", t(s.afrfMaterial)],
-            ["Color", t(s.afrfColor)],
-            ["Form", t(s.afrfForm)],
-            ["Supplier code", t(s.supplierCode)],
-            ["Printing direction", s.winding ? `Position ${s.winding}${s.printingDirection ? ` – ${s.printingDirection}` : ""}` : t(s.printingDirection)],
-            ["Packing instruction", t(s.packingInstruction)],
-            ["Detail", t(s.afrfDetail)],
-            ["Special instruction", t(s.specialInstruction)],
-            ["Remark", t(s.afrfRemark)],
-          ]),
-          spec: fields([
-            ["Label size (W × H)", s.labelWidthMm ? `${s.labelWidthMm} × ${s.labelHeightMm ?? "—"} mm` : "—"],
-            ["Shape", t(s.shape)],
-            ["Corner radius", n(s.cornerRadiusMm, "mm")],
-            ["Across", t(s.across)],
-            ["Gap across / around", s.gapAcrossMm != null || s.gapAroundMm != null ? `${t(s.gapAcrossMm)} / ${t(s.gapAroundMm)} mm` : "—"],
-            ["Core", n(s.coreMm, "mm")],
-            ["Labels per roll", n(s.labelsPerRoll)],
-            ["Max roll diameter", n(s.maxRollDiameterMm, "mm")],
-            ["Rolls per carton", n(s.rollsPerCarton)],
-            ["Print method", t(s.printMethod)],
-            ["Colours", t(s.colours)],
-            ["Varnish", t(s.varnish)],
-            ["Finishing", t(s.finishing)],
-            ["Die / plate ref.", [s.dieRef, s.plateRef].filter(Boolean).join(" / ") || "—"],
-          ]),
+          productSpec: {
+            kind: "fields",
+            items: [
+              { label: "Material", value: s.afrfMaterial ?? "" },
+              { label: "Packing Instruction", value: s.packingInstruction ?? "" },
+              { label: "Color", value: s.afrfColor || colours || "" },
+              { label: "Supplier Code", value: s.supplierCode ?? "" },
+              { label: "Detail", value: s.afrfDetail ?? "" },
+              { label: "Remark", value: s.afrfRemark ?? "" },
+              { label: "Roll Pattern", value: [s.winding && `Position ${s.winding}`, s.printingDirection].filter(Boolean).join("\n"), image: s.winding ? windingImage(Number(s.winding)) : undefined },
+              { label: "Special Instruction", value: s.specialInstruction ?? "" },
+            ],
+          },
+          materials: {
+            kind: "table",
+            rows: (c?.qpa ?? []).map((l) => ({ materialCode: l.materialCode, description: l.materialDescription, qpa: l.qpa == null ? "" : `${l.qpa} ${l.uom}`, width: mm(l.widthMm), length: mm(l.lengthMm), height: mm(l.heightMm) })),
+          },
           die: fields([
-            ["Die cut code", c?.die ? `${c.die.code} – ${c.die.description}` : "—"],
-            ["Across × around", c?.die ? `${c.die.across} × ${c.die.around}` : "—"],
-            ["Feed length", n(c?.dieSpec.feedLengthMm, "mm")],
-            ["Feed UPS", t(c?.dieSpec.feedUps)],
-            ["Actual UPS", t(c?.dieSpec.actualUps)],
-            ["Sample count", t(s.sampleCount)],
+            ["Die Cut Code", c?.die?.code ?? ""],
+            ["Sample Count", qty(s.sampleCount)],
+            ["Feed Length", mm(c?.dieSpec.feedLengthMm, 3)],
+            ["Feed UPS", qty(c?.dieSpec.feedUps, " UPS")],
+            ["Actual UPS", qty(c?.dieSpec.actualUps, " UPS")],
           ]),
-          materials: { kind: "table", rows: (c?.qpa ?? []).map((l) => ({ sonCode: l.sonCode, materialCode: l.materialCode, description: l.materialDescription, uom: l.uom, qpa: l.qpa == null ? "—" : String(l.qpa), source: humanize(l.source), formula: l.formula })) },
           process: {
             kind: "table",
+            caption: `Routine Code : ${c?.routine?.code ?? ""}`,
             rows: (c?.routine?.stepDetail ?? []).map((st) => {
               const d = s.processDetail?.find((x) => x.seq === st.seq);
-              return { seq: String(st.seq), process: st.process, output: n(d?.outputPerPress), prints: n(d?.noOfPrint), setupWaste: n(d?.setupWasteM), runningWaste: d?.runningWastePct != null ? `${d.runningWastePct}%` : "—" };
+              // One line per machine that can run the step, the same line in each machine column.
+              const each = (f: (m: (typeof st.machines)[number]) => string) => st.machines.map(f).join("\n");
+              return {
+                seq: String(st.seq),
+                process: st.process,
+                category: st.machineCategory?.code ?? "",
+                machine: each((m) => m.code),
+                setup: each((m) => (m.rate ? n(m.rate.setupMinutes) : "—")),
+                output: qty(d?.outputPerPress),
+                prints: qty(d?.noOfPrint),
+                speed: each((m) => (m.rate ? n(m.rate.rate) : "—")),
+                speedUom: each((m) => (m.rate ? `${m.rate.rateUom} / ${m.rate.ratePer === "HOUR" ? "hour" : "min"}` : "—")),
+              };
             }),
           },
-          requirements: text(s.customerRequirements),
+          packing: fields([
+            ["Packing Type", s.afrfForm ?? ""],
+            ["Pcs per roll / sheet", qty(s.labelsPerRoll ?? p.part.pcsPerRoll, ` ${p.uom}${piece ? ` / ${piece}` : ""}`)],
+            ["Roll / Pcs per pack", qty(p.part.packQty, piece ? ` ${piece === "ROLL" ? "ROLL" : p.uom} / PACK` : " / PACK")],
+            ["Carton per Pallet", qty(p.part.cartonsPerPallet)],
+          ]),
+          revision: { kind: "revision", nmiNo: p.part.nmiNo ?? "", revisionNo: c?.revisionNo ?? null, preparedBy: c?.createdBy ?? "", approvedBy: c?.releasedBy ?? "" },
         },
       };
     }
@@ -296,7 +308,20 @@ export function sampleDocument(type: DocType): DocData {
     case "MRS":
       return { ...base, docNo: "MRS-SAMPLE", blocks: { details: f(["MRS No.", "Status", "Job Order", "Production Job Order", "Parent Code"]), lines: { kind: "table", rows: rows(5, (i) => ({ lineNo: String(i + 1), sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", requested: "120", issued: "100", additional: "", returned: "", rejected: "", remaining: "20", lot: "" })) }, movements: { kind: "table", rows: rows(3, (i) => ({ txnNo: `TX-${i + 1}`, type: "Issue", material: `MAT-${100 + i}`, qty: "50 M2", lot: `LOT-${i + 1}`, by: "Store", at: base.docDate })) }, remarks } };
     case "MASTER_CARD":
-      return { ...base, docNo: "FG-SAMPLE Rev 01", blocks: { header: f(["Product code", "Description", "Part code", "NMI No.", "Customer code", "End user", "Card"]), artwork: img, afrf: f(["Material", "Color", "Form", "Printing direction", "Packing instruction"]), spec: f(["Label size (W × H)", "Shape", "Across", "Core", "Labels per roll", "Print method", "Colours"]), die: f(["Die cut code", "Feed length", "Feed UPS", "Actual UPS"]), materials: { kind: "table", rows: rows(3, (i) => ({ sonCode: `FC-0${i + 1}`, materialCode: `MAT-${100 + i}`, description: "Sample material", uom: "M2", qpa: "0.0140", source: "Calculated", formula: "width × feed ÷ UPS ÷ 1e6" })) }, process: { kind: "table", rows: rows(3, (i) => ({ seq: String(i + 1), process: ["Printing", "Die cutting", "Slitting"][i]!, output: "6", prints: "4" })) }, requirements: remarks } };
+      return {
+        ...base,
+        docNo: "FG-SAMPLE Rev 01",
+        blocks: {
+          general: f(["Art No", "Part Code", "Customer Code", "Customer Part Code", "End User", "Part Description", "Measurement (H x W)"]),
+          artwork: img,
+          productSpec: f(["Material", "Packing Instruction", "Color", "Supplier Code", "Detail", "Remark", "Roll Pattern", "Special Instruction"]),
+          materials: { kind: "table", rows: rows(3, (i) => ({ materialCode: `MAT-${100 + i}`, description: "Sample material", qpa: "0.0140 M2", width: "330.00 mm", length: "", height: "" })) },
+          die: f(["Die Cut Code", "Sample Count", "Feed Length", "Feed UPS", "Actual UPS"]),
+          process: { kind: "table", caption: "Routine Code : SAMPLE", rows: rows(3, (i) => ({ seq: String(i + 1), process: ["Printing", "Die cutting", "Slitting"][i]!, category: "FLEXO", machine: `M-0${i + 1}`, setup: "30", output: "6", prints: "4", speed: "60", speedUom: "M / min" })) },
+          packing: f(["Packing Type", "Pcs per roll / sheet", "Roll / Pcs per pack", "Carton per Pallet"]),
+          revision: { kind: "revision", nmiNo: "SAMPLE", revisionNo: 1, preparedBy: "Sample name", approvedBy: "Sample name" },
+        },
+      };
     default:
       return { ...base, docNo: "QC-SAMPLE", blocks: { details: f(["Inspection No.", "Status", "Result", "Lot quantity", "Sample size", "Good / reject", "Checked in"]), checks: { kind: "table", rows: rows(4, (i) => ({ no: String(i + 1), check: `Sample check ${i + 1}`, spec: "min 1 · max 2 mm", result: i === 2 ? "Fail" : "Pass", note: "" })) }, defects: { kind: "table", rows: [{ code: "PR-01", name: "Ink smear", category: "Print", severity: "Minor", qty: "3", remark: "" }] }, disposition: f(["Disposition", "Reason", "Decided"]), remarks } };
   }

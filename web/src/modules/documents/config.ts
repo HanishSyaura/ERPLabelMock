@@ -33,11 +33,13 @@ export interface DocLayout {
 export interface SectionDef {
   key: string;
   label: string;
-  kind: "fields" | "table" | "text" | "image";
+  kind: "fields" | "table" | "text" | "image" | "revision";
   /** Table columns, in the default order. */
   columns?: { key: string; label: string; align?: "right" | "center"; blank?: boolean; off?: boolean }[];
   /** Off by default (the user can turn it on). */
   off?: boolean;
+  /** Printed without a heading unless the template gives it one. */
+  untitled?: boolean;
 }
 export interface DocTypeDef {
   type: DocType;
@@ -50,6 +52,10 @@ export interface DocTypeDef {
   /** Print a barcode of the document number by default. */
   barcode?: boolean;
   orientation?: "portrait" | "landscape";
+  /** Built-in layout is the title and the sections only: no letterhead, document no. / date or footer. */
+  bare?: boolean;
+  /** Section that came with the present content: a template saved without it takes the built-in content. */
+  since?: string;
 }
 
 const col = (key: string, label: string, align?: "right" | "center", blank?: boolean) => ({ key, label, align, blank });
@@ -119,19 +125,26 @@ export const DOC_TYPES: DocTypeDef[] = [
   {
     type: "MASTER_CARD",
     label: "Master Card",
-    title: "Master Card",
-    hint: "Engineering card: header, AFRF-CS, specification, die cut spec, material spec with QPA, process detail.",
+    title: "MASTER CARD",
+    hint: "One engineering sheet: product, specification, materials, die cut, process detail, packing and revision.",
     sections: [
-      { key: "header", label: "Header", kind: "fields" },
-      { key: "artwork", label: "Artwork", kind: "image" },
-      { key: "afrf", label: "AFRF-CS", kind: "fields" },
-      { key: "spec", label: "Specification", kind: "fields" },
-      { key: "die", label: "Die Cut Spec", kind: "fields" },
-      { key: "materials", label: "Material Spec (QPA)", kind: "table", columns: [col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("qpa", "QPA", "right"), col("source", "Source"), col("formula", "Formula")] },
-      { key: "process", label: "Process Detail", kind: "table", columns: [col("seq", "#", "center"), col("process", "Process"), col("output", "Output / press", "right"), col("prints", "No. of print", "right"), col("setupWaste", "Setup waste (m)", "right"), col("runningWaste", "Running waste", "right")] },
-      { key: "requirements", label: "Customer requirements", kind: "text" },
+      { key: "general", label: "Label details", kind: "fields", untitled: true },
+      { key: "artwork", label: "Artwork", kind: "image", off: true },
+      { key: "productSpec", label: "Product Specification", kind: "fields" },
+      { key: "materials", label: "Material Spec - Engineering", kind: "table", columns: [col("materialCode", "Material"), col("description", "Description"), col("qpa", "QPA", "right"), col("width", "Width", "right"), col("length", "Length", "right"), col("height", "Height / Diameter", "right")] },
+      { key: "die", label: "Die cut", kind: "fields", untitled: true },
+      {
+        key: "process",
+        label: "Process Detail - Engineering",
+        kind: "table",
+        columns: [col("seq", "Seq No", "center"), col("process", "Process"), col("category", "Machine Category"), col("machine", "Machine"), col("setup", "Setup Time (mins)", "right"), col("output", "Output Per Press", "right"), col("prints", "No of Print", "right"), col("speed", "Speed Time", "right"), col("speedUom", "Speed Uom")],
+      },
+      { key: "packing", label: "Packing", kind: "fields", untitled: true },
+      { key: "revision", label: "Revision and approval", kind: "revision", untitled: true },
     ],
-    signatures: ["Prepared by", "Checked by", "Approved by"],
+    signatures: [],
+    bare: true,
+    since: "general",
   },
   {
     type: "IQC_REPORT",
@@ -172,28 +185,29 @@ export const FOOTER_TOKENS = ["{docNo}", "{printedBy}", "{printedAt}", "{page}",
 
 export function defaultLayout(t: DocType): DocLayout {
   const d = docTypeDef(t);
+  const full = !d.bare;
   return {
-    page: { size: "A4", orientation: d.orientation ?? "portrait", marginMm: 12, fontSizePt: 9, accent: "primary", density: "comfortable" },
+    page: { size: "A4", orientation: d.orientation ?? "portrait", marginMm: full ? 12 : 10, fontSizePt: full ? 9 : 8, accent: full ? "primary" : "neutral", density: full ? "comfortable" : "compact" },
     header: {
-      showLogo: true,
-      logoAlign: "left",
-      showCompanyName: true,
-      showAddress: true,
-      showContact: true,
+      showLogo: full,
+      logoAlign: full ? "left" : "right",
+      showCompanyName: full,
+      showAddress: full,
+      showContact: full,
       showRegistration: false,
       title: d.title,
       subtitle: "",
-      showDocNo: true,
-      showDocDate: true,
+      showDocNo: full,
+      showDocDate: full,
       showBarcode: !!d.barcode,
       repeat: "all",
       divider: true,
       extraText: "",
     },
-    sections: d.sections.map((s) => ({ key: s.key, enabled: !s.off, title: s.label, ...(s.columns ? { columns: s.columns.filter((c) => !c.off).map((c) => c.key) } : {}) })),
+    sections: d.sections.map((s) => ({ key: s.key, enabled: !s.off, title: s.untitled ? "" : s.label, ...(s.columns ? { columns: s.columns.filter((c) => !c.off).map((c) => c.key) } : {}) })),
     notes: { title: d.notes ? "Declaration" : "", text: d.notes ?? "" },
     signatures: d.signatures.map((label) => ({ label })),
-    footer: { left: "{company}", center: "Printed {printedAt} by {printedBy}", right: "", showPageNumbers: true, divider: true },
+    footer: full ? { left: "{company}", center: "Printed {printedAt} by {printedBy}", right: "", showPageNumbers: true, divider: true } : { left: "", center: "", right: "", showPageNumbers: false, divider: false },
   };
 }
 
@@ -201,9 +215,10 @@ export function defaultLayout(t: DocType): DocLayout {
 export function normalizeLayout(t: DocType, stored: DocLayout | null | undefined): DocLayout {
   const base = defaultLayout(t);
   if (!stored) return base;
-  const known = docTypeDef(t).sections;
+  const { sections: known, since } = docTypeDef(t);
+  if (since && !stored.sections.some((s) => s.key === since)) return base;
   const sections = stored.sections.filter((s) => known.some((k) => k.key === s.key));
-  for (const k of known) if (!sections.some((s) => s.key === k.key)) sections.push({ key: k.key, enabled: false, title: k.label, ...(k.columns ? { columns: k.columns.filter((c) => !c.off).map((c) => c.key) } : {}) });
+  for (const k of known) if (!sections.some((s) => s.key === k.key)) sections.push({ key: k.key, enabled: false, title: k.untitled ? "" : k.label, ...(k.columns ? { columns: k.columns.filter((c) => !c.off).map((c) => c.key) } : {}) });
   return { ...base, ...stored, page: { ...base.page, ...stored.page }, header: { ...base.header, ...stored.header }, footer: { ...base.footer, ...stored.footer }, notes: { ...base.notes, ...stored.notes }, sections };
 }
 
