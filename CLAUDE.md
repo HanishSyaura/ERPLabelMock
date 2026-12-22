@@ -64,6 +64,10 @@ Run typecheck, test and build before declaring work done.
   Master Card revisions (code / name / unit / status follow the part via
   `syncProductFromPart`). The Master Card is its own BOM sub-module (BOM › Master Card,
   `/bom/master-card/:productId`); the BOM sub-module is named Bill of Material.
+  A finished label is created only by New Master Card (`/bom/new-product`, `?parent=` for a Parent Code
+  without a card), which adds its part (2026-12-22, user request): never send a user to Part Master to make a card.
+  **NMI No. (2026-12-22, user request)** is shown, entered and printed on the Master Card only; it stays hidden in
+  Part Master, lists and search.
   The draft form is split into steps (Header, AFRF-CS, Material Spec,
   Process Detail, Review & release – `SECTIONS`).
   **Card format (2026-12-22, user request): only the entries of the customer's card** –

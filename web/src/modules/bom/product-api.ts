@@ -126,7 +126,6 @@ export interface ProductRow {
   status: "ACTIVE" | "INACTIVE";
   bomId: string;
   partId: string;
-  nmiNo: string | null;
   fatherCode: string;
   labelDescription: string;
   artworkFile: FileInfo | null;

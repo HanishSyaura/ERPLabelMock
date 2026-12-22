@@ -14,7 +14,7 @@ import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCateg
 /**
  * New part (raw material, packaging, consumable, semi-finished), start to end:
  *   1 Type      part type, category (decides the technical fields), group
- *   2 General   code, description, UOM, NMI No., source, specification, supplier
+ *   2 General   code, description, UOM, source, specification, supplier
  *   3 Technical the fields of the category kind (width, thickness, adhesive…)
  *   4 Shipping  lead time, over-receive tolerance, Require IQC
  *   5 Review    create
@@ -33,7 +33,7 @@ export function NewPartJourney() {
   const uoms = useUoms();
   const categories = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("type");
-  const [f, setF] = useState<Record<string, string>>({ partType: "RAW_MATERIAL", categoryId: "", groupId: "", code: "", description: "", uom: "", nmiNo: "", source: "Purchased", specification: "", supplierName: "", supplierPartNo: "", leadTimeDays: "", overReceivePct: "" });
+  const [f, setF] = useState<Record<string, string>>({ partType: "RAW_MATERIAL", categoryId: "", groupId: "", code: "", description: "", uom: "", source: "Purchased", specification: "", supplierName: "", supplierPartNo: "", leadTimeDays: "", overReceivePct: "" });
   // Bought-in material is checked at IQC unless the planner says otherwise (a default only, ticked off when not needed).
   const [iqcChoice, setRequireIqc] = useState<boolean | null>(null);
   const requireIqc = iqcChoice ?? ["RAW_MATERIAL", "PACKAGING"].includes(f.partType ?? "");
@@ -88,7 +88,7 @@ export function NewPartJourney() {
 
   const steps: JourneyStep<StepId>[] = [
     { id: "type", label: "Type", hint: "Category & group" },
-    { id: "general", label: "General", hint: "Code, unit, NMI" },
+    { id: "general", label: "General", hint: "Code, unit" },
     { id: "technical", label: "Technical", hint: kind ? PART_KIND_LABEL[kind] : "Specification" },
     { id: "shipping", label: "Shipping", hint: "Lead time & IQC" },
     { id: "review", label: "Review", hint: "Create" },
@@ -114,9 +114,9 @@ export function NewPartJourney() {
             ))}
           </div>
           <p className="mb-3 text-xs text-muted">
-            A finished label (finished good) is set up from its artwork in{" "}
+            A finished label is not added here. It gets its part code when you create its{" "}
             <Link to="/bom/new-product" className="text-primary hover:underline">
-              New product
+              Master Card
             </Link>
             .
           </p>
@@ -166,7 +166,6 @@ export function NewPartJourney() {
               )}
             </Field>
             <Field label="Part description" required className="sm:col-span-2" error={errors.description}>{(p) => <Input {...p} value={f.description} onChange={set("description")} />}</Field>
-            <Field label="NMI No." error={errors.nmiNo}>{(p) => <Input {...p} value={f.nmiNo} onChange={set("nmiNo")} />}</Field>
             <Field label="Source">
               {(p) => (
                 <>
@@ -285,7 +284,7 @@ export function NewPartJourney() {
             items={[
               { label: "UOM conversion", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=uom`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
-              { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Parent Code, or in New product.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
+              { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Parent Code, or in New Master Card.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
           />
         </div>

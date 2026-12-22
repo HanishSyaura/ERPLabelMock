@@ -198,7 +198,7 @@ export function materialRoutes(deps: Deps) {
       ...(q0.categoryId ? { categoryId: q0.categoryId } : {}),
       ...(q0.groupId ? { groupId: q0.groupId } : {}),
       ...(q0.q
-        ? { OR: [{ code: { contains: q0.q } }, { description: { contains: q0.q } }, { nmiNo: { contains: q0.q } }, { supplierPartNo: { contains: q0.q } }, { supplierName: { contains: q0.q } }, { bom: { fatherCode: { contains: q0.q } } }] }
+        ? { OR: [{ code: { contains: q0.q } }, { description: { contains: q0.q } }, { supplierPartNo: { contains: q0.q } }, { supplierName: { contains: q0.q } }, { bom: { fatherCode: { contains: q0.q } } }] }
         : {}),
     };
     const [total, rows] = await Promise.all([

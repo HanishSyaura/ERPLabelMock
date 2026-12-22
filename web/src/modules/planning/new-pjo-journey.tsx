@@ -491,7 +491,7 @@ function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: P
           Parent Code without a part
         </Button>
       </div>
-      <SearchInput value={q} onChange={setQ} placeholder={mode === "card" ? "Part code, name, NMI, customer" : "Parent Code or label description"} />
+      <SearchInput value={q} onChange={setQ} placeholder={mode === "card" ? "Part code, name, customer" : "Parent Code or label description"} />
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {mode === "card"

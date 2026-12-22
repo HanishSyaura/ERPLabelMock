@@ -214,11 +214,26 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
 
 const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} mm x ${s.labelWidthMm ?? "—"} mm` : "—");
 
+/** NMI No. belongs to the part, so it saves on its own, not with the draft. */
+function NmiField({ p }: { p: ProductDetail }) {
+  const [value, setValue] = useState(p.part.nmiNo ?? "");
+  const save = useProductMutation(() => api.patch(`/materials/${p.part.id}`, { nmiNo: value.trim() || null }));
+  const changed = value.trim() !== (p.part.nmiNo ?? "");
+  return (
+    <div className="flex max-w-md items-end gap-2">
+      <Field label="NMI No." className="flex-1">{(f) => <Input {...f} value={value} maxLength={40} onChange={(e) => setValue(e.target.value)} />}</Field>
+      <Button disabled={!changed} loading={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("NMI No. saved."), onError: (e) => toast.error(e) })}>
+        Save NMI No.
+      </Button>
+    </div>
+  );
+}
+
 /** The header of the card: the part, its customer and who prepared and approved it. */
 function headerFacts(p: ProductDetail, card: CardView | null): [string, ReactNode][] {
   return [
     ["NMI No.", p.part.nmiNo ?? "—"],
-    ["Part code", <TextLink key="p" to={`/master-data/part-master/${p.part.id}`}>{p.productCode}</TextLink>],
+    ["Part code", p.productCode],
     ["Art No.", <TextLink key="f" to={`/bom/${p.fatherCode.id}`}>{p.fatherCode.fatherCode}</TextLink>],
     ["Prepared by", card?.createdBy ?? "—"],
     ["Approved by", card?.releasedAt ? `${card.releasedBy ?? "—"}, ${formatDateTime(card.releasedAt)}` : "Not released yet"],
@@ -554,7 +569,8 @@ function DraftEditor({
           {section === "header" && (
             <div className="space-y-2">
               <Facts items={headerFacts(p, draft)} />
-              <p className="text-xs text-muted">NMI No. and part code are kept in Part Master. Prepared by is who started the draft, approved by is who releases it.</p>
+              {manage && can("bom.material.manage") && <NmiField p={p} />}
+              <p className="text-xs text-muted">Prepared by is who started the draft, approved by is who releases it.</p>
             </div>
           )}
           {section === "material" && <BomDetailEditor draft={draft} s={structs} field={field} disabled={!manage} />}
