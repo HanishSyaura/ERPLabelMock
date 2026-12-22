@@ -1,3 +1,4 @@
+import { demoLabel } from "./seed-demo-labels";
 import { demoOrder, digitalCards, MIN, txn, type Coded, type StoryDeps } from "./seed-demo-cut-queue";
 
 /**
@@ -21,7 +22,7 @@ export async function loadFloor(deps: FloorDeps) {
   const { db, get, post, put, patch, setClock, artwork } = deps;
   const now = new Date();
   const done: string[] = [];
-  const productOf = (code: string) => db.product.findFirst({ where: { productCode: code }, select: { id: true, bomId: true, customerName: true } });
+  const productOf = (code: string) => db.product.findFirst({ where: demoLabel(code), select: { id: true, bomId: true, customerName: true } });
   const machine = async (code: string) => (await db.machine.findUnique({ where: { code }, select: { id: true } }))?.id;
   const supervisor = await db.user.findUnique({ where: { username: "dev.supervisor" }, select: { id: true } });
   const qcUser = await db.user.findUnique({ where: { username: "dev.qcsupervisor" }, select: { id: true } });

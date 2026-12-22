@@ -486,7 +486,7 @@ export function SampleDetailPage({ id: given }: { id?: string } = {}) {
       {dialog?.kind === "cancel" && <ReasonDialog title={`Cancel ${r.requestNo}?`} hint="The request is closed without an approved sample." confirm="Cancel request" url={`/samples/${r.id}/cancel`} done={`${r.requestNo} cancelled.`} onClose={close} />}
       {dialog?.kind === "round" && <RoundDialog r={r} onClose={close} />}
       {dialog?.kind === "file" && <AddFileDialog requestId={r.id} onClose={close} />}
-      {dialog?.kind === "setup" && <SetupLabelDialog requestId={r.id} description={r.description} onClose={close} />}
+      {dialog?.kind === "setup" && <SetupLabelDialog requestId={r.id} description={r.description} customerName={r.customerName} onClose={close} />}
       {dialog?.kind === "roundFile" && <AddFileDialog requestId={r.id} roundId={dialog.round.id} onClose={close} />}
       {dialog?.kind === "variant" && <VariantDialog roundId={dialog.round.id} roundNo={dialog.round.roundNo} colours={dialog.round.card.colours} taken={dialog.round.variants.map((v) => v.code)} onClose={close} />}
       {dialog?.kind === "internal" && <InternalDialog r={r} round={dialog.round} onClose={close} />}

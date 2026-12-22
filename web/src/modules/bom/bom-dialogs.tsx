@@ -1,3 +1,4 @@
+import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -57,9 +58,10 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [description, setDescription] = useState("");
+  const [customerCode, setCustomerCode] = useState("");
   const { error, handle } = useErrorRouting();
   const descWarnings = useDebouncedDuplicateCheck(description);
-  const create = useBomMutation(() => api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload?.file.id, labelDescription: description }));
+  const create = useBomMutation(() => api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload?.file.id, labelDescription: description, customerCode }));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -78,7 +80,7 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       size="lg"
       title="New Parent Code"
-      description="Upload the artwork and enter the label description. The Parent Code and revision are generated automatically."
+      description="Upload the artwork and enter the label description. The Parent Code (Art No) is the customer code with the customer's next running number, e.g. A012-00172."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -95,6 +97,9 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
           </p>
           <ArtworkDropzone value={upload} onChange={setUpload} error={error?.field("fileId")} />
         </div>
+        <Field label="Customer" required error={error?.field("customerCode")}>
+          {(p) => <CustomerSelect {...p} value={customerCode} onChange={setCustomerCode} />}
+        </Field>
         <Field label="Label description" required error={error?.field("labelDescription")}>
           {(p) => <Textarea {...p} value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Mango Juice 500ml – Front Label" />}
         </Field>

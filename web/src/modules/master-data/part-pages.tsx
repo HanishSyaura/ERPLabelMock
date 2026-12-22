@@ -480,6 +480,8 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
   });
   const fg = form.partType === "FINISHED_GOOD";
   const [artSearch, setArtSearch] = useState("");
+  // A finished good with an Art No has it as its Part Code.
+  const [artNo, setArtNo] = useState(part?.bom?.fatherCode ?? "");
   const fathers = useQuery({
     queryKey: ["products", "available-father-codes", artSearch],
     queryFn: () => api.get<{ id: string; fatherCode: string; labelDescription: string }[]>(`/products/available-father-codes${qs({ q: artSearch })}`),
@@ -506,7 +508,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
     if (fg && !part?.product) payload.bomId = form.bomId || null;
     // Only the fields this kind shows are sent; values saved earlier for other fields are kept.
     for (const k of SPEC_KEYS) if (shown.has(k)) payload[k] = k === "stockForm" ? form[k] || null : form[k];
-    return part ? api.patch<Part>(`/materials/${part.id}`, payload) : api.post<Part>("/materials", { ...payload, code: form.code });
+    return part ? api.patch<Part>(`/materials/${part.id}`, payload) : api.post<Part>("/materials", { ...payload, ...(payload.bomId ? {} : { code: form.code }) });
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -544,8 +546,8 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
     >
       <form id="part-form" onSubmit={submit} className="space-y-5" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Part code" required error={field("code")} hint={part ? "Codes can't be changed." : undefined}>
-            {(p) => <Input {...p} value={form.code} disabled={!!part} onChange={set("code")} autoFocus={!part} />}
+          <Field label="Part code" required error={field("code")} hint={fg && !part?.product ? "The same as the Art No once one is chosen." : part ? "Codes can't be changed." : undefined}>
+            {(p) => <Input {...p} value={fg && form.bomId && artNo ? artNo : form.code} disabled={!!part || (fg && !!form.bomId)} onChange={set("code")} autoFocus={!part} />}
           </Field>
           <Field label="Part type" required error={field("partType")} hint={part?.product ? "Has a Master Card: stays a finished good." : undefined}>
             {(p) => (
@@ -567,7 +569,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
                 ) : (
                   <div className="space-y-2">
                     <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
-                    <Select {...p} value={form.bomId} onChange={set("bomId")}>
+                    <Select {...p} value={form.bomId} onChange={(e) => (set("bomId")(e), setArtNo(fathers.data?.find((b) => b.id === e.target.value)?.fatherCode ?? (e.target.value ? (part?.bom?.fatherCode ?? "") : "")))}>
                       <option value="">Not linked yet</option>
                       {part?.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
                       {fathers.data?.map((b) => (

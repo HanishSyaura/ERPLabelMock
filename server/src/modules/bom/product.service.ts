@@ -6,6 +6,7 @@ import { D, isQtyInput, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import { screenPreview } from "../masterdata/colour";
 import { approvalProblems, approvalStates } from "./approval.service";
+import { customerOfArtNo, withCurrentSonCodes } from "./art-no";
 import type { Actor } from "./bom.service";
 import { fileView } from "./files.routes";
 import { convertQuantity, CONVERT_UNITS, type ConvertUnit } from "./conversion";
@@ -169,7 +170,7 @@ type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; mater
 /** Material Spec + Die Cut Spec of a card: QPA per Component Code with the formulas. */
 export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { across: number; around: number; repeatMm: Prisma.Decimal | null } | null) {
   const d = dieSpec({ feedLengthMm: spec.feedLengthMm ?? null, feedUps: spec.feedUps ?? null, actualUps: spec.actualUps ?? null, die: die ? { across: die.across, around: die.around, repeatMm: die.repeatMm ? Number(die.repeatMm) : null } : null });
-  const detail = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b]));
+  const detail = new Map((withCurrentSonCodes(spec, lines.map((l) => l.sonCode.sonCode)).bomDetail ?? []).map((b) => [b.sonCode, b]));
   const qpa = qpaLines(
     lines.map((l) => {
       const b = detail.get(l.sonCode.sonCode);
@@ -201,7 +202,7 @@ const isWebPart = (kind: string | null, uom: string) => (kind ? WEB_KINDS.has(ki
 
 /** The lines of a card as the material requirement needs them. */
 function requirementLines(spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnType<typeof materialSpec>["lines"]): RequirementLine[] {
-  const from = new Map((spec.bomDetail ?? []).map((b) => [b.sonCode, b.usedFromSeq ?? null]));
+  const from = new Map((withCurrentSonCodes(spec, lines.map((l) => l.sonCode.sonCode)).bomDetail ?? []).map((b) => [b.sonCode, b.usedFromSeq ?? null]));
   return qpa.map((l, i) => ({ sonCode: l.sonCode, uom: l.uom, qpa: l.qpa, isWeb: isWebPart(lines[i]!.material.category?.kind ?? null, l.uom), widthMm: l.widthMm, usedFromSeq: from.get(l.sonCode) ?? null }));
 }
 
@@ -422,6 +423,8 @@ export async function createDraft(tx: Tx, a: Actor, productId: string) {
   ]);
   if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${revs.bom.fatherCode} is inactive.`);
   const revisionNo = (max._max.revisionNo ?? 0) + 1;
+  // The first card starts with the customer its Art No was made for.
+  const customerCode = released ? null : await customerOfArtNo(tx, revs.bom.fatherCode);
   const card = await tx.masterCardRevision.create({
     data: {
       productId,
@@ -429,7 +432,7 @@ export async function createDraft(tx: Tx, a: Actor, productId: string) {
       artworkRevisionId: revs.artworkRevisionId,
       componentRevisionId: revs.componentRevisionId,
       routineId: released?.routineId ?? null,
-      spec: (released?.spec ?? {}) as Prisma.InputJsonValue,
+      spec: (released?.spec ?? (customerCode ? { customerCode } : {})) as Prisma.InputJsonValue,
       createdById: a.user.id,
     },
   });
@@ -626,7 +629,7 @@ function stepMachines(categories: StepCategories, spec: CardSpec, seq: number, p
 }
 
 function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevNo: number; componentRevNo: number }, dies: Map<string, DieRow>, look: Awaited<ReturnType<typeof colourLookup>>, approvals: Approvals, rules: { requireApproval: boolean; requireSample: boolean }, golden: Set<string>, categories: StepCategories) {
-  const spec = (c.spec ?? {}) as CardSpec;
+  const spec = withCurrentSonCodes((c.spec ?? {}) as CardSpec, (c.componentRevision?.lines ?? []).map((l) => l.sonCode.sonCode));
   const die = spec.dieCutId ? (dies.get(spec.dieCutId) ?? null) : null;
   const material = materialSpec(spec, c.componentRevision?.lines ?? [], die);
   const colours = look(spec, c.status !== "DRAFT");

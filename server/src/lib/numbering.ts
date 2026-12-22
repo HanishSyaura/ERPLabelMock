@@ -2,7 +2,7 @@ import type { Tx } from "./prisma";
 import { errors } from "./errors";
 
 /**
- * Next document number for a sequence (e.g. BOM -> "BOM-000123",
+ * Next document number for a sequence (e.g. ART:A012 -> "A012-00123",
  * yearly PJO -> "PJO-2026-0001"). Call inside the transaction that creates
  * the record: the row lock serialises concurrent creators.
  */
@@ -21,7 +21,6 @@ export async function nextNumber(tx: Tx, key: string, now: Date): Promise<string
 
 /** Sequences the system ships with (inserted by the seed when missing). */
 export const NUMBER_SEQUENCES = [
-  { key: "BOM", prefix: "BOM", padding: 6, yearly: false },
   { key: "PJO", prefix: "PJO", padding: 5, yearly: true },
   { key: "JO", prefix: "JO", padding: 5, yearly: true },
   { key: "MRS", prefix: "MRS", padding: 5, yearly: true },

@@ -34,9 +34,9 @@ beforeEach(async () => {
   const stock = (await admin.post("/materials", { code: "PP330", description: "PP white", uom: "M2" }).expect(201)).body.data.id;
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  bomId = (await admin.post("/boms", { fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
+  bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock, quantity: 10 }] }).expect(201);
-  productId = (await admin.post("/materials", { code: "FG-1", description: "Juice label", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
+  productId = (await admin.post("/materials", { description: "Juice label", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
 });
 
 const draft = async (spec: object = {}) => {
@@ -225,16 +225,16 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
     await qc.get(`/bom-files/${draftArt}/content`).expect(200);
     // Our artwork becomes the Parent Code, the part, its Master Card draft (customer code from the Customer Master).
     const art = (await planner.upload("lemon.png", await png("#0f0")).expect(201)).body.data.file.id;
-    await qc.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml", partCode: "fg-lemon" }).expect(403);
-    const out = (await planner.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml", partCode: "fg-lemon" }).expect(201)).body.data;
-    expect(out).toMatchObject({ partCode: "FG-LEMON", fatherCode: expect.any(String) });
+    await qc.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml" }).expect(403);
+    const out = (await planner.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml" }).expect(201)).body.data;
+    expect(out).toMatchObject({ partCode: "C-ACME-00001", fatherCode: "C-ACME-00001" });
     const d = await detail(id);
-    expect(d.product).toMatchObject({ id: out.productId, productCode: "FG-LEMON" });
+    expect(d.product).toMatchObject({ id: out.productId, productCode: "C-ACME-00001" });
     expect(d.cards).toEqual([expect.objectContaining({ id: out.cardId, status: "DRAFT" })]);
     const p = (await admin.get(`/products/${out.productId}`).expect(200)).body.data;
     expect(p.draft.spec).toMatchObject({ customerCode: "C-ACME" });
     const again = (await planner.upload("lemon2.png", await png("#00f")).expect(201)).body.data.file.id;
-    expect((await planner.post(`/samples/${id}/setup-label`, { fileId: again, labelDescription: "Lemon", partCode: "FG-LEMON2" }).expect(422)).body.code).toBe("REQUEST_HAS_LABEL");
+    expect((await planner.post(`/samples/${id}/setup-label`, { fileId: again, labelDescription: "Lemon" }).expect(422)).body.code).toBe("REQUEST_HAS_LABEL");
   });
 
   it("records whether the customer or sales confirmed, with evidence", async () => {

@@ -37,9 +37,9 @@ beforeEach(async () => {
   medium = (await admin.post("/materials", { code: "INK-M", description: "Medium", uom: "KG" }).expect(201)).body.data.id;
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  bomId = (await admin.post("/boms", { fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
+  bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock, quantity: 10 }] }).expect(201);
-  productId = (await admin.post("/materials", { code: "FG-1", description: "Juice label", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
+  productId = (await admin.post("/materials", { description: "Juice label", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
 });
 
 const draft = async (spec: object = {}) => {

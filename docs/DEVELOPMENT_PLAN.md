@@ -58,8 +58,9 @@ Structure: **Parent Code** (artwork, label description, artwork revision,
 status) → many **Component Codes** (component / material code and description,
 optional required quantity and unit, remarks, status).
 
-- **Parent Code** generated from the `BOM` number sequence (`BOM-000001`).
-  User inputs: artwork file + label description only.
+- **Parent Code (Art No)** = customer code + that customer's own running number (`A012-00172`,
+  user request 2026-12-22; before: `BOM-000001`). The Part Code of the finished good is the same
+  code. User inputs: customer (Customer Master), artwork file, label description.
 - **Artwork upload:** PDF, AI, EPS, SVG, PNG, JPG; drag and drop; streamed to
   disk with a size cap (`ARTWORK_MAX_MB`, default 50); file type checked from
   the file's own bytes (a renamed file is refused); SHA-256 stored. Preview:
@@ -71,7 +72,7 @@ optional required quantity and unit, remarks, status).
   content (checksum) or the label description really changes (whitespace-only
   edits and identical re-uploads are ignored). Previous files stay
   downloadable. "Restore" copies an old revision forward as a new one.
-- **Component Codes** (`BOM-000001-01`, `-02`…): added from the material list, several
+- **Component Codes** (`A012-00172-01`, `-02`…): added from the material list, several
   at once; description and unit filled from the material; never reused after
   removal. Same material twice in one BOM needs explicit confirmation
   (recorded in the audit). Removing = status REMOVED + new revision.
@@ -107,8 +108,10 @@ optional required quantity and unit, remarks, status).
 **Phase 2 assumptions to confirm**
 - Component Code format `<Parent Code>-NN` (system-generated). If TBS uses its own
   son item codes, tell us the format.
-- Parent Code format `BOM-000001`. The prefix is configurable
-  (`number_sequences`) if the factory uses another pattern.
+- Art No format `<customer code>-NNNNN`: five digits, counted per customer (`number_sequences`
+  row `ART:<customer code>`). Older labels: `npm --workspace server run db:renumber-art-no`
+  shows the new codes, `-- --apply` changes them; a label whose customer is not in the Customer
+  Master keeps its code. Papers and barcodes printed before still show the old code.
 - Materials are kept in a local reference list until we know whether they
   should come from TBS (question below).
 - Parent Codes are deactivated, never deleted (even unused ones), so the

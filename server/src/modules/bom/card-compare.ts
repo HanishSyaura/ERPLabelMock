@@ -1,5 +1,6 @@
 import { errors } from "../../lib/errors";
 import type { DbOrTx } from "../../lib/prisma";
+import { withCurrentSonCodes } from "./art-no";
 import { diffLines, normQty, type LineState } from "./bom.rules";
 
 /**
@@ -79,11 +80,13 @@ export async function compareCards(db: DbOrTx, productId: string, fromId: string
   same("labelDescription", a.artwork.labelDescription, b.artwork.labelDescription);
   same("componentRevision", a.componentRevisionNo, b.componentRevisionNo);
   same("routine", a.routine, b.routine);
+  const [fromLines, toLines] = [await cardLines(db, from.componentRevisionId), await cardLines(db, to.componentRevisionId)];
+  const specOf = (spec: unknown, lines: LineState[]) => withCurrentSonCodes((spec ?? {}) as { bomDetail?: { sonCode: string }[] }, lines.map((l) => l.sonCode));
   return {
     from: a,
     to: b,
     header,
-    components: from.componentRevisionId === to.componentRevisionId ? { added: [], modified: [], removed: [] } : diffLines(await cardLines(db, from.componentRevisionId), await cardLines(db, to.componentRevisionId)),
-    spec: diffSpec(from.spec, to.spec),
+    components: from.componentRevisionId === to.componentRevisionId ? { added: [], modified: [], removed: [] } : diffLines(fromLines, toLines),
+    spec: diffSpec(specOf(from.spec, fromLines), specOf(to.spec, toLines)),
   };
 }

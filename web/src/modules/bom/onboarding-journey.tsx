@@ -11,7 +11,7 @@ import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/mas
 import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
 import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
-import { CustomerCodeOptions, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
+import { CustomerCodeOptions, CustomerSelect, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
@@ -21,7 +21,7 @@ import { WindingPicker } from "./winding";
  * Product onboarding, start to end – every record gets what it needs:
  *   1 Artwork        new Parent Code (artwork + label description) or one without a part
  *   2 Component Codes      component materials and quantities (the BOM)
- *   3 Part           finished-good part: code, description, UOM, NMI No., source,
+ *   3 Part           finished-good part: description, UOM (code = Art No), NMI No., source,
  *                    category / group, specification, cartons per pallet
  *   4 Customer       Master Card header + AFRF-CS (incl. printing direction)
  *   5 Label          label, print & finishing, delivery (roll) data
@@ -73,7 +73,7 @@ export function ProductOnboardingPage() {
   const [sons, setSons] = useState<SonLine[]>([{ material: null, quantity: "", manualQpa: "" }]);
   const [existingQpa, setExistingQpa] = useState<Record<string, string>>({});
   // 3
-  const [part, setPart] = useState({ code: "", description: "", uom: "PCS", nmiNo: "", source: "Manufactured", categoryId: "", groupId: "", specification: "", cartonsPerPallet: "" });
+  const [part, setPart] = useState({ description: "", uom: "PCS", nmiNo: "", source: "Manufactured", categoryId: "", groupId: "", specification: "", cartonsPerPallet: "" });
   const partGroups = usePartGroups(part.categoryId ? { categoryId: part.categoryId } : {});
   // 4–6 (Master Card spec, keyed by spec field)
   const [spec, setSpec] = useState<Record<string, string>>({ shape: "Rounded rectangle", coreMm: "76", printMethod: "UV flexo" });
@@ -89,6 +89,7 @@ export function ProductOnboardingPage() {
   const [problems, setProblems] = useState<string[]>([]);
   const [productId, setProductId] = useState<string | null>(null);
 
+  const artNo = artMode === "existing" ? (existing?.fatherCode ?? "") : spec.customerCode ? `${spec.customerCode}-(next number)` : "";
   const existingDetail = useQuery({
     queryKey: ["boms", "detail", existing?.id],
     queryFn: () => api.get<{ components: { sonCode: string; materialCode: string; materialDescription: string; quantity: string | null; uom: string | null }[] }>(`/boms/${existing!.id}`),
@@ -105,12 +106,12 @@ export function ProductOnboardingPage() {
     if (s === "artwork") {
       if (artMode === "new") {
         if (!upload) e.upload = "Upload the artwork";
+        if (!spec.customerCode) e["spec.customerCode"] = "Choose the customer";
         if (!labelDescription.trim()) e.labelDescription = "Enter the label description";
       } else if (!existing) e.existing = "Choose the Parent Code";
     }
     if (s === "sons" && !existingSons.length && !newSons.length) e.sons = "Add at least one component material";
     if (s === "part") {
-      if (!part.code.trim()) e.code = "Enter the part code";
       if (!part.description.trim()) e.description = "Enter the description";
     }
     if (s === "customer" && !spec.winding) e.winding = "Choose the printing direction";
@@ -158,7 +159,7 @@ export function ProductOnboardingPage() {
       let bomId = existing?.id ?? "";
       if (artMode === "new") {
         setRunning("Creating the Parent Code…");
-        const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription });
+        const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription, customerCode: spec.customerCode });
         bomId = b.id;
         push({ label: "Parent Code", ref: b.fatherCode, to: `/bom/${b.id}` });
       }
@@ -175,7 +176,6 @@ export function ProductOnboardingPage() {
 
       setRunning("Creating the finished-good part…");
       const p = await api.post<{ id: string; code: string; product: { id: string } | null }>("/materials", {
-        code: part.code,
         description: part.description,
         uom: part.uom,
         ...(part.nmiNo.trim() ? { nmiNo: part.nmiNo.trim() } : {}),
@@ -243,7 +243,9 @@ export function ProductOnboardingPage() {
   const specField = (f: SpecField) => (
     <Field key={f.key} label={f.unit ? `${f.label} (${f.unit})` : f.label} required={f.required} error={errors[`spec.${f.key}`]} className={f.kind === "long" || f.kind === "winding" ? "sm:col-span-2 lg:col-span-4" : undefined}>
       {(p) =>
-        f.kind === "winding" ? (
+        f.key === "customerCode" && artMode === "new" ? (
+          <CustomerSelect {...p} value={spec.customerCode ?? ""} onChange={(v) => setSpec((s) => ({ ...s, customerCode: v }))} />
+        ) : f.kind === "winding" ? (
           <WindingPicker value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors.winding} />
         ) : f.kind === "long" ? (
           <Textarea {...p} rows={2} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
@@ -293,9 +295,14 @@ export function ProductOnboardingPage() {
           {artMode === "new" ? (
             <div className="grid gap-4 lg:grid-cols-2">
               <ArtworkDropzone value={upload} onChange={setUpload} error={errors.upload} />
-              <Field label="Label description" required error={errors.labelDescription} hint="e.g. Mango Juice 1L – front label">
-                {(p) => <Textarea {...p} rows={3} value={labelDescription} onChange={(e) => setLabelDescription(e.target.value)} />}
-              </Field>
+              <div className="space-y-4">
+                <Field label="Customer" required error={errors["spec.customerCode"]} hint="The Art No and Part Code are the customer code with its next running number.">
+                  {(p) => <CustomerSelect {...p} value={spec.customerCode ?? ""} onChange={(v) => setSpec((s) => ({ ...s, customerCode: v }))} />}
+                </Field>
+                <Field label="Label description" required error={errors.labelDescription} hint="e.g. Mango Juice 1L – front label">
+                  {(p) => <Textarea {...p} rows={3} value={labelDescription} onChange={(e) => setLabelDescription(e.target.value)} />}
+                </Field>
+              </div>
             </div>
           ) : (
             <FatherCodeChooser value={existing} onChange={setExisting} error={errors.existing} />
@@ -347,7 +354,7 @@ export function ProductOnboardingPage() {
       {step === "part" && (
         <Card title="3. Finished-good part (Part Master)">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Part code" required error={errors.code}>{(p) => <Input {...p} value={part.code} onChange={(e) => setPart((x) => ({ ...x, code: e.target.value }))} autoFocus />}</Field>
+            <Field label="Part code" hint="Always the same as the Art No.">{(p) => <Input {...p} value={artNo} disabled />}</Field>
             <Field label="NMI No." hint="Same number on the Part Master and the Master Card.">{(p) => <Input {...p} value={part.nmiNo} onChange={(e) => setPart((x) => ({ ...x, nmiNo: e.target.value }))} />}</Field>
             <Field label="Part description" required className="sm:col-span-2" error={errors.description}>
               {(p) => <Input {...p} value={part.description} onChange={(e) => setPart((x) => ({ ...x, description: e.target.value }))} placeholder={labelDescription || existing?.labelDescription} />}
@@ -487,12 +494,12 @@ export function ProductOnboardingPage() {
         <Card title="7. Review and create">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
             <dt className="text-muted">Artwork</dt>
-            <dd>{artMode === "new" ? `New Parent Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
+            <dd>{artMode === "new" ? `${artNo} · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
             <dt className="text-muted">Component Codes</dt>
             <dd>{[...existingSons.map((s) => s.materialCode), ...newSons.map((s) => `${s.material!.code}${s.quantity ? ` × ${s.quantity}` : ""}${s.manualQpa ? ` (QPA ${s.manualQpa})` : ""}`)].join(", ")}</dd>
             <dt className="text-muted">Part</dt>
             <dd>
-              {part.code.toUpperCase()} · {part.description} · {part.uom}
+              {artNo} · {part.description} · {part.uom}
               {part.nmiNo && ` · NMI ${part.nmiNo}`}
               {part.categoryId && ` · ${partCats.data?.find((c) => c.id === part.categoryId)?.name}`}
             </dd>

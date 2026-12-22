@@ -1,3 +1,4 @@
+import { demoLabel } from "./seed-demo-labels";
 import { randomUUID } from "node:crypto";
 import type { createPrisma } from "../lib/prisma";
 
@@ -134,7 +135,7 @@ export async function loadVolume(d: VolumeDeps) {
     ...(setup > 0 ? [{ type: "SETUP", qty: setup, unit: "PCS" }] : []),
     ...(running > 0 ? [{ type: "RUNNING", qty: running, unit: "PCS", defectCodeId: d.defect[process === "PRINT" ? "CL-01" : process === "DIECUT" ? "DC-01" : "WD-01"] }] : []),
   ];
-  if (await db.material.findUnique({ where: { code: PRODUCTS[0]!.code } })) {
+  if (await db.product.findFirst({ where: demoLabel(PRODUCTS[0]!.code, PRODUCTS[0]!.name) })) {
     console.log("Volume demo already loaded.");
     return;
   }
@@ -148,11 +149,12 @@ export async function loadVolume(d: VolumeDeps) {
 
   const bomOf: Record<string, string> = {};
   for (const [i, p] of PRODUCTS.entries()) {
+    const { code: customerCode } = await db.customer.findFirstOrThrow({ where: { name: p.customer }, select: { code: true } });
     const fileId = await d.artwork(...p.art);
-    const bom = await post<{ id: string }>("/boms", { fileId, labelDescription: p.name });
+    const bom = await post<{ id: string }>("/boms", { fileId, labelDescription: p.name, customerCode });
     bomOf[p.code] = bom.id;
     await post(`/boms/${bom.id}/son-codes`, { lines: p.lines.map(([code, quantity]) => ({ materialId: d.part[code], quantity })) });
-    const fg = await post<{ id: string; product: { id: string } }>("/materials", { code: p.code, description: p.name, uom: "PCS", partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured" });
+    const fg = await post<{ id: string; product: { id: string } }>("/materials", { description: p.name, uom: "PCS", partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured" });
     await patch(`/materials/${fg.id}`, { nmiNo: `NMI-25-${String(501 + i).padStart(4, "0")}`, specification: `${p.name}. Customer artwork per Master Card.`, pcsPerRoll: p.spec.labelsPerRoll, packQty: p.spec.rollsPerCarton, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const productId = fg.product.id;
     const card = await post<{ id: string }>(`/products/${productId}/cards`);
@@ -161,7 +163,7 @@ export async function loadVolume(d: VolumeDeps) {
       spec: {
         ...SPEC,
         ...p.spec,
-        customerCode: p.customer,
+        customerCode,
         customerPartCode: p.cpn,
         endUser: `${p.customer.replace(/ Sdn Bhd$/, "")} consumers`,
         afrfMaterial: p.sampleTitle,

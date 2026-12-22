@@ -93,7 +93,8 @@ const baseShape = {
   ...engineeringShape,
   ...shippingShape,
 };
-const createSchema = z.object({ code: code(40, "part code"), ...baseShape });
+/** A finished-good part with an Art No (Parent Code) has the same code, so none is entered. */
+const createSchema = z.object({ code: code(40, "part code").optional(), ...baseShape });
 const updateSchema = z.object(baseShape).partial();
 const listSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -164,6 +165,17 @@ async function checkArtwork(tx: Tx, id: string | null, bomId: string | null | un
   if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
   if (bom.finishedPart && bom.finishedPart.id !== id) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.finishedPart.code}. One Parent Code belongs to one finished-good part.` }]);
+}
+
+/** The Part Code: the Art No when the part has one, else the code entered. */
+async function partCodeOf(tx: Tx, bomId: string | null | undefined, entered: string | undefined) {
+  const bom = bomId ? await tx.bom.findUnique({ where: { id: bomId }, select: { fatherCode: true } }) : null;
+  if (bom) {
+    if (entered && entered !== bom.fatherCode) throw errors.validation([{ path: "code", message: `The Part Code is the same as the Art No: ${bom.fatherCode}` }]);
+    return bom.fatherCode;
+  }
+  if (!entered) throw errors.validation([{ path: "code", message: "Enter the part code" }]);
+  return entered;
 }
 
 async function attachImage(tx: Tx, fileId: string | null | undefined, now: Date) {
@@ -257,20 +269,21 @@ export function materialRoutes(deps: Deps) {
     const input = body(req, createSchema);
     const now = deps.now();
     const part = await db.$transaction(async (tx) => {
-      if (await tx.material.findUnique({ where: { code: input.code } })) throw errors.validation([{ path: "code", message: "This part code already exists" }]);
       const partType = input.partType ?? "RAW_MATERIAL";
       if (input.bomId && partType !== "FINISHED_GOOD") throw errors.validation([{ path: "bomId", message: "Only finished-good parts have an Artwork No." }]);
       await checkUoms(tx, [{ path: "uom", uom: input.uom }]);
       await checkClassification(tx, { categoryId: input.categoryId ?? null, groupId: input.groupId ?? null });
       await checkUnique(tx, null, input.nmiNo);
       await checkArtwork(tx, null, input.bomId);
+      const code = await partCodeOf(tx, input.bomId, input.code);
+      if (await tx.material.findUnique({ where: { code } })) throw errors.validation([{ path: "code", message: "This part code already exists" }]);
       await attachImage(tx, input.imageFileId, now);
       const { obsolete, ...data } = input;
       const m = await tx.material.create({
-        data: { ...data, partType, obsolete: obsolete ?? false, ...(obsolete ? { obsoleteAt: now, obsoleteById: user.id, status: "INACTIVE" as const } : {}), createdById: user.id, updatedById: user.id },
+        data: { ...data, code, partType, obsolete: obsolete ?? false, ...(obsolete ? { obsoleteAt: now, obsoleteById: user.id, status: "INACTIVE" as const } : {}), createdById: user.id, updatedById: user.id },
       });
       if (m.bomId) await createProduct(tx, { user, ctx: req.ctx }, { productCode: m.code, name: m.description, uom: m.uom, bomId: m.bomId, partId: m.id });
-      await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: m.id, recordRef: m.code, next: input });
+      await recordAudit(tx, req.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: m.id, recordRef: m.code, next: { ...input, code } });
       return partView(await tx.material.findUniqueOrThrow({ where: { id: m.id }, include: PART_INCLUDE }));
     });
     res.status(201).json(ok(part));
@@ -308,6 +321,16 @@ export function materialRoutes(deps: Deps) {
         if (revised) Object.assign(data, { revisionNo: row.revisionNo + 1, revisedAt: now });
         if (input.obsolete === true && !row.obsolete) Object.assign(data, { obsoleteAt: now, obsoleteById: user.id, status: "INACTIVE" });
         if (input.obsolete === false && row.obsolete) Object.assign(data, { obsoleteAt: null, obsoleteById: null, status: "ACTIVE" });
+        // A finished good that gets its Art No takes it as its Part Code.
+        if (input.bomId && input.bomId !== row.bomId) {
+          const next = await partCodeOf(tx, input.bomId, undefined);
+          if (next !== row.code) {
+            if (await tx.material.findUnique({ where: { code: next } })) throw errors.validation([{ path: "bomId", message: `Part ${next} already exists` }]);
+            data.code = next;
+            Object.assign(change.previous, { code: row.code });
+            Object.assign(change.next, { code: next });
+          }
+        }
         const m = await tx.material.update({ where: { id }, data });
         if (!product && m.bomId) await createProduct(tx, { user, ctx: req.ctx }, { productCode: m.code, name: m.description, uom: m.uom, bomId: m.bomId, partId: m.id });
         else await syncProductFromPart(tx, id, m, user.id);

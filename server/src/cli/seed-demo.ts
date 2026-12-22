@@ -1,3 +1,4 @@
+import { demoLabel } from "./seed-demo-labels";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import request from "supertest";
@@ -79,6 +80,13 @@ const CUSTOMERS: [string, string, string, string][] = [
   ["C-BP", "Borneo Pharma Sdn Bhd", "Borneo Pharma", "Batch / expiry area left clear for overprint"],
   ["C-KLC", "KL Cosmetics Sdn Bhd", "KL Cosmetics", ""],
   ["C-MLG", "MyLogistics Sdn Bhd", "MyLogistics", "24 rolls per carton"],
+  ["C-DR", "Dapur Rasa Sdn Bhd", "Dapur Rasa", ""],
+  ["C-KE", "Kicap Emas Sdn Bhd", "Kicap Emas", ""],
+  ["C-CC", "CleanCare Malaysia Sdn Bhd", "CleanCare", ""],
+  ["C-HR", "Herba Rambut Sdn Bhd", "Herba Rambut", ""],
+  ["C-AM", "AirMurni Sdn Bhd", "AirMurni", ""],
+  ["C-KP", "Kopi Pagi Sdn Bhd", "Kopi Pagi", ""],
+  ["C-MM", "MyMart Retail Sdn Bhd", "MyMart", ""],
 ];
 const customerCode = (name: string) => CUSTOMERS.find((c) => c[1] === name)?.[0] ?? name;
 
@@ -405,7 +413,7 @@ try {
   );
 
   // ===== Order scenarios (run once) ===========================================
-  if (await db.product.findUnique({ where: { productCode: "BP-PCM500" } })) {
+  if (await db.product.findFirst({ where: demoLabel("BP-PCM500") })) {
     console.log("Order scenarios already loaded – masters checked, nothing else to do.");
   } else {
     console.log("Parent Codes, products and Master Cards…");
@@ -425,12 +433,12 @@ try {
     const bom: Record<string, string> = {};
     for (const f of fathers) {
       const fileId = await artwork(f.art[0]!, f.art[1]!, f.art[2]!);
-      const created = await post<{ id: string }>("/boms", { fileId, labelDescription: f.desc });
+      const created = await post<{ id: string }>("/boms", { fileId, labelDescription: f.desc, customerCode: customerCode(f.product[2]!) });
       bom[f.key] = created.id;
       await post(`/boms/${created.id}/son-codes`, { lines: f.lines.map(([code, qty]) => ({ materialId: part[code as string], quantity: qty })) });
       const [productCode, name, customerName, customerPartNo] = f.product;
       // The finished label is a Part Master item; its Artwork No. (Parent Code) gets the Master Card.
-      const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
+      const fgPart = await post<{ product: { id: string } }>("/materials", { description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
       const p = { id: fgPart.product.id };
       const card = await post<{ id: string }>(`/products/${p.id}/cards`);
       await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerCode(customerName ?? ""), customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
@@ -554,7 +562,7 @@ try {
     "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
   };
   for (const [code, e] of Object.entries(ENRICH)) {
-    const part = await db.material.findUnique({ where: { code }, include: { product: true } });
+    const part = await db.material.findFirst({ where: { product: demoLabel(code) }, include: { product: true } });
     if (!part?.product) continue;
     if (!part.nmiNo) await patch(`/materials/${part.id}`, { nmiNo: e.nmi, specification: `${part.description}. Customer artwork per Master Card.`, pcsPerRoll: 2000, packQty: 12, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const detail = await get<{ released: { spec: Body; revisionNo: number } | null; draft: { id: string; spec: Body } | null }>(`/products/${part.product.id}`);

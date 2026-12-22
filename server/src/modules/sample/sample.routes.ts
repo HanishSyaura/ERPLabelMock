@@ -283,7 +283,8 @@ export function sampleRoutes(deps: Deps) {
     const input = body(req, z.object({
       fileId: z.uuid({ message: "Upload the artwork we will print" }),
       labelDescription: z.string().trim().min(1, "Describe the label").max(300),
-      partCode: z.string().trim().min(1, "Enter the part code").max(40),
+      /** Empty = the customer of the request. */
+      customerCode: text(20),
     }));
     const out = await db.$transaction((tx) => svc.setupLabel(tx, actor(req), id, input, deps.now()));
     res.status(201).json(ok(out));
