@@ -4,6 +4,7 @@ import type { FileInfo } from "./api";
 
 export type CardStatus = "DRAFT" | "SAMPLE" | "RELEASED" | "SUPERSEDED";
 
+/** The card's entries, plus what older revisions still hold (not shown or entered any more, see FORMAT_KEYS on the server). */
 export interface CardSpec {
   labelWidthMm?: number;
   labelHeightMm?: number;
@@ -47,6 +48,13 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
+  // Printing Machine block of Process Detail
+  printingMachines?: { machineCategoryId?: string | null; machineId?: string | null }[];
+  printNoOfPrint?: number;
+  printSetupMins?: number;
+  printOutputPerPress?: number;
+  printSpeed?: number;
+  printSpeedUom?: string;
   /** Colours in print order; a released card keeps the revision of each standard. */
   colourSpec?: { name: string; standardId?: string | null; standardRevisionId?: string | null; anilox?: string | null; remark?: string | null }[];
 }
@@ -74,8 +82,12 @@ export interface BomDetailRow {
 export interface ProcessDetailRow {
   seq: number;
   machineCategoryId?: string | null;
+  defaultMachineId?: string | null;
+  setupMins?: number | null;
   outputPerPress?: number | null;
   noOfPrint?: number | null;
+  speed?: number | null;
+  speedUom?: string | null;
   setupWasteM?: number | null;
   runningWastePct?: number | null;
 }
@@ -297,168 +309,45 @@ export interface SpecField {
   unit?: string;
   kind: FieldKind;
   required?: boolean;
-  /** Which record owns the attribute. */
-  owner: string;
   /** Suggestions: id of a <datalist> rendered by the form (e.g. the Customer Master codes). */
   list?: "customer-codes" | "end-users";
 }
+/** The Master Card format (user request 2026-12-22): these entries and no others. */
 export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
-  {
-    title: "Label",
-    fields: [
-      {
-        key: "labelWidthMm",
-        label: "Label width",
-        unit: "mm",
-        kind: "number",
-        required: true,
-        owner: "Tooling (die)",
-      },
-      {
-        key: "labelHeightMm",
-        label: "Label height",
-        unit: "mm",
-        kind: "number",
-        required: true,
-        owner: "Tooling (die)",
-      },
-      { key: "shape", label: "Shape", kind: "text", owner: "Tooling (die)" },
-      {
-        key: "cornerRadiusMm",
-        label: "Corner radius",
-        unit: "mm",
-        kind: "number",
-        owner: "Tooling (die)",
-      },
-      {
-        key: "across",
-        label: "Across",
-        kind: "int",
-        required: true,
-        owner: "Tooling (die)",
-      },
-      {
-        key: "gapAcrossMm",
-        label: "Gap across",
-        unit: "mm",
-        kind: "number",
-        owner: "Tooling (die)",
-      },
-      {
-        key: "gapAroundMm",
-        label: "Gap around",
-        unit: "mm",
-        kind: "number",
-        owner: "Tooling (die)",
-      },
-    ],
-  },
-  {
-    title: "Print and finishing",
-    fields: [
-      {
-        key: "printMethod",
-        label: "Print method",
-        kind: "text",
-        owner: "Routing",
-      },
-      { key: "colours", label: "Colours", kind: "text", owner: "Artwork" },
-      {
-        key: "varnish",
-        label: "Varnish / lamination",
-        kind: "text",
-        owner: "Artwork + BOM",
-      },
-      { key: "finishing", label: "Finishing", kind: "text", owner: "Routing" },
-    ],
-  },
-  {
-    title: "Delivery",
-    fields: [
-      {
-        key: "coreMm",
-        label: "Core",
-        unit: "mm",
-        kind: "number",
-        required: true,
-        owner: "Master Card",
-      },
-      {
-        key: "labelsPerRoll",
-        label: "Labels per roll",
-        kind: "int",
-        required: true,
-        owner: "Master Card",
-      },
-      {
-        key: "maxRollDiameterMm",
-        label: "Max roll diameter",
-        unit: "mm",
-        kind: "number",
-        owner: "Master Card",
-      },
-      {
-        key: "rollsPerCarton",
-        label: "Rolls per carton",
-        kind: "int",
-        owner: "Master Card",
-      },
-    ],
-  },
-  {
-    title: "Tooling and customer",
-    fields: [
-      { key: "dieRef", label: "Die reference", kind: "text", owner: "Tooling" },
-      {
-        key: "plateRef",
-        label: "Plate set reference",
-        kind: "text",
-        owner: "Tooling (per artwork revision)",
-      },
-      {
-        key: "customerRequirements",
-        label: "Customer requirements",
-        kind: "long",
-        owner: "Master Card",
-      },
-    ],
-  },
-];
-
-SPEC_GROUPS.push(
   {
     title: "Header",
     fields: [
-      { key: "customerCode", label: "Customer code", kind: "text", owner: "Master Card", list: "customer-codes" },
-      { key: "customerPartCode", label: "Customer part code", kind: "text", owner: "Master Card" },
-      { key: "endUser", label: "End user", kind: "text", owner: "Master Card", list: "end-users" },
+      { key: "labelHeightMm", label: "Measurement H", unit: "mm", kind: "number", required: true },
+      { key: "labelWidthMm", label: "Measurement W", unit: "mm", kind: "number", required: true },
+      { key: "customerPartCode", label: "Customer part code", kind: "text" },
+      { key: "customerCode", label: "Customer code", kind: "text", required: true, list: "customer-codes" },
+      { key: "endUser", label: "End user", kind: "text", required: true, list: "end-users" },
     ],
   },
   {
-    title: "AFRF-CS",
+    title: "Product Specification",
     fields: [
-      { key: "winding", label: "Printing direction (winding)", kind: "winding", required: true, owner: "AFRF-CS" },
-      { key: "afrfMaterial", label: "Material", kind: "text", owner: "AFRF-CS" },
-      { key: "afrfColor", label: "Color", kind: "text", owner: "AFRF-CS" },
-      { key: "afrfForm", label: "Form", kind: "text", owner: "AFRF-CS" },
-      { key: "supplierCode", label: "Supplier code", kind: "text", owner: "AFRF-CS" },
-      { key: "printingDirection", label: "Printing direction remark", kind: "text", owner: "AFRF-CS" },
-      { key: "afrfDetail", label: "Detail", kind: "long", owner: "AFRF-CS" },
-      { key: "packingInstruction", label: "Packing instruction", kind: "long", owner: "AFRF-CS" },
-      { key: "specialInstruction", label: "Special instruction", kind: "long", owner: "AFRF-CS" },
-      { key: "afrfRemark", label: "Remark", kind: "long", owner: "AFRF-CS" },
+      { key: "afrfMaterial", label: "Material", kind: "text" },
+      { key: "afrfForm", label: "Form", kind: "text" },
+      { key: "afrfColor", label: "Color", kind: "text" },
+      { key: "supplierCode", label: "Supplier code", kind: "text" },
+      { key: "packingInstruction", label: "Packing instruction", kind: "long" },
+      { key: "afrfDetail", label: "Detail", kind: "long" },
+      { key: "afrfRemark", label: "Remark", kind: "long" },
+      { key: "winding", label: "Printing direction", kind: "winding", required: true },
+      { key: "specialInstruction", label: "Special instruction", kind: "long" },
     ],
   },
   {
     title: "Die Cut Spec",
     fields: [
-      { key: "feedLengthMm", label: "Feed length", unit: "mm", kind: "number", owner: "Die Cut Spec" },
-      { key: "feedUps", label: "Feed UPS", kind: "int", owner: "Die Cut Spec" },
-      { key: "actualUps", label: "Actual UPS", kind: "int", owner: "Die Cut Spec" },
-      { key: "sampleCount", label: "Sample count", kind: "int", owner: "Die Cut Spec" },
+      { key: "sampleCount", label: "Sample count", kind: "int" },
+      { key: "feedLengthMm", label: "Feed length", unit: "mm", kind: "number" },
+      { key: "feedUps", label: "Feed UPS", unit: "UPS", kind: "int" },
+      { key: "actualUps", label: "Actual UPS", unit: "UPS", kind: "int" },
     ],
   },
-);
+];
 
 export const specValue = (f: SpecField, v: unknown) => {
   if (v === undefined || v === null || v === "") return "—";

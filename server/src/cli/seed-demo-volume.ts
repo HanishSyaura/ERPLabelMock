@@ -56,7 +56,7 @@ function workWindows(fromDay: number, toDay: number) {
 }
 
 // ----- Products --------------------------------------------------------------------
-const SPEC = { winding: "3", coreMm: 76, maxRollDiameterMm: 300, printMethod: "UV flexo" };
+const SPEC = { winding: "3" };
 /** Web per label = die repeat ÷ (across × around). */
 const DIE_MM: Record<string, number> = { "D-1001": 254 / 6, "D-1003": 254 / 16, "D-1004": 279.4 / 5, "D-1005": 266.7 / 48, "D-1006": 266.7 / 15, "D-1007": 260.35 / 42 };
 interface Product {
@@ -160,21 +160,21 @@ export async function loadVolume(d: VolumeDeps) {
     await patch(`/products/${productId}/cards/${card.id}`, {
       spec: {
         ...SPEC,
-        ...p.spec,
+        labelWidthMm: p.spec.labelWidthMm,
+        labelHeightMm: p.spec.labelHeightMm,
         customerCode: p.customer,
         customerPartCode: p.cpn,
         endUser: `${p.customer.replace(/ Sdn Bhd$/, "")} consumers`,
         afrfMaterial: p.sampleTitle,
         afrfColor: p.spec.colours,
         afrfForm: "Roll",
-        printingDirection: "Head first, wound out (3)",
         packingInstruction: `${p.spec.labelsPerRoll} labels per roll, ${p.spec.rollsPerCarton} rolls per carton`,
         supplierCode: "IN-HOUSE",
         dieCutId: dieId(p.die),
-        sampleCount: 2,
+        sampleCount: 300,
         processDetail: steps.map((st, k) => {
-          const [c] = CAT[st.process.code]!;
-          return { seq: st.seq, machineCategoryId: d.mcat[c], outputPerPress: k === 0 ? 6 : null, noOfPrint: k === 0 ? 4 : null };
+          const [c, m] = CAT[st.process.code]!;
+          return { seq: st.seq, machineCategoryId: d.mcat[c], defaultMachineId: d.mach[m], outputPerPress: k === 0 ? 6 : null, noOfPrint: k === 0 ? 4 : null };
         }),
       },
       routineId: d.routine[p.routine],

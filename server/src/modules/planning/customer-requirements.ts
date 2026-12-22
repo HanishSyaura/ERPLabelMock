@@ -24,11 +24,11 @@ export async function customerRequirements(db: DbOrTx, workOrderId: string) {
         customerPartCode: spec.customerPartCode ?? null,
         size: spec.labelWidthMm && spec.labelHeightMm ? `${spec.labelWidthMm} × ${spec.labelHeightMm} mm` : null,
         shape: spec.shape ?? null,
-        across: spec.across ?? null,
+        across: spec.across ?? die?.across ?? null,
         die: die ? { code: die.code, repeatMm: dec(die.repeatMm), across: die.across, around: die.around } : (spec.dieRef ?? null) ? { code: spec.dieRef!, repeatMm: null, across: null, around: null } : null,
         plateRef: spec.plateRef ?? null,
         printMethod: spec.printMethod ?? null,
-        colours: spec.colourSpec?.length ? spec.colourSpec.map((c) => c.name).filter(Boolean).join(", ") : (spec.colours ?? null),
+        colours: spec.colourSpec?.length ? spec.colourSpec.map((c) => c.name).filter(Boolean).join(", ") : (spec.colours ?? spec.afrfColor ?? null),
         varnish: spec.varnish ?? null,
         finishing: spec.finishing ?? null,
         coreMm: spec.coreMm ?? null,
@@ -78,6 +78,7 @@ interface LabelSpec {
   printMethod?: string;
   colours?: string;
   colourSpec?: { name?: string }[];
+  afrfColor?: string;
   varnish?: string;
   finishing?: string;
   coreMm?: number;

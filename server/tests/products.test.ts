@@ -18,7 +18,7 @@ interface World {
 }
 let w: World;
 
-const SPEC = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3", shape: "Rectangle" };
+const SPEC = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3", shape: "Rectangle" };
 
 async function fatherCode(admin: Api, description: string, withComponents = true) {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f80" } }).png().toBuffer();
@@ -110,7 +110,7 @@ describe("Master Card", () => {
 
     const d2 = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const detail = (await w.planner.get(`/products/${id}`).expect(200)).body.data;
-    expect(detail.draft).toMatchObject({ revisionNo: 2, spec: SPEC, artwork: { revisionNo: 1 }, component: { revisionNo: 1 } });
+    expect(detail.draft).toMatchObject({ revisionNo: 2, spec: { labelWidthMm: 80, labelHeightMm: 120, labelsPerRoll: 1000, winding: "3" }, artwork: { revisionNo: 1 }, component: { revisionNo: 1 } });
     await w.planner.patch(`/products/${id}/cards/${d2.id}`, { spec: { ...SPEC, labelsPerRoll: 2000 }, changeNote: "Bigger rolls" }).expect(200);
     expect((await w.planner.post(`/products/${id}/cards/${d2.id}/release`).expect(200)).body.data).toEqual({ revisionNo: 2, superseded: 1 });
     const after = (await w.planner.get(`/products/${id}`).expect(200)).body.data;
@@ -250,5 +250,50 @@ describe("Master Card sections and QPA", () => {
     await w.planner.post(`/products/${id}/cards/${d.id}/release`).expect(200);
     const after = await t.db.product.findUniqueOrThrow({ where: { id } });
     expect(after).toMatchObject({ customerName: "Fresh Valley Sdn Bhd", customerPartNo: "FV-77" });
+  });
+
+  it("follows the card format: machines, setup and speed per step, a printing machine block, and no older entries in a new draft", async () => {
+    const pr = (await w.admin.post("/planning/processes", { code: "PRINT", name: "Printing", sequence: 10 }).expect(201)).body.data.id;
+    const sl = (await w.admin.post("/planning/processes", { code: "SLIT", name: "Slitting", sequence: 20 }).expect(201)).body.data.id;
+    const press = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
+    const slitter = (await w.admin.post("/planning/machine-categories", { code: "SLITTER", name: "Slitter", processIds: [sl] }).expect(201)).body.data.id;
+    const fp = (await w.admin.post("/planning/machines", { code: "FP-01", name: "Flexo 1", categoryId: press }).expect(201)).body.data.id;
+    const sr = (await w.admin.post("/planning/machines", { code: "SR-01", name: "Slitter 1", categoryId: slitter }).expect(201)).body.data.id;
+    const routineId = (await w.admin.post("/shopfloor/routines", { code: "R-PR", name: "Print", processIds: [pr] }).expect(201)).body.data.id;
+    const core = (await w.admin.post("/parts/categories", { code: "CORE", name: "Core", kind: "CORE" }).expect(201)).body.data.id;
+    const cr = (await w.admin.post("/materials", { code: "CORE76", description: "Core 76", uom: "PCS", categoryId: core }).expect(201)).body.data.id;
+    await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: cr, quantity: 1 }] }).expect(201);
+    const part = (await newProduct(w.planner, w.bomId2, "FG-FMT").expect(201)).body.data;
+    const id = part.product.id;
+    const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
+    const get = async () => (await w.planner.get(`/products/${id}`).expect(200)).body.data;
+    expect((await get()).draft.spec).toEqual({ sampleCount: 300 });
+
+    const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", winding: "3", sampleCount: 300 };
+    const save = (spec: object) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...base, ...spec } });
+    const issue = async (spec: object) => (await save(spec).expect(422)).body.issues[0];
+    const step = { seq: 1, machineCategoryId: press, defaultMachineId: fp, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "M" };
+    expect(await issue({ processDetail: [{ ...step, defaultMachineId: sr }] })).toEqual({ path: "spec.processDetail.0.defaultMachineId", message: "SR-01 is not in that machine category" });
+    expect((await issue({ processDetail: [{ seq: 1, defaultMachineId: sr }] })).message).toBe("SR-01 can't do Printing");
+    expect((await issue({ processDetail: [{ ...step, speedUom: "NOPE" }] })).path).toBe("spec.processDetail.0.speedUom");
+    expect((await issue({ printingMachines: [{ machineCategoryId: press, machineId: sr }] })).path).toBe("spec.printingMachines.0.machineId");
+    const printing = { printingMachines: [{ machineCategoryId: press, machineId: fp }], printNoOfPrint: 1, printSetupMins: 20, printOutputPerPress: 6, printSpeed: 50, printSpeedUom: "M" };
+    await save({ processDetail: [step], ...printing }).expect(200);
+
+    // One core serves a roll of labels: its BOM quantity never counts per label. Pcs per roll come from Part Master.
+    expect((await get()).draft.releaseProblems).toEqual([expect.stringMatching(/^QPA of .* needs the pcs per roll in Part Master, or a Manual QPA$/)]);
+    await w.planner.patch(`/materials/${part.id}`, { pcsPerRoll: 2000, packQty: 12 }).expect(200);
+    expect((await get()).draft.qpa[0]).toMatchObject({ qpa: 0.0005, source: "CALCULATED" });
+    // A card saved through the API with entries of the older format.
+    await save({ processDetail: [{ ...step, setupWasteM: 50 }], ...printing, shape: "Circle", coreMm: 76, varnish: "Gloss" }).expect(200);
+    await w.planner.post(`/products/${id}/cards/${d.id}/release`).expect(200);
+    // The release keeps the pcs per roll it was calculated with; Part Master changes only reach the next draft.
+    await w.planner.patch(`/materials/${part.id}`, { pcsPerRoll: 1000 }).expect(200);
+    await w.planner.post(`/products/${id}/cards`).expect(201);
+    const after = await get();
+    expect(after.released.spec).toMatchObject({ shape: "Circle", labelsPerRoll: 2000, rollsPerCarton: 12 });
+    expect(after.released.qpa[0].qpa).toBe(0.0005);
+    expect(after.draft.qpa[0].qpa).toBe(0.001);
+    expect(after.draft.spec).toEqual({ ...base, processDetail: [step], ...printing, labelsPerRoll: 1000, rollsPerCarton: 12 });
   });
 });

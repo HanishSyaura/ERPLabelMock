@@ -25,7 +25,7 @@ describe("guided journeys", () => {
     const part = (await a.post("/materials", { code: "FG-NEW", description: "Onboarded label", uom: "PCS", nmiNo: "NMI-9", partType: "FINISHED_GOOD", source: "Manufactured", bomId: bom.id }).expect(201)).body.data;
     const pid = part.product.id;
     const card = (await a.post(`/products/${pid}/cards`).expect(201)).body.data;
-    await a.patch(`/products/${pid}/cards/${card.id}`, { spec: { customerCode: "C1", labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die }, routineId: rt }).expect(200);
+    await a.patch(`/products/${pid}/cards/${card.id}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die }, routineId: rt }).expect(200);
     const detail = (await a.get(`/products/${pid}`).expect(200)).body.data;
     expect(detail.draft.releaseProblems).toEqual([]);
     await a.post(`/products/${pid}/cards/${card.id}/release`).expect(200);

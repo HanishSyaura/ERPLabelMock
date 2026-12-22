@@ -12,7 +12,7 @@ type Api = Awaited<ReturnType<typeof t.login>>;
 let n = 0;
 const txn = () => `print-txn-${Date.now()}-${++n}`;
 const HOUR = 3_600_000;
-const SPEC = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3" };
+const SPEC = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3" };
 
 let admin: Api, op: Api;
 let print: string, slit: string, press: string, slitter: string, wo: string, bomId: string, ink: string, medium: string, productId: string;

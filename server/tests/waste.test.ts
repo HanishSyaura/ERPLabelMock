@@ -48,7 +48,7 @@ beforeEach(async () => {
     if (withCard) {
       const p = (await admin.post("/materials", { code: "FG-1", description: label, uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
       const c = (await admin.post(`/products/${p}/cards`).expect(201)).body.data.id;
-      await admin.patch(`/products/${p}/cards/${c}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die } }).expect(200);
+      await admin.patch(`/products/${p}/cards/${c}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die } }).expect(200);
       await admin.post(`/products/${p}/cards/${c}/release`).expect(200);
     }
     const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 10_000, uom: "PCS" }).expect(201)).body.data.id;

@@ -86,7 +86,7 @@ describe("Master Card to MRS", () => {
     const bomId = (await post("/boms", { fileId, labelDescription: "Mango front" })).id;
     const sons = (await post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock, quantity: 1 }, { materialId: lam, quantity: 1 }] })).sonCodes as string[];
     const productId = (await post("/materials", { code: "FG-1", description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId })).product.id as string;
-    const spec = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
+    const spec = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
     const draft = async (s: object, withRoutine = true) => {
       const id = (await post(`/products/${productId}/cards`)).id as string;
       await a.patch(`/products/${productId}/cards/${id}`, { spec: s, ...(withRoutine ? { routineId } : {}) }).expect(200);

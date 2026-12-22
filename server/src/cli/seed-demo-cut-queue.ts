@@ -42,13 +42,14 @@ export async function demoOrder({ db, get, post }: StoryDeps, o: { prefix: strin
 export async function digitalCards({ db, get, post, patch }: StoryDeps, categoryId: string) {
   for (const code of ["FG-20302", "FG-20101"]) {
     const p = await db.product.findFirstOrThrow({ where: { productCode: code }, select: { id: true } });
-    type Card = { id: string; spec: { processDetail?: { seq: number; machineCategoryId?: string | null }[]; printingMachines?: unknown } };
+    type Card = { id: string; spec: { processDetail?: { seq: number; machineCategoryId?: string | null }[] } };
     const { released, draft } = await get<{ released: Card; draft: Card | null }>(`/products/${p.id}`);
-    const { printingMachines: _old, ...spec } = released.spec;
-    if (spec.processDetail?.[0]?.machineCategoryId === categoryId) continue;
+    if (released.spec.processDetail?.[0]?.machineCategoryId === categoryId) continue;
     if (draft) throw new Error("Release or discard the Master Card draft of FG-20302 / FG-20101 first.");
     const card = await post<{ id: string }>(`/products/${p.id}/cards`);
-    await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...spec, processDetail: (spec.processDetail ?? []).map((r) => (r.seq === 1 ? { ...r, machineCategoryId: categoryId } : r)) }, changeNote: "Short runs print on the digital press" });
+    // The new draft holds the card's entries, taken over from the released revision.
+    const spec = (await get<{ draft: Card }>(`/products/${p.id}`)).draft.spec;
+    await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...spec, processDetail: (spec.processDetail ?? []).map((r) => (r.seq === 1 ? { ...r, machineCategoryId: categoryId, defaultMachineId: null } : r)) }, changeNote: "Short runs print on the digital press" });
     await post(`/products/${p.id}/cards/${card.id}/release`);
   }
 }

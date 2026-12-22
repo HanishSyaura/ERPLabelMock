@@ -64,8 +64,16 @@ Run typecheck, test and build before declaring work done.
   Master Card revisions (code / name / unit / status follow the part via
   `syncProductFromPart`). The Master Card is its own BOM sub-module (BOM › Master Card,
   `/bom/master-card/:productId`); the BOM sub-module is named Bill of Material.
-  The draft form is split into steps (Header, AFRF-CS, Label & delivery,
-  Material Spec, Process Detail, Review & release – `SECTIONS`). One menu item per
+  The draft form is split into steps (Header, AFRF-CS, Material Spec,
+  Process Detail, Review & release – `SECTIONS`).
+  **Card format (2026-12-22, user request): only the entries of the customer's card** –
+  `SPEC_GROUPS` (web), `FORMAT_KEYS` (`product.service.ts`), `card-process.tsx`: header (NMI No., part
+  code, art no., measurement H x W, customer / part code, end user, prepared / approved by), Product
+  Specification, BOM detail (Manual QPA only), Die Cut Spec, Process Detail, Printing Machine. Don't add
+  others. Label shape / gaps / core / print method / colours, waste allowance, `usedFromSeq` and
+  per-part sizes are no longer entered: released cards keep them, the API still reads them, a new
+  draft starts without them (`formatSpec()`). Labels per roll and rolls per carton come from Part Master
+  (`pcsPerRoll`, `packQty`, `withPacking()`) and freeze on release / sample. One menu item per
   page: the four material registers are tabs of Planning › Material Movement
   (`?type=`); orders are completed from the PJO page (no utility menu).
   Card sections live in the revisioned `spec` JSON (header, AFRF-CS, die cut
@@ -204,8 +212,9 @@ Run typecheck, test and build before declaring work done.
   machine *category* only (blank = any machine that can do the process), never a
   machine. Auto schedule picks the machine in that category that finishes the
   step earliest (`machinesFor()` in `schedule.rules.ts`); a step already started
-  or moved by a person keeps its machine. Setup time and
-  speed live only in Master Data › Machine, not on the card.
+  or moved by a person keeps its machine. Auto schedule takes
+  setup time and speed only from Master Data › Machine. The card also states a default machine, setup time,
+  speed and printing machines (2026-12-22, user request): shown on the card, not used by auto schedule.
 - **A Job Order step belongs to a machine (2026-12-09, user request):**
   `machine-lock.ts` is the one rule: started / moved → that machine; in the
   applied plan → the planned machine; else the Master Card's category. Any other

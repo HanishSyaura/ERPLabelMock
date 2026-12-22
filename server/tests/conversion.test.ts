@@ -71,7 +71,7 @@ describe("conversion endpoints", () => {
 
     const bomId = await bom("Mango front", [film, stock, ink]);
     const productId = (await admin.post("/materials", { code: "FG-1", description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id as string;
-    const spec = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
+    const spec = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
     const card = async (s: object, release = true) => {
       const id = (await admin.post(`/products/${productId}/cards`).expect(201)).body.data.id as string;
       await admin.patch(`/products/${productId}/cards/${id}`, { spec: s }).expect(200);

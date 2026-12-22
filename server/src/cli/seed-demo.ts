@@ -409,18 +409,18 @@ try {
     console.log("Order scenarios already loaded – masters checked, nothing else to do.");
   } else {
     console.log("Parent Codes, products and Master Cards…");
-    const SPEC = { winding: "3", coreMm: 76, maxRollDiameterMm: 300, rollsPerCarton: 12, printMethod: "UV flexo" };
+    const SPEC = { winding: "3" };
     // The die (or feed length / UPS for the flatbed pharma die) is on the first card, so the
     // first orders can be scheduled (web metres per label).
     const firstDies = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
     const dieRef = (code: string) => ({ dieCutId: firstDies.find((x) => x.code === code)?.id });
     const FIRST_DIE: Record<string, Body> = { mango: dieRef("D-1001"), mangoBack: dieRef("D-1001"), pharma: { ...dieRef("D-0907"), feedLengthMm: 258, feedUps: 24 }, aloe: dieRef("D-1004"), ship: dieRef("D-1002") };
     const fathers = [
-      { key: "mango", desc: "Mango Juice 1L – front label", art: ["MANGO JUICE", "1 Litre · Front", "#f59e0b"], lines: [["PPWG80-330", 14], ["INK-UV-C", 0.15], ["INK-UV-M", 0.15], ["INK-UV-Y", 0.3], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10501", "Mango Juice 1L front label", "Fresh Valley Sdn Bhd", "FV-MJ1L-F"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 120, shape: "Rounded rectangle", cornerRadiusMm: 3, across: 3, gapAcrossMm: 3, gapAroundMm: 3.175, labelsPerRoll: 2000, colours: "CMYK", varnish: "None" } },
-      { key: "mangoBack", desc: "Mango Juice 1L – back label", art: ["MANGO JUICE", "1 Litre · Back", "#b45309"], lines: [["PPWG80-330", 12], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10502", "Mango Juice 1L back label", "Fresh Valley Sdn Bhd", "FV-MJ1L-B"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 100, shape: "Rounded rectangle", cornerRadiusMm: 3, across: 3, gapAcrossMm: 3, gapAroundMm: 3, labelsPerRoll: 2000, colours: "Black" } },
-      { key: "pharma", desc: "Paracetamol 500 mg – bottle label", art: ["PARACETAMOL", "500 mg · 100 tablets", "#0f766e"], lines: [["SGP80-330", 9], ["INK-UV-C", 0.08], ["INK-UV-K", 0.1], ["VAR-UV-M", 0.2], ["CORE-76-330", 1]], product: ["BP-PCM500", "Paracetamol 500mg bottle label", "Borneo Pharma Sdn Bhd", "BPH-PCM-500-L"], routine: "STD-3", spec: { labelWidthMm: 70, labelHeightMm: 40, shape: "Rounded rectangle", cornerRadiusMm: 2, across: 4, gapAcrossMm: 3, gapAroundMm: 3, labelsPerRoll: 5000, colours: "Cyan + black", varnish: "UV matt" } },
-      { key: "aloe", desc: "Aloe Gel 200 ml – tube label (gold foil)", art: ["ALOE GEL", "200 ml · Soothing", "#15803d"], lines: [["PEW85-250", 11], ["BOPP-G-25", 11], ["FOIL-G-100", 0.02], ["INK-UV-C", 0.1], ["INK-UV-Y", 0.12], ["CORE-76-330", 1]], product: ["KLC-ALOE200", "Aloe gel 200ml tube label", "KL Cosmetics Sdn Bhd", "KLC-AG200"], routine: "FOIL-4", spec: { labelWidthMm: 200, labelHeightMm: 50, shape: "Rectangle", across: 1, gapAroundMm: 3.5, labelsPerRoll: 1500, colours: "CMY + gold foil", varnish: "Gloss laminate" } },
-      { key: "ship", desc: "Shipping label 100 × 150 – direct thermal blank", art: ["SHIPPING LABEL", "100 × 150 · Direct thermal", "#334155"], lines: [["DT-ECO-110", 16], ["CORE-76-330", 1]], product: ["MLG-DT100150", "Shipping label 100x150 DT blank", "MyLogistics Sdn Bhd", "MLG-SL-100150"], routine: "STD-3", spec: { labelWidthMm: 100, labelHeightMm: 150, shape: "Rounded rectangle", cornerRadiusMm: 2, across: 1, gapAroundMm: 3, labelsPerRoll: 500, colours: "Blank" } },
+      { key: "mango", desc: "Mango Juice 1L – front label", art: ["MANGO JUICE", "1 Litre · Front", "#f59e0b"], lines: [["PPWG80-330", 14], ["INK-UV-C", 0.15], ["INK-UV-M", 0.15], ["INK-UV-Y", 0.3], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10501", "Mango Juice 1L front label", "Fresh Valley Sdn Bhd", "FV-MJ1L-F"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 120, afrfColor: "CMYK" }, pcsPerRoll: 2000 },
+      { key: "mangoBack", desc: "Mango Juice 1L – back label", art: ["MANGO JUICE", "1 Litre · Back", "#b45309"], lines: [["PPWG80-330", 12], ["INK-UV-K", 0.1], ["CORE-76-330", 1]], product: ["FG-10502", "Mango Juice 1L back label", "Fresh Valley Sdn Bhd", "FV-MJ1L-B"], routine: "STD-3", spec: { labelWidthMm: 80, labelHeightMm: 100, afrfColor: "Black" }, pcsPerRoll: 2000 },
+      { key: "pharma", desc: "Paracetamol 500 mg – bottle label", art: ["PARACETAMOL", "500 mg · 100 tablets", "#0f766e"], lines: [["SGP80-330", 9], ["INK-UV-C", 0.08], ["INK-UV-K", 0.1], ["VAR-UV-M", 0.2], ["CORE-76-330", 1]], product: ["BP-PCM500", "Paracetamol 500mg bottle label", "Borneo Pharma Sdn Bhd", "BPH-PCM-500-L"], routine: "STD-3", spec: { labelWidthMm: 70, labelHeightMm: 40, afrfColor: "Cyan + black" }, pcsPerRoll: 5000 },
+      { key: "aloe", desc: "Aloe Gel 200 ml – tube label (gold foil)", art: ["ALOE GEL", "200 ml · Soothing", "#15803d"], lines: [["PEW85-250", 11], ["BOPP-G-25", 11], ["FOIL-G-100", 0.02], ["INK-UV-C", 0.1], ["INK-UV-Y", 0.12], ["CORE-76-330", 1]], product: ["KLC-ALOE200", "Aloe gel 200ml tube label", "KL Cosmetics Sdn Bhd", "KLC-AG200"], routine: "FOIL-4", spec: { labelWidthMm: 200, labelHeightMm: 50, afrfColor: "CMY + gold foil" }, pcsPerRoll: 1500 },
+      { key: "ship", desc: "Shipping label 100 × 150 – direct thermal blank", art: ["SHIPPING LABEL", "100 × 150 · Direct thermal", "#334155"], lines: [["DT-ECO-110", 16], ["CORE-76-330", 1]], product: ["MLG-DT100150", "Shipping label 100x150 DT blank", "MyLogistics Sdn Bhd", "MLG-SL-100150"], routine: "STD-3", spec: { labelWidthMm: 100, labelHeightMm: 150, afrfColor: "Blank" }, pcsPerRoll: 500 },
     ];
     const bom: Record<string, string> = {};
     for (const f of fathers) {
@@ -430,10 +430,10 @@ try {
       await post(`/boms/${created.id}/son-codes`, { lines: f.lines.map(([code, qty]) => ({ materialId: part[code as string], quantity: qty })) });
       const [productCode, name, customerName, customerPartNo] = f.product;
       // The finished label is a Part Master item; its Artwork No. (Parent Code) gets the Master Card.
-      const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured" });
+      const fgPart = await post<{ product: { id: string } }>("/materials", { code: productCode, description: name, uom: "PCS", partType: "FINISHED_GOOD", bomId: created.id, source: "Manufactured", pcsPerRoll: f.pcsPerRoll, packQty: 12 });
       const p = { id: fgPart.product.id };
       const card = await post<{ id: string }>(`/products/${p.id}/cards`);
-      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerCode(customerName ?? ""), customerPartCode: customerPartNo }, routineId: routine[f.routine], changeNote: "First issue" });
+      await patch(`/products/${p.id}/cards/${card.id}`, { spec: { ...SPEC, ...f.spec, ...FIRST_DIE[f.key], customerCode: customerCode(customerName ?? ""), customerPartCode: customerPartNo, endUser: `${(customerName ?? "").replace(/ Sdn Bhd$/, "")} consumers` }, routineId: routine[f.routine], changeNote: "First issue" });
       // The aloe tube card stays a draft (waiting for customer approval).
       if (f.key !== "aloe") await post(`/products/${p.id}/cards/${card.id}/release`);
       console.log(`  ${productCode} · ${f.desc}${f.key === "aloe" ? " (Master Card draft)" : ""}`);
@@ -547,16 +547,16 @@ try {
   const dieList = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   const dieId = (code: string) => dieList.find((d) => d.code === code)?.id;
   const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][] }> = {
-    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
-    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", printingDirection: "Head first, wound out (3)", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
-    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", printingDirection: "Foot first", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
-    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", printingDirection: "Wound out", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
-    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", printingDirection: "Wound in (4)", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
   };
   for (const [code, e] of Object.entries(ENRICH)) {
     const part = await db.material.findUnique({ where: { code }, include: { product: true } });
     if (!part?.product) continue;
-    if (!part.nmiNo) await patch(`/materials/${part.id}`, { nmiNo: e.nmi, specification: `${part.description}. Customer artwork per Master Card.`, pcsPerRoll: 2000, packQty: 12, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
+    if (!part.nmiNo) await patch(`/materials/${part.id}`, { nmiNo: e.nmi, specification: `${part.description}. Customer artwork per Master Card.`, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const detail = await get<{ released: { spec: Body; revisionNo: number } | null; draft: { id: string; spec: Body } | null }>(`/products/${part.product.id}`);
     const base = detail.draft?.spec ?? detail.released?.spec;
     if (!base || base.processDetail) continue;
@@ -571,10 +571,10 @@ try {
       ...e.afrf,
       supplierCode: "IN-HOUSE",
       dieCutId: dieId(e.die),
-      sampleCount: 2,
+      sampleCount: 300,
       processDetail: steps.map((st, i) => {
-        const [c] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
-        return { seq: st.seq, machineCategoryId: mcat[c], outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null };
+        const [c, m] = e.machines[i] ?? e.machines[e.machines.length - 1]!;
+        return { seq: st.seq, machineCategoryId: mcat[c], defaultMachineId: mach[m], outputPerPress: i === 0 ? 6 : null, noOfPrint: i === 0 ? 4 : null };
       }),
     };
     const draftId = detail.draft?.id ?? (await post<{ id: string }>(`/products/${part.product.id}/cards`)).id;

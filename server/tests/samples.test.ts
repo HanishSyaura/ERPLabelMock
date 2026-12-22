@@ -10,7 +10,7 @@ const t = setupDb();
 type Api = Awaited<ReturnType<typeof t.login>>;
 let n = 0;
 const txn = () => `sample-txn-${Date.now()}-${++n}`;
-const SPEC = { labelWidthMm: 80, labelHeightMm: 120, across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3" };
+const SPEC = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 1000, winding: "3" };
 
 let admin: Api, op: Api, planner: Api, qc: Api;
 let press: string, routine: string, productId: string, bomId: string;

@@ -9,10 +9,11 @@ import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/master-data/api";
 import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
-import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
+import { useRoutines } from "@/modules/planning/api";
 import { useUoms, type BomRow } from "./api";
 import { CustomerCodeOptions, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
+import { buildPrinting, buildProcess, EMPTY_STEP, MACHINE_NOTE, PrintingMachineFields, printingValues, ProcessStepFields, type PrintingValues, type StepValues } from "./card-process";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
 import { WindingPicker } from "./winding";
@@ -22,17 +23,15 @@ import { WindingPicker } from "./winding";
  *   1 Artwork        new Parent Code (artwork + label description) or one without a part
  *   2 Component Codes      component materials and quantities (the BOM)
  *   3 Part           finished-good part: code, description, UOM, NMI No., source,
- *                    category / group, specification, cartons per pallet
- *   4 Customer       Master Card header + AFRF-CS (incl. printing direction)
- *   5 Label          label, print & finishing, delivery (roll) data
- *   6 Material & process  die + Die Cut Spec, Manual QPA per material, routine + process detail
- *   7 Review         create everything; release when complete
+ *                    category / group, specification, pcs per roll, rolls per pack, cartons per pallet
+ *   4 Header & AFRF-CS    Master Card header and product specification
+ *   5 Material & process  die + Die Cut Spec, routine + process detail, printing machine
+ *   6 Review         create everything; release when complete
  *   Done             links and the next step (Production Job Order)
- * The part's engineering data is filled from the card (label H × W, pcs per
- * roll, rolls per pack) so the two records agree.
+ * The part's label H × W is filled from the card so the two records agree.
  */
-type StepId = "artwork" | "sons" | "part" | "customer" | "label" | "process" | "review" | "done";
-const ORDER: StepId[] = ["artwork", "sons", "part", "customer", "label", "process", "review", "done"];
+type StepId = "artwork" | "sons" | "part" | "customer" | "process" | "review" | "done";
+const ORDER: StepId[] = ["artwork", "sons", "part", "customer", "process", "review", "done"];
 const SOURCES = ["Manufactured", "Purchased", "Customer supplied"];
 
 interface SonLine {
@@ -45,13 +44,6 @@ interface Created {
   ref: string;
   to: string;
 }
-interface ProcRow {
-  machineCategoryId: string;
-  outputPerPress: string;
-  noOfPrint: string;
-  setupWasteM: string;
-  runningWastePct: string;
-}
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
 
@@ -61,7 +53,6 @@ export function ProductOnboardingPage() {
   const qc = useQueryClient();
   const uoms = useUoms();
   const routines = useRoutines();
-  const cats = useMachineCategories();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>("artwork");
   // 1
@@ -73,13 +64,14 @@ export function ProductOnboardingPage() {
   const [sons, setSons] = useState<SonLine[]>([{ material: null, quantity: "", manualQpa: "" }]);
   const [existingQpa, setExistingQpa] = useState<Record<string, string>>({});
   // 3
-  const [part, setPart] = useState({ code: "", description: "", uom: "PCS", nmiNo: "", source: "Manufactured", categoryId: "", groupId: "", specification: "", cartonsPerPallet: "" });
+  const [part, setPart] = useState({ code: "", description: "", uom: "PCS", nmiNo: "", source: "Manufactured", categoryId: "", groupId: "", specification: "", pcsPerRoll: "", packQty: "", cartonsPerPallet: "" });
   const partGroups = usePartGroups(part.categoryId ? { categoryId: part.categoryId } : {});
   // 4–6 (Master Card spec, keyed by spec field)
-  const [spec, setSpec] = useState<Record<string, string>>({ shape: "Rounded rectangle", coreMm: "76", printMethod: "UV flexo" });
+  const [spec, setSpec] = useState<Record<string, string>>({ sampleCount: "300" });
   const [dieCutId, setDieCutId] = useState("");
   const [routineId, setRoutineId] = useState("");
-  const [proc, setProc] = useState<Record<number, ProcRow>>({});
+  const [proc, setProc] = useState<Record<number, StepValues>>({});
+  const [printing, setPrinting] = useState<PrintingValues>(() => printingValues({}));
   // 7
   const [release, setRelease] = useState(can("bom.mastercard.release"));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -113,9 +105,10 @@ export function ProductOnboardingPage() {
       if (!part.code.trim()) e.code = "Enter the part code";
       if (!part.description.trim()) e.description = "Enter the description";
     }
-    if (s === "customer" && !spec.winding) e.winding = "Choose the printing direction";
-    if (s === "label")
-      for (const f of [...group("Label").fields, ...group("Delivery").fields]) if (f.required && !(f.kind === "winding" ? spec[f.key] : Number(spec[f.key]) > 0)) e[`spec.${f.key}`] = `Enter the ${f.label.toLowerCase()}`;
+    if (s === "customer") {
+      if (!spec.winding) e.winding = "Choose the printing direction";
+      for (const f of group("Header").fields) if (f.required && !(f.kind === "number" ? Number(spec[f.key]) > 0 : spec[f.key]?.trim())) e[`spec.${f.key}`] = `Enter the ${f.label.toLowerCase()}`;
+    }
     return e;
   };
   const index = ORDER.indexOf(step);
@@ -138,9 +131,8 @@ export function ProductOnboardingPage() {
       { id: "artwork", label: "Artwork", hint: "Parent Code" },
       { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
       { id: "part", label: "Part", hint: "Part Master" },
-      { id: "customer", label: "Customer", hint: "Header & AFRF-CS" },
-      { id: "label", label: "Label", hint: "Size, print, roll" },
-      { id: "process", label: "Material & process", hint: "Die, QPA, routing" },
+      { id: "customer", label: "Header & AFRF-CS", hint: "Size, customer, spec" },
+      { id: "process", label: "Material & process", hint: "Die, routine, machines" },
       { id: "review", label: "Review", hint: "Create & release" },
       { id: "done", label: "Done", hint: "Ready for orders", state: step === "done" ? (failure ? "error" : "done") : undefined },
     ] as JourneyStep<StepId>[]
@@ -184,14 +176,14 @@ export function ProductOnboardingPage() {
         groupId: part.groupId || null,
         specification:
           part.specification ||
-          `${spec.labelWidthMm} × ${spec.labelHeightMm} mm ${spec.shape ?? ""}, ${spec.across} across, core ${spec.coreMm} mm, ${spec.labelsPerRoll} per roll, printing direction ${spec.winding}${spec.colours ? `, ${spec.colours}` : ""}.`,
+          `${spec.labelHeightMm} × ${spec.labelWidthMm} mm (H × W)${part.pcsPerRoll ? `, ${part.pcsPerRoll} per roll` : ""}, printing direction ${spec.winding}${spec.afrfColor ? `, ${spec.afrfColor}` : ""}.`,
         partType: "FINISHED_GOOD",
         bomId,
-        // Engineering data from the card, so the part and the card agree.
+        // Label size from the card, so the part and the card agree.
         measureWMm: num(spec.labelWidthMm) ?? null,
         measureHMm: num(spec.labelHeightMm) ?? null,
-        pcsPerRoll: num(spec.labelsPerRoll) ?? null,
-        packQty: num(spec.rollsPerCarton) ?? null,
+        pcsPerRoll: num(part.pcsPerRoll) ?? null,
+        packQty: num(part.packQty) ?? null,
         cartonsPerPallet: num(part.cartonsPerPallet) ?? null,
         materialType: "Self-adhesive label",
       });
@@ -209,15 +201,9 @@ export function ProductOnboardingPage() {
         }
       if (dieCutId) specOut.dieCutId = dieCutId;
       if (bomDetail.length) specOut.bomDetail = bomDetail;
-      const processDetail = routeSteps
-        .map((st) => {
-          const r = proc[st.seq];
-          if (!r) return null;
-          const row = { seq: st.seq, machineCategoryId: r.machineCategoryId || null, outputPerPress: num(r.outputPerPress) ?? null, noOfPrint: num(r.noOfPrint) ?? null, setupWasteM: num(r.setupWasteM) ?? null, runningWastePct: num(r.runningWastePct) ?? null };
-          return row.machineCategoryId || row.outputPerPress != null || row.noOfPrint != null || row.setupWasteM != null || row.runningWastePct != null ? row : null;
-        })
-        .filter(Boolean);
+      const processDetail = buildProcess(routeSteps.flatMap((st) => (proc[st.seq] ? [{ seq: st.seq, ...proc[st.seq]! }] : [])));
       if (processDetail.length) specOut.processDetail = processDetail;
+      Object.assign(specOut, buildPrinting(printing));
       await api.patch(`/products/${pid}/cards/${card.id}`, { spec: specOut, routineId: routineId || null, changeNote: "First issue (product onboarding)" });
       push({ label: "Master Card", ref: `Rev ${String(card.revisionNo).padStart(2, "0")}`, to: `/bom/master-card/${pid}` });
       if (release) {
@@ -267,7 +253,7 @@ export function ProductOnboardingPage() {
 
   return (
     <>
-      <PageHeader title="New Master Card" description="Set up a new label in 7 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
+      <PageHeader title="New Master Card" description="Set up a new label in 6 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || running ? undefined : go} locked={(s) => s === "done"} />
       </Card>
@@ -305,7 +291,7 @@ export function ProductOnboardingPage() {
 
       {step === "sons" && (
         <Card title="2. Component Codes (component materials)">
-          <p className="mb-3 text-sm text-muted">Each material becomes a Component Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the roll data; enter a Manual QPA only to override.</p>
+          <p className="mb-3 text-sm text-muted">Each material becomes a Component Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the pcs per roll and rolls per pack; enter a Manual QPA only to override.</p>
           {existingSons.length > 0 && (
             <ul className="mb-4 divide-y divide-line rounded-md border border-line text-sm">
               {existingSons.map((s) => (
@@ -395,33 +381,26 @@ export function ProductOnboardingPage() {
                 </Select>
               )}
             </Field>
+            <Field label="Pcs per roll" hint="Shares a core over the labels on a roll.">{(p) => <Input {...p} inputMode="decimal" value={part.pcsPerRoll} onChange={(e) => setPart((x) => ({ ...x, pcsPerRoll: e.target.value }))} />}</Field>
+            <Field label="Rolls per pack">{(p) => <Input {...p} inputMode="decimal" value={part.packQty} onChange={(e) => setPart((x) => ({ ...x, packQty: e.target.value }))} />}</Field>
             <Field label="Cartons per pallet">{(p) => <Input {...p} inputMode="numeric" value={part.cartonsPerPallet} onChange={(e) => setPart((x) => ({ ...x, cartonsPerPallet: e.target.value }))} />}</Field>
-            <Field label="Specification" className="sm:col-span-2" hint="Empty = written from the label data (size, across, core, roll, printing direction).">
+            <Field label="Specification" className="sm:col-span-2" hint="Empty = written from the label data (size, pcs per roll, printing direction, color).">
               {(p) => <Textarea {...p} rows={2} value={part.specification} onChange={(e) => setPart((x) => ({ ...x, specification: e.target.value }))} />}
             </Field>
           </div>
-          <p className="mt-3 text-xs text-muted">Label H × W, pcs per roll and rolls per pack are copied from the Master Card data in the next steps.</p>
+          <p className="mt-3 text-xs text-muted">Label H × W is copied from the Master Card header in the next step.</p>
         </Card>
       )}
 
       {step === "customer" && (
-        <Card title="4. Customer: Master Card header and AFRF-CS">
-          {fieldset("Header", "Header – customer and end user")}
-          {fieldset("AFRF-CS")}
-        </Card>
-      )}
-
-      {step === "label" && (
-        <Card title="5. Label, print and roll">
-          {fieldset("Label")}
-          {fieldset("Print and finishing")}
-          {fieldset("Delivery", "Delivery – roll and carton")}
-          {fieldset("Tooling and customer", "Tooling and customer requirements")}
+        <Card title="4. Master Card header and AFRF-CS">
+          {fieldset("Header")}
+          {fieldset("Product Specification", "AFRF-CS – Product Specification")}
         </Card>
       )}
 
       {step === "process" && (
-        <Card title="6. Material spec and process detail">
+        <Card title="5. Material spec and process detail">
           <fieldset className="mb-5">
             <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -436,7 +415,7 @@ export function ProductOnboardingPage() {
           </fieldset>
           <fieldset>
             <legend className="mb-2 text-[0.9375rem] font-semibold">Process Detail</legend>
-            <Field label="Routing (Routine Code)" hint="The process route new Job Orders use.">
+            <Field label="Routine code" hint="The process route new Job Orders use.">
               {(p) => (
                 <Select {...p} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
                   <option value="">Not set yet</option>
@@ -450,41 +429,26 @@ export function ProductOnboardingPage() {
             </Field>
             <ul className="mt-3 space-y-3">
               {routeSteps.map((st) => {
-                const r = proc[st.seq] ?? { machineCategoryId: "", outputPerPress: "", noOfPrint: "", setupWasteM: "", runningWastePct: "" };
-                const setR = (patch: Partial<ProcRow>) => setProc((m) => ({ ...m, [st.seq]: { ...r, ...patch } }));
                 return (
                   <li key={st.seq} className="rounded-md border border-line p-3">
                     <p className="mb-2 text-sm font-medium">
                       {st.seq}. {st.process}
                     </p>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <Field className="col-span-2" label="Machine category">
-                        {(p) => (
-                          <Select {...p} value={r.machineCategoryId} onChange={(e) => setR({ machineCategoryId: e.target.value })}>
-                            <option value="">Any machine</option>
-                            {categoriesFor(cats.data, st.processId, r.machineCategoryId).map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.code} – {c.name}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
-                      </Field>
-                      <Field label="Output / press">{(p) => <Input {...p} inputMode="decimal" value={r.outputPerPress} onChange={(e) => setR({ outputPerPress: e.target.value })} />}</Field>
-                      <Field label="No. of print">{(p) => <Input {...p} inputMode="numeric" value={r.noOfPrint} onChange={(e) => setR({ noOfPrint: e.target.value })} />}</Field>
-                      <Field label="Setup waste (m)">{(p) => <Input {...p} inputMode="decimal" value={r.setupWasteM} onChange={(e) => setR({ setupWasteM: e.target.value })} />}</Field>
-                      <Field label="Running waste (%)">{(p) => <Input {...p} inputMode="decimal" value={r.runningWastePct} onChange={(e) => setR({ runningWastePct: e.target.value })} />}</Field>
-                    </div>
+                    <ProcessStepFields processId={st.processId} value={proc[st.seq] ?? EMPTY_STEP} path="" field={() => undefined} onChange={(v) => setProc((m) => ({ ...m, [st.seq]: v }))} />
                   </li>
                 );
               })}
             </ul>
+            {routeSteps.length > 0 && <p className="mt-2 max-w-prose text-xs text-muted">{MACHINE_NOTE}</p>}
           </fieldset>
+          <div className="mt-5">
+            <PrintingMachineFields value={printing} onChange={setPrinting} field={() => undefined} />
+          </div>
         </Card>
       )}
 
       {step === "review" && (
-        <Card title="7. Review and create">
+        <Card title="6. Review and create">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
             <dt className="text-muted">Artwork</dt>
             <dd>{artMode === "new" ? `New Parent Code · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
@@ -500,9 +464,9 @@ export function ProductOnboardingPage() {
             <dd>{[spec.customerCode, spec.customerPartCode, spec.endUser].filter(Boolean).join(" · ") || "—"}</dd>
             <dt className="text-muted">AFRF-CS</dt>
             <dd>{[spec.afrfMaterial, spec.afrfColor, spec.afrfForm, spec.packingInstruction].filter(Boolean).join(" · ") || "—"}</dd>
-            <dt className="text-muted">Label and roll</dt>
+            <dt className="text-muted">Measurement (H x W)</dt>
             <dd>
-              {spec.labelWidthMm} × {spec.labelHeightMm} mm {spec.shape}, {spec.across} across, core {spec.coreMm} mm, {spec.labelsPerRoll} per roll{spec.rollsPerCarton ? `, ${spec.rollsPerCarton} rolls / carton` : ""}, printing direction {spec.winding}
+              {spec.labelHeightMm} mm x {spec.labelWidthMm} mm, printing direction {spec.winding}{part.pcsPerRoll ? `, ${part.pcsPerRoll} pcs per roll` : ""}{part.packQty ? `, ${part.packQty} rolls per pack` : ""}
             </dd>
             <dt className="text-muted">Material and process</dt>
             <dd>
@@ -578,7 +542,7 @@ export function ProductOnboardingPage() {
             Back
           </Button>
           <span className="text-xs text-muted">
-            Step {index + 1} of 7
+            Step {index + 1} of 6
           </span>
           <div className="flex-1" />
           {step === "review" ? (

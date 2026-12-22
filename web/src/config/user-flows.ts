@@ -126,7 +126,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
       { id: "artwork", title: "Artwork", permission: "bom.product.manage", keyIn: ["Artwork file (PDF / image)", "Label description"], result: "A Parent Code (artwork revision 01)." },
       { id: "sons", title: "Component Codes", keyIn: ["Part from Part Master", "Quantity basis per component"], result: "BOM revision 01." },
       { id: "part", title: "Finished-good part", keyIn: ["Part code, description, NMI No., unit", "Customer and customer part no."], result: "The part owns the Master Card." },
-      { id: "card", title: "Master Card", keyIn: ["Header, AFRF-CS, label & delivery", "Die cut code, material spec, colours (colour standards), routine", "Machine category and waste allowance per process"], result: "A draft Master Card; QPA and material need are calculated by the server." },
+      { id: "card", title: "Master Card", keyIn: ["Header (measurement, customer, end user) and AFRF-CS", "Material spec: Manual QPA and die cut spec", "Process detail: routine, machines, setup time, output, speed"], result: "A draft Master Card; QPA is calculated by the server." },
       { id: "release", title: "Release", keyIn: ["Confirm release (and the reason for a new revision)"], result: "Production Job Orders can be created from it. Blocked only when the label needs customer approval or a golden sample of this revision." },
     ],
   },
