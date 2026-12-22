@@ -114,7 +114,6 @@ export interface ProductRow {
   status: "ACTIVE" | "INACTIVE";
   bomId: string;
   partId: string;
-  nmiNo: string | null;
   fatherCode: string;
   labelDescription: string;
   artworkFile: FileInfo | null;
@@ -169,7 +168,7 @@ export interface ProductDetail {
   id: string;
   productCode: string;
   name: string;
-  part: { id: string; code: string; nmiNo: string | null; description: string };
+  part: { id: string; code: string; description: string };
   customerName: string | null;
   customerPartNo: string | null;
   uom: string;

@@ -72,7 +72,6 @@ export interface Part {
   bomId: string | null;
   bom: { id: string; fatherCode: string; labelDescription: string } | null;
   product: { id: string; currentCardRevNo: number } | null;
-  nmiNo: string | null;
   specification: string | null;
   source: string | null;
   revisionNo: number;

@@ -39,6 +39,8 @@ function Detail({ bom }: { bom: BomDetail }) {
   const close = () => setDialog(null);
   const active = bom.status === "ACTIVE";
   const compRev = bom.componentRevision?.revisionNo ?? 0;
+  const newCard = `/bom/new-product?parent=${bom.id}`;
+  const canCreateCard = active && can("bom.product.manage") && can("bom.material.manage");
 
   return (
     <>
@@ -48,14 +50,14 @@ function Detail({ bom }: { bom: BomDetail }) {
         crumbs={[{ label: "Master Card", to: "/bom" }, { label: bom.fatherCode }]}
         actions={
           <>
-            {bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}`}>Open Master Card</LinkButton>}
+            {bom.finishedPart ? <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}`}>Open Master Card</LinkButton> : canCreateCard && <LinkButton variant="primary" to={newCard}>Create Master Card</LinkButton>}
             {can("bom.status") && (
               <Button onClick={() => setDialog({ kind: "status" })} variant={active ? "secondary" : "primary"}>
                 {active ? "Deactivate" : "Activate"}
               </Button>
             )}
             {(can("bom.edit") || can("bom.artwork.upload")) && (
-              <Button variant="primary" icon={<Pencil className="size-4" />} onClick={() => setDialog({ kind: "artwork" })}>
+              <Button icon={<Pencil className="size-4" />} onClick={() => setDialog({ kind: "artwork" })}>
                 Edit artwork
               </Button>
             )}
@@ -155,7 +157,7 @@ function Detail({ bom }: { bom: BomDetail }) {
           <Card>
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-sm">
-                <p className="font-medium">Finished-good part {bom.finishedPart.code}</p>
+                <p className="font-medium">Part code {bom.finishedPart.code}</p>
                 <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} Open it to edit, revise or release the card.</p>
               </div>
               <LinkButton variant="primary" to={`/bom/master-card/${bom.finishedPart.productId}`}>
@@ -166,10 +168,10 @@ function Detail({ bom }: { bom: BomDetail }) {
         ) : (
           <Card>
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-muted">No finished-good part uses this Parent Code yet. Create the part in Part Master with this Parent Code as its Artwork No.; its Master Card then appears here.</p>
-              {can("bom.material.manage") && (
-                <LinkButton variant="primary" to="/master-data/part-master?new=fg">
-                  New finished-good part
+              <p className="text-sm text-muted">This Parent Code has no Master Card yet. {active ? "Create it from here: the artwork and Component Codes above are used as they are." : "Activate the Parent Code first."}</p>
+              {canCreateCard && (
+                <LinkButton variant="primary" to={newCard}>
+                  Create Master Card
                 </LinkButton>
               )}
             </div>

@@ -279,7 +279,7 @@ model Material {
   partType         PartType            @default(RAW_MATERIAL) @map("part_type")
   /// Artwork No.: the Father Code of a finished-good part (one per part).
   bomId            String?             @unique @map("bom_id") @db.Char(36)
-  /// NMI No.: same number on the Part Master and its Master Card.
+  /// NMI No. from TBS. Hidden since 2026-12-22 (user decision): kept for saved numbers, not shown, searched or printed.
   nmiNo            String?             @unique @map("nmi_no") @db.VarChar(40)
   /// Free-text specification line as in TBS.
   specification    String?             @db.VarChar(1000)

@@ -220,8 +220,7 @@ function Hero({ p, card }: { p: ProductDetail; card: CardView | null }) {
   const facts: [string, ReactNode][] = [
     ["Customer", s.customerCode ?? p.customerName ?? "—"],
     ["Customer part code", s.customerPartCode ?? p.customerPartNo ?? "—"],
-    ["NMI No.", p.part.nmiNo ?? "—"],
-    ["Part code", <TextLink key="p" to={`/master-data/part-master/${p.part.id}`}>{p.productCode}</TextLink>],
+    ["Part code", p.productCode],
     ["Artwork No.", <TextLink key="f" to={`/bom/${p.fatherCode.id}`}>{p.fatherCode.fatherCode}</TextLink>],
     ["Unit", p.uom],
   ];

@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Loader2, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { PageHeader, SearchInput } from "@/components/common";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { ErrorState, LoadingState, PageHeader, SearchInput } from "@/components/common";
 import { Journey, NextJourney, type JourneyStep } from "@/components/journey";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
@@ -10,7 +10,7 @@ import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/master-data/api";
 import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
 import { categoriesFor, useMachineCategories, useRoutines } from "@/modules/planning/api";
-import { useUoms, type BomRow } from "./api";
+import { useBom, useUoms, type BomRow } from "./api";
 import { CustomerCodeOptions, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
@@ -18,10 +18,12 @@ import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
 import { WindingPicker } from "./winding";
 
 /**
- * Product onboarding, start to end – every record gets what it needs:
+ * New Master Card, start to end. The only way to make one: the finished-good part
+ * is made here too, never first in Part Master. `?parent=<Parent Code id>` starts
+ * with a Parent Code that has no Master Card yet. Every record gets what it needs:
  *   1 Artwork        new Parent Code (artwork + label description) or one without a part
  *   2 Component Codes      component materials and quantities (the BOM)
- *   3 Part           finished-good part: code, description, UOM, NMI No., source,
+ *   3 Part           finished-good part: code, description, UOM, source,
  *                    category / group, specification, cartons per pallet
  *   4 Customer       Master Card header + AFRF-CS (incl. printing direction)
  *   5 Label          label, print & finishing, delivery (roll) data
@@ -43,8 +45,11 @@ interface SonLine {
 interface Created {
   label: string;
   ref: string;
-  to: string;
+  /** Not set for the part: nobody needs to go to Part Master to finish the card. */
+  to?: string;
 }
+/** A Parent Code without a Master Card. */
+type ParentPick = Pick<BomRow, "id" | "fatherCode" | "labelDescription">;
 interface ProcRow {
   machineCategoryId: string;
   outputPerPress: string;
@@ -56,6 +61,33 @@ const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
 
 export function ProductOnboardingPage() {
+  const [params, setParams] = useSearchParams();
+  const [run, setRun] = useState(0);
+  const parentId = params.get("parent") ?? "";
+  const another = () => {
+    setRun((n) => n + 1);
+    setParams({}, { replace: true });
+  };
+  if (!parentId) return <NewMasterCard key={run} parent={null} onAnother={another} />;
+  // The wizard's own save refreshes this Parent Code: only the first load decides where to start.
+  return <ParentStart key={parentId} id={parentId} onAnother={another} />;
+}
+
+function ParentStart({ id: parentId, onAnother }: { id: string; onAnother: () => void }) {
+  const query = useBom(parentId);
+  const [start, setStart] = useState<{ parent: ParentPick; cardOf: string | null } | null>(null);
+  if (!start) {
+    if (query.isPending) return <LoadingState />;
+    if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+    const { id, fatherCode, labelDescription, finishedPart } = query.data;
+    setStart({ parent: { id, fatherCode, labelDescription }, cardOf: finishedPart?.productId ?? null });
+    return <LoadingState />;
+  }
+  if (start.cardOf) return <Navigate to={`/bom/master-card/${start.cardOf}`} replace />;
+  return <NewMasterCard parent={start.parent} onAnother={onAnother} />;
+}
+
+function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAnother: () => void }) {
   const { can } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -63,17 +95,17 @@ export function ProductOnboardingPage() {
   const routines = useRoutines();
   const cats = useMachineCategories();
   const partCats = usePartCategories("ACTIVE");
-  const [step, setStep] = useState<StepId>("artwork");
+  const [step, setStep] = useState<StepId>(parent ? "sons" : "artwork");
   // 1
-  const [artMode, setArtMode] = useState<"new" | "existing">("new");
+  const [artMode, setArtMode] = useState<"new" | "existing">(parent ? "existing" : "new");
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [labelDescription, setLabelDescription] = useState("");
-  const [existing, setExisting] = useState<BomRow | null>(null);
+  const [existing, setExisting] = useState<ParentPick | null>(parent);
   // 2
   const [sons, setSons] = useState<SonLine[]>([{ material: null, quantity: "", manualQpa: "" }]);
   const [existingQpa, setExistingQpa] = useState<Record<string, string>>({});
   // 3
-  const [part, setPart] = useState({ code: "", description: "", uom: "PCS", nmiNo: "", source: "Manufactured", categoryId: "", groupId: "", specification: "", cartonsPerPallet: "" });
+  const [part, setPart] = useState({ code: "", description: parent?.labelDescription ?? "", uom: "PCS", source: "Manufactured", categoryId: "", groupId: "", specification: "", cartonsPerPallet: "" });
   const partGroups = usePartGroups(part.categoryId ? { categoryId: part.categoryId } : {});
   // 4–6 (Master Card spec, keyed by spec field)
   const [spec, setSpec] = useState<Record<string, string>>({ shape: "Rounded rectangle", coreMm: "76", printMethod: "UV flexo" });
@@ -88,6 +120,8 @@ export function ProductOnboardingPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [productId, setProductId] = useState<string | null>(null);
+  /** Stopped before the part was made: what is saved already, to carry on from here. */
+  const [resume, setResume] = useState<ParentPick | null>(null);
 
   const existingDetail = useQuery({
     queryKey: ["boms", "detail", existing?.id],
@@ -137,7 +171,7 @@ export function ProductOnboardingPage() {
     [
       { id: "artwork", label: "Artwork", hint: "Parent Code" },
       { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
-      { id: "part", label: "Part", hint: "Part Master" },
+      { id: "part", label: "Part code", hint: "Code and unit" },
       { id: "customer", label: "Customer", hint: "Header & AFRF-CS" },
       { id: "label", label: "Label", hint: "Size, print, roll" },
       { id: "process", label: "Material & process", hint: "Die, QPA, routing" },
@@ -149,6 +183,9 @@ export function ProductOnboardingPage() {
   const create = async () => {
     setFailure(null);
     setProblems([]);
+    setResume(null);
+    let saved: ParentPick | null = null;
+    let partMade = false;
     const made: Created[] = [];
     const push = (c: Created) => {
       made.push(c);
@@ -161,12 +198,16 @@ export function ProductOnboardingPage() {
         const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription });
         bomId = b.id;
         push({ label: "Parent Code", ref: b.fatherCode, to: `/bom/${b.id}` });
-      }
+        saved = { id: b.id, fatherCode: b.fatherCode, labelDescription };
+      } else saved = existing;
       let newCodes: string[] = [];
       if (newSons.length) {
         setRunning("Adding the Component Codes…");
         const added = await api.post<{ sonCodes: string[] }>(`/boms/${bomId}/son-codes`, { lines: newSons.map((l) => ({ materialId: l.material!.id, ...(l.quantity ? { quantity: Number(l.quantity) } : {}) })), changeNote: "Product onboarding" });
         newCodes = added.sonCodes;
+        // Saved: if a later step stops, these are the Parent Code's own lines and aren't added twice.
+        setExistingQpa((m) => ({ ...m, ...Object.fromEntries(newSons.flatMap((l, i) => (l.manualQpa && newCodes[i] ? [[newCodes[i]!, l.manualQpa]] : []))) }));
+        setSons([{ material: null, quantity: "", manualQpa: "" }]);
       }
       const bomDetail = [
         ...existingSons.filter((s) => existingQpa[s.sonCode]).map((s) => ({ sonCode: s.sonCode, manualQpa: Number(existingQpa[s.sonCode]) })),
@@ -178,7 +219,6 @@ export function ProductOnboardingPage() {
         code: part.code,
         description: part.description,
         uom: part.uom,
-        ...(part.nmiNo.trim() ? { nmiNo: part.nmiNo.trim() } : {}),
         source: part.source,
         categoryId: part.categoryId || null,
         groupId: part.groupId || null,
@@ -195,7 +235,8 @@ export function ProductOnboardingPage() {
         cartonsPerPallet: num(part.cartonsPerPallet) ?? null,
         materialType: "Self-adhesive label",
       });
-      push({ label: "Finished-good part", ref: p.code, to: `/master-data/part-master/${p.id}` });
+      partMade = true;
+      push({ label: "Part code", ref: p.code });
       const pid = p.product!.id;
       setProductId(pid);
 
@@ -232,6 +273,8 @@ export function ProductOnboardingPage() {
       await Promise.all([qc.invalidateQueries({ queryKey: ["boms"] }), qc.invalidateQueries({ queryKey: ["products"] }), qc.invalidateQueries({ queryKey: ["materials"] })]);
       setStep("done");
     } catch (e) {
+      if (saved && !partMade) setResume(saved);
+      await qc.invalidateQueries({ queryKey: ["boms"] });
       setFailure(e instanceof ApiError ? (e.issues[0] ? `${e.issues[0].message} (${e.issues[0].path})` : e.message) : String(e));
       setStep("done");
     } finally {
@@ -265,6 +308,16 @@ export function ProductOnboardingPage() {
     </fieldset>
   );
 
+  /** Back into the form with everything typed; what was saved is used, not made again. */
+  const carryOn = (parentCode: ParentPick) => {
+    setArtMode("existing");
+    setExisting(parentCode);
+    setFailure(null);
+    setResume(null);
+    setCreated([]);
+    setStep("part");
+  };
+
   return (
     <>
       <PageHeader title="New Master Card" description="Set up a new label in 7 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
@@ -278,7 +331,7 @@ export function ProductOnboardingPage() {
             {(
               [
                 ["new", "New artwork", "Upload the artwork; a new Parent Code is created"],
-                ["existing", "Existing Parent Code", "A Parent Code that no finished-good part uses yet"],
+                ["existing", "Existing Parent Code", "A Parent Code that has no Master Card yet"],
               ] as const
             ).map(([id, label, hint]) => (
               <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-edge bg-primary-soft" : "border-line"}`}>
@@ -345,10 +398,10 @@ export function ProductOnboardingPage() {
       )}
 
       {step === "part" && (
-        <Card title="3. Finished-good part (Part Master)">
+        <Card title="3. Part code of the finished label">
+          <p className="mb-3 text-sm text-muted">The code orders use for this label. It is added to Part Master for you when you create the Master Card.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Part code" required error={errors.code}>{(p) => <Input {...p} value={part.code} onChange={(e) => setPart((x) => ({ ...x, code: e.target.value }))} autoFocus />}</Field>
-            <Field label="NMI No." hint="Same number on the Part Master and the Master Card.">{(p) => <Input {...p} value={part.nmiNo} onChange={(e) => setPart((x) => ({ ...x, nmiNo: e.target.value }))} />}</Field>
             <Field label="Part description" required className="sm:col-span-2" error={errors.description}>
               {(p) => <Input {...p} value={part.description} onChange={(e) => setPart((x) => ({ ...x, description: e.target.value }))} placeholder={labelDescription || existing?.labelDescription} />}
             </Field>
@@ -493,7 +546,6 @@ export function ProductOnboardingPage() {
             <dt className="text-muted">Part</dt>
             <dd>
               {part.code.toUpperCase()} · {part.description} · {part.uom}
-              {part.nmiNo && ` · NMI ${part.nmiNo}`}
               {part.categoryId && ` · ${partCats.data?.find((c) => c.id === part.categoryId)?.name}`}
             </dd>
             <dt className="text-muted">Customer</dt>
@@ -513,7 +565,7 @@ export function ProductOnboardingPage() {
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
           </div>
-          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Parent Code, Component Codes, part and Master Card).</p>}
+          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Parent Code, Component Codes, part code and Master Card).</p>}
           {running && (
             <p className="mt-4 flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> {running}
@@ -524,10 +576,10 @@ export function ProductOnboardingPage() {
 
       {step === "done" && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <Card title={failure ? "Stopped part-way" : "Product set up"}>
+          <Card title={failure ? "Stopped part-way" : "Master Card created"}>
             {failure && (
               <p className="mb-3 flex gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {failure}. Everything listed below was created; continue from there.
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {failure}. {created.length ? "What is listed below is saved." : "Nothing new was saved."}{!productId && " Correct it and carry on; what you typed is kept."}
               </p>
             )}
             <ul className="space-y-2 text-sm">
@@ -535,9 +587,13 @@ export function ProductOnboardingPage() {
                 <li key={c.label} className="flex items-center gap-2">
                   <CheckCircle2 className="size-4 text-success" />
                   <span className="text-muted">{c.label}</span>
-                  <Link to={c.to} className="font-medium text-primary hover:underline">
-                    {c.ref}
-                  </Link>
+                  {c.to ? (
+                    <Link to={c.to} className="font-medium text-primary hover:underline">
+                      {c.ref}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{c.ref}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -554,21 +610,25 @@ export function ProductOnboardingPage() {
               !failure && release && <Badge tone="success" className="mt-3">Master Card released – ready for production orders</Badge>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
+              {failure && !productId && (
+                <Button variant="primary" onClick={() => (resume ? carryOn(resume) : (setFailure(null), setStep("review")))}>
+                  Correct and carry on
+                </Button>
+              )}
               {productId && (
                 <Button variant="primary" onClick={() => navigate(`/bom/master-card/${productId}`)}>
                   Open the Master Card
                 </Button>
               )}
-              <Button onClick={() => window.location.reload()}>Set up another</Button>
+              <Button onClick={onAnother}>New Master Card</Button>
             </div>
           </Card>
-          <NextJourney
+          {productId && <NextJourney
             items={[
               { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Component Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
-              { label: "Part data", detail: "Shipping and UOM conversion in Part Master." },
               { label: "Create a Production Job Order", detail: "Order quantity, Job Orders and MRS in one journey.", action: <Link to="/planning/production-job-order/new" className="text-xs text-primary hover:underline">New PJO</Link> },
             ]}
-          />
+          />}
         </div>
       )}
 
@@ -583,7 +643,7 @@ export function ProductOnboardingPage() {
           <div className="flex-1" />
           {step === "review" ? (
             <Button variant="primary" loading={!!running} disabled={!canCreate} onClick={() => void create()}>
-              Create product
+              Create Master Card
             </Button>
           ) : (
             <Button variant="primary" onClick={() => go(ORDER[index + 1]!)}>
@@ -596,8 +656,8 @@ export function ProductOnboardingPage() {
   );
 }
 
-/** Active Parent Codes that no finished-good part uses yet. */
-function FatherCodeChooser({ value, onChange, error }: { value: BomRow | null; onChange: (b: BomRow) => void; error?: string }) {
+/** Active Parent Codes without a Master Card. */
+function FatherCodeChooser({ value, onChange, error }: { value: ParentPick | null; onChange: (b: ParentPick) => void; error?: string }) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["boms", "no-part", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", product: "without", pageSize: 20 })}`) });
   return (

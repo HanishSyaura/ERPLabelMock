@@ -2,7 +2,7 @@ import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams as useRouteParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams as useRouteParams, useSearchParams } from "react-router";
 import { ConfirmDialog, DataTable, ErrorState, LoadingState, PageHeader, SearchInput, Tabs, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
@@ -14,7 +14,7 @@ import { useToast } from "@/stores/toast";
 import { useUoms } from "@/modules/bom/api";
 import { NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./reference-pickers";
 import { ArtworkDropzone, ArtworkPreview, ArtworkThumb, type UploadResult } from "@/modules/bom/artwork";
-import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, specSummary, useMasterMutation, usePart, useParts, usePartCategories, usePartGroups, type Part, type PartCategory, type PartDetail, type PartGroup, type PartKind, type PartType, type RecordStatus, type SpecKey } from "./api";
+import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, specSummary, useMasterMutation, usePart, useParts, usePartCategories, usePartGroups, type Part, type PartCategory, type PartDetail, type PartGroup, type PartKind, type RecordStatus, type SpecKey } from "./api";
 
 const MANAGE = "bom.material.manage";
 
@@ -319,7 +319,6 @@ export function PartMasterPage() {
   const categories = usePartCategories();
   const groups = usePartGroups(categoryId ? { categoryId } : {});
   const list = useParts({ page, q, status, partType, categoryId, groupId });
-  const [creating, setCreating] = useState(params.get("new") === "fg" ? "FINISHED_GOOD" : params.get("new") ? "RAW_MATERIAL" : null);
   const [toggling, setToggling] = useState<Part | null>(null);
   const columns: Column<Part>[] = [
     {
@@ -356,16 +355,18 @@ export function PartMasterPage() {
           <span className="text-xs text-muted">Not classified</span>
         ),
     },
-    { key: "nmi", header: "NMI No.", hideOnMobile: true, cell: (m) => m.nmiNo ?? "—" },
     { key: "rev", header: "Rev", hideOnMobile: true, cell: (m) => <span className="tabular-nums">{m.revisionNo}</span> },
     { key: "status", header: "Status", cell: (m) => (m.obsolete ? <Badge tone="neutral">Obsolete</Badge> : <StatusBadge kind="record" value={m.status} />) },
     ...toggleColumn<Part>(manage, setToggling, (m) => m.status),
   ];
+  // Old links: a finished label starts from its Master Card, any other part from its own journey.
+  const wanted = params.get("new");
+  if (wanted) return <Navigate to={wanted === "fg" ? "/bom/new-product" : "/master-data/part-master/new"} replace />;
   return (
     <>
       <PageHeader
         title="Part Master"
-        description="Every item code: raw materials, packaging and finished labels."
+        description="Every item code: raw materials, packaging and finished labels. A finished label is added by its Master Card."
         crumbs={[{ label: "Master Data" }, { label: "Part Master" }]}
       />
       <DataTable
@@ -382,7 +383,7 @@ export function PartMasterPage() {
         onRowClick={(m) => navigate(`/master-data/part-master/${m.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, NMI, Parent Code, supplier" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, Parent Code, supplier" />
             <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Part type">
               <option value="">All types</option>
               {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
@@ -424,15 +425,6 @@ export function PartMasterPage() {
         }
         empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || categoryId || partType ? "No parts match." : "No parts yet."}</p>}
       />
-      {creating && (
-        <PartDialog
-          part={null}
-          defaultType={creating as PartType}
-          categories={categories.data ?? []}
-          onClose={() => setCreating(null)}
-          onCreated={(id) => navigate(`/master-data/part-master/${id}`)}
-        />
-      )}
       {toggling && (
         <StatusToggle
           what="part"
@@ -447,13 +439,13 @@ export function PartMasterPage() {
   );
 }
 
-type PartForm = Record<"code" | "description" | "uom" | "partType" | "bomId" | "nmiNo" | "specification" | "source" | "categoryId" | "groupId" | "supplierName" | "supplierPartNo" | "remarks" | SpecKey, string>;
+type PartForm = Record<"code" | "description" | "uom" | "partType" | "bomId" | "specification" | "source" | "categoryId" | "groupId" | "supplierName" | "supplierPartNo" | "remarks" | SpecKey, string>;
 const SPEC_KEYS: SpecKey[] = ["stockForm", "widthMm", "lengthM", "thicknessMicron", "gsm", "faceFinish", "adhesive", "liner", "coreIdMm", "colour", "system", "shelfLifeDays", "certifications"];
 const NUMERIC: SpecKey[] = ["widthMm", "lengthM", "thicknessMicron", "gsm", "coreIdMm", "shelfLifeDays"];
 const SOURCES = ["Purchased", "Manufactured", "Customer supplied", "Local", "Import"];
 
-/** General + technical specification of a part (create, and the General tab's Edit). */
-function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, onCreated }: { part: Part | null; defaultType?: PartType; categories: PartCategory[]; onClose: () => void; onCreated?: (id: string) => void }) {
+/** Edit the general and technical specification of a part (new parts: `NewPartJourney`, finished labels: New Master Card). */
+function PartDialog({ part, categories, onClose }: { part: Part; categories: PartCategory[]; onClose: () => void }) {
   const toast = useToast();
   const navigate = useNavigate();
   const { can } = useAuth();
@@ -461,21 +453,20 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
   const { field, handle } = useFormError();
   const [form, setForm] = useState<PartForm>(() => {
     const f = {
-      code: part?.code ?? "",
-      description: part?.description ?? "",
-      uom: part?.uom ?? (defaultType === "FINISHED_GOOD" ? "PCS" : ""),
-      partType: part?.partType ?? defaultType,
-      bomId: part?.bomId ?? "",
-      nmiNo: part?.nmiNo ?? "",
-      specification: part?.specification ?? "",
-      source: part?.source ?? (defaultType === "FINISHED_GOOD" ? "Manufactured" : ""),
-      categoryId: part?.categoryId ?? "",
-      groupId: part?.groupId ?? "",
-      supplierName: part?.supplierName ?? "",
-      supplierPartNo: part?.supplierPartNo ?? "",
-      remarks: part?.remarks ?? "",
+      code: part.code,
+      description: part.description,
+      uom: part.uom,
+      partType: part.partType,
+      bomId: part.bomId ?? "",
+      specification: part.specification ?? "",
+      source: part.source ?? "",
+      categoryId: part.categoryId ?? "",
+      groupId: part.groupId ?? "",
+      supplierName: part.supplierName ?? "",
+      supplierPartNo: part.supplierPartNo ?? "",
+      remarks: part.remarks ?? "",
     } as PartForm;
-    for (const k of SPEC_KEYS) f[k] = part?.[k] == null ? "" : String(part[k]);
+    for (const k of SPEC_KEYS) f[k] = part[k] == null ? "" : String(part[k]);
     return f;
   });
   const fg = form.partType === "FINISHED_GOOD";
@@ -483,7 +474,7 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
   const fathers = useQuery({
     queryKey: ["products", "available-father-codes", artSearch],
     queryFn: () => api.get<{ id: string; fatherCode: string; labelDescription: string }[]>(`/products/available-father-codes${qs({ q: artSearch })}`),
-    enabled: fg && !part?.product,
+    enabled: fg && !part.product,
   });
   const groups = usePartGroups(form.categoryId ? { categoryId: form.categoryId } : {});
   const kind = categories.find((c) => c.id === form.categoryId)?.kind ?? null;
@@ -494,7 +485,6 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
       description: form.description,
       uom: form.uom,
       partType: form.partType,
-      nmiNo: form.nmiNo,
       specification: form.specification,
       source: form.source,
       categoryId: form.categoryId || null,
@@ -503,25 +493,24 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
       supplierPartNo: form.supplierPartNo,
       remarks: form.remarks,
     };
-    if (fg && !part?.product) payload.bomId = form.bomId || null;
+    if (fg && !part.product) payload.bomId = form.bomId || null;
     // Only the fields this kind shows are sent; values saved earlier for other fields are kept.
     for (const k of SPEC_KEYS) if (shown.has(k)) payload[k] = k === "stockForm" ? form[k] || null : form[k];
-    return part ? api.patch<Part>(`/materials/${part.id}`, payload) : api.post<Part>("/materials", { ...payload, code: form.code });
+    return api.patch<Part>(`/materials/${part.id}`, payload);
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(undefined, {
       onSuccess: async (r) => {
         onClose();
-        if (!part?.product && r.product) {
+        if (!part.product && r.product) {
           // A finished good that just got its Artwork No.: carry on with its Master Card.
           if (can("bom.product.manage")) await api.post(`/products/${r.product.id}/cards`).catch(() => undefined);
           toast.success(`${r.code} saved. Continue with its Master Card.`);
           navigate(`/bom/master-card/${r.product.id}`);
           return;
         }
-        toast.success(part ? `${part.code} saved.` : `Part ${r.code} added.`);
-        if (!part) onCreated?.(r.id);
+        toast.success(`${part.code} saved.`);
       },
       onError: handle,
     });
@@ -531,25 +520,25 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
       open
       onClose={onClose}
       size="lg"
-      title={part ? `Edit ${part.code}` : fg ? "New finished-good part" : "New part"}
-      description={part ? "Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with." : fg ? "A finished label. Its Artwork No. (Parent Code) gets the Master Card." : "Choose the category first: it decides which specification fields apply."}
+      title={`Edit ${part.code}`}
+      description="Changes to the description, specification, unit or technical data raise the part revision. BOM revisions keep the description they were saved with."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="part-form" loading={save.isPending}>
-            {part ? "Save" : "Add part"}
+            Save
           </Button>
         </>
       }
     >
       <form id="part-form" onSubmit={submit} className="space-y-5" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Part code" required error={field("code")} hint={part ? "Codes can't be changed." : undefined}>
-            {(p) => <Input {...p} value={form.code} disabled={!!part} onChange={set("code")} autoFocus={!part} />}
+          <Field label="Part code" required error={field("code")} hint="Codes can't be changed.">
+            {(p) => <Input {...p} value={form.code} disabled />}
           </Field>
-          <Field label="Part type" required error={field("partType")} hint={part?.product ? "Has a Master Card: stays a finished good." : undefined}>
+          <Field label="Part type" required error={field("partType")} hint={part.product ? "Has a Master Card: stays a finished good." : undefined}>
             {(p) => (
-              <Select {...p} value={form.partType} disabled={!!part?.product} onChange={(e) => setForm((f) => ({ ...f, partType: e.target.value, bomId: e.target.value === "FINISHED_GOOD" ? f.bomId : "" }))}>
+              <Select {...p} value={form.partType} disabled={!!part.product} onChange={(e) => setForm((f) => ({ ...f, partType: e.target.value, bomId: e.target.value === "FINISHED_GOOD" ? f.bomId : "" }))}>
                 {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
                   <option key={k} value={k}>
                     {l}
@@ -560,16 +549,16 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
           </Field>
           <Field label="Part description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
           {fg && (
-            <Field label="Artwork No. (Parent Code)" error={field("bomId")} className="sm:col-span-2" hint={part?.product ? "Fixed once the Master Card exists." : "Parent Codes not yet used by another finished-good part. You can add it later."}>
+            <Field label="Artwork No. (Parent Code)" error={field("bomId")} className="sm:col-span-2" hint={part.product ? "Fixed once the Master Card exists." : "Parent Codes not yet used by another finished-good part. You can add it later."}>
               {(p) =>
-                part?.product ? (
+                part.product ? (
                   <Input {...p} value={part.bom ? `${part.bom.fatherCode} – ${part.bom.labelDescription}` : "—"} disabled />
                 ) : (
                   <div className="space-y-2">
                     <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
                     <Select {...p} value={form.bomId} onChange={set("bomId")}>
                       <option value="">Not linked yet</option>
-                      {part?.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
+                      {part.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
                       {fathers.data?.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.fatherCode} – {b.labelDescription}
@@ -593,7 +582,6 @@ function PartDialog({ part, defaultType = "RAW_MATERIAL", categories, onClose, o
               </Select>
             )}
           </Field>
-          <Field label="NMI No." error={field("nmiNo")} hint="Same number as on the Master Card.">{(p) => <Input {...p} value={form.nmiNo} onChange={set("nmiNo")} />}</Field>
           <Field label="Source" error={field("source")}>
             {(p) => (
               <>
@@ -724,7 +712,7 @@ export function PartDetailPage() {
           <>
             {p.product && (
               <Link to={`/bom/master-card/${p.product.id}`}>
-                <Button>Master Card</Button>
+                <Button>Open Master Card</Button>
               </Link>
             )}
             {manage && (
@@ -779,7 +767,6 @@ export function PartDetailPage() {
             <Row label="Part code">{p.code}</Row>
             <Row label="Artwork No.">{p.bom ? <Link to={`/bom/${p.bom.id}`} className="text-primary hover:underline">{p.bom.fatherCode}</Link> : "—"}</Row>
             <Row label="Part description">{p.description}</Row>
-            <Row label="NMI No.">{p.nmiNo}</Row>
             <Row label="Part category">{p.category?.name}</Row>
             <Row label="Part group">{p.group?.name}</Row>
             <Row label="Part UOM">{p.uom}</Row>

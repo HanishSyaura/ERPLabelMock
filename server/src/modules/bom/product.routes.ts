@@ -63,7 +63,6 @@ export function productRoutes(deps: Deps) {
               { customerName: { contains: f.q } },
               { customerPartNo: { contains: f.q } },
               { bom: { fatherCode: { contains: f.q } } },
-              { part: { nmiNo: { contains: f.q } } },
             ],
           }
         : {}),
@@ -78,7 +77,7 @@ export function productRoutes(deps: Deps) {
         include: {
           bom: { select: { fatherCode: true, labelDescription: true, currentArtworkRevNo: true, artworkRevisions: { orderBy: { revisionNo: "desc" }, take: 1, select: { file: true } } } },
           cards: { where: { status: { in: ["DRAFT", "SAMPLE", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
-          part: { select: { id: true, nmiNo: true } },
+          part: { select: { id: true } },
         },
       }),
     ]);
@@ -94,7 +93,6 @@ export function productRoutes(deps: Deps) {
           status: p.status,
           bomId: p.bomId,
           partId: p.part.id,
-          nmiNo: p.part.nmiNo,
           fatherCode: p.bom.fatherCode,
           labelDescription: p.bom.labelDescription,
           releasedAt: p.cards.find((c) => c.status === "RELEASED")?.releasedAt ?? null,

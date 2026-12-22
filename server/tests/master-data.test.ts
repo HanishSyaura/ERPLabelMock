@@ -147,6 +147,9 @@ describe("Part Master TBS sections", () => {
     const r1 = (await admin.patch(`/materials/${p.id}`, { specification: "PP white gloss 80 µm" }).expect(200)).body.data;
     expect(r1.revisionNo).toBe(1);
     expect(r1.revisedAt).toBeTruthy();
+    // NMI No. is hidden (2026-12-22): edits that don't send it keep the saved number, and search doesn't match it.
+    expect(r1.nmiNo).toBe("NMI-1");
+    expect((await admin.get("/materials?q=NMI-1").expect(200)).body.data).toEqual([]);
 
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: 330 }, { uom: "M2", factor: 1 }] }).expect(422);
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: "330.5" }] }).expect(200);
