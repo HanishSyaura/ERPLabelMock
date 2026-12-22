@@ -39,6 +39,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (username: string, password: string) => {
+      // The browser may still hold a valid session this page doesn't know about
+      // (signed in from another tab, or another port on this computer). The server
+      // then wants that session's token, so pick it up before signing in.
+      try {
+        setCsrfToken((await api.get<SessionInfo>("/auth/me")).csrfToken);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) throw e;
+        setCsrfToken(null);
+      }
       const s = await api.post<SessionInfo>("/auth/login", { username, password });
       setCsrfToken(s.csrfToken);
       dropOtherQueries();

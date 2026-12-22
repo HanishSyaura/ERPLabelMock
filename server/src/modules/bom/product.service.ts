@@ -3,8 +3,6 @@ import type { MasterCardRevision, Prisma, Product } from "../../generated/prisma
 import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, isQtyInput, q } from "../../lib/qty";
-import { uomCode } from "./uom";
-import { checkUoms } from "../masterdata/references.routes";
 import { recordAudit } from "../audit/audit.service";
 import { screenPreview } from "../masterdata/colour";
 import { approvalProblems, approvalStates } from "./approval.service";
@@ -33,6 +31,8 @@ const int = z.number().int().positive().max(10_000_000);
 const str = (max: number) => z.string().trim().max(max);
 const mins = z.number().min(0).max(100_000);
 const speed = z.number().min(0).max(1_000_000);
+/** A rate such as m/min, so not a code of the Unit of Measure master. */
+const speedUom = str(20);
 
 /** Winding positions 1–8 (industry winding chart). */
 export const WINDINGS = ["1", "2", "3", "4", "5", "6", "7", "8"] as const;
@@ -102,7 +102,7 @@ export const specSchema = z
           defaultMachineId: z.uuid().nullable().optional(),
           setupMins: mins.nullable().optional(),
           speed: speed.nullable().optional(),
-          speedUom: uomCode.nullable().optional(),
+          speedUom: speedUom.nullable().optional(),
           outputPerPress: z.number().min(0).max(10_000_000).nullable().optional(),
           noOfPrint: z.number().int().min(0).max(100).nullable().optional(),
           /** Waste allowance: metres of full web to set up, and % of the net quantity while running. */
@@ -117,7 +117,7 @@ export const specSchema = z
     printSetupMins: mins,
     printOutputPerPress: z.number().min(0).max(10_000_000),
     printSpeed: speed,
-    printSpeedUom: uomCode,
+    printSpeedUom: speedUom,
     /** Colours to print, in order. A draft follows its standards; release freezes their revision. */
     colourSpec: z
       .array(
@@ -154,7 +154,13 @@ const pick = <T extends object>(o: T, keys: readonly (keyof T)[]) => Object.from
 
 /** What a new draft takes over from an earlier revision. */
 export function formatSpec(spec: CardSpec): CardSpec {
+  // Cards before 2026-12-08 kept the printing figures on each machine row; the block has one set.
+  const old = (spec.printingMachines?.[0] ?? {}) as { noOfPrint?: number; setupMins?: number; outputPerPress?: number; speed?: number };
   return cleanSpec({
+    printNoOfPrint: old.noOfPrint,
+    printSetupMins: old.setupMins,
+    printOutputPerPress: old.outputPerPress,
+    printSpeed: old.speed,
     sampleCount: DEFAULT_SAMPLE_COUNT,
     ...pick(spec, [...FORMAT_KEYS, ...PACKING_KEYS]),
     bomDetail: (spec.bomDetail ?? []).filter((b) => b.manualQpa != null).map((b) => ({ sonCode: b.sonCode, manualQpa: b.manualQpa })),
@@ -182,7 +188,7 @@ function cleanSpec(spec: CardSpec): CardSpec {
   return Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== "" && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))) as CardSpec;
 }
 
-/** The die, categories, machines and units named in the spec must be in use; a step's category and machine must be able to do its process. */
+/** The die, categories and machines named in the spec must be in use; a step's category and machine must be able to do its process. */
 async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   const issues: { path: string; message: string }[] = [];
   if (spec.dieCutId) {
@@ -227,7 +233,6 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
     checkMachine(x.machineId, x.machineCategoryId, `spec.printingMachines.${i}.machineId`, undefined);
   });
   if (issues.length) throw errors.validation(issues);
-  await checkUoms(tx, [...rows.map((x, i) => ({ path: `spec.processDetail.${i}.speedUom`, uom: x.speedUom })), { path: "spec.printSpeedUom", uom: spec.printSpeedUom }]);
 }
 
 const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
