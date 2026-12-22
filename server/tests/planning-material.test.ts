@@ -49,7 +49,7 @@ async function setup(): Promise<World> {
   const ink = (await admin.post("/materials", { code: "INK-CYAN", description: "UV ink cyan", uom: "KG" }).expect(201)).body.data.id;
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#0a0" } }).png().toBuffer();
   const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  const bomId = (await admin.post("/boms", { fileId: file, labelDescription: "Mango juice front" }).expect(201)).body.data.id;
+  const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Mango juice front" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: face, quantity: 12 }, { materialId: ink, quantity: 0.5 }] }).expect(201);
   const comps = (await admin.get(`/boms/${bomId}`).expect(200)).body.data.components;
 

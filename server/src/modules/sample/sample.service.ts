@@ -6,6 +6,7 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import type { CardSpec } from "../bom/product.service";
+import { activeCustomer } from "../bom/art-no";
 import { createFatherCode } from "../bom/bom.service";
 import { createDraft, createProduct, freezeForSample, updateDraft } from "../bom/product.service";
 import { createSamplePjo, createWorkOrder, releaseWorkOrder, type Actor } from "../planning/orders.service";
@@ -402,7 +403,7 @@ export async function addFile(tx: Tx, a: Actor, requestId: string, input: FileIn
 export interface SetupInput {
   fileId: string;
   labelDescription: string;
-  partCode: string;
+  customerCode: string | null;
 }
 
 /**
@@ -415,18 +416,19 @@ export async function setupLabel(tx: Tx, a: Actor, requestId: string, input: Set
   const r = await lockRequest(tx, requestId);
   if (r.status !== "REQUESTED" && r.status !== "ACCEPTED") throw errors.rule("REQUEST_CLOSED", `${r.requestNo} is ${r.status.toLowerCase()}.`);
   if (r.productId) throw errors.rule("REQUEST_HAS_LABEL", `${r.requestNo} already has its label.`);
-  const code = input.partCode.trim().toUpperCase();
-  if (await tx.material.findUnique({ where: { code } })) throw errors.validation([{ path: "partCode", message: "This part code already exists" }]);
+  const customer = input.customerCode ? await activeCustomer(tx, input.customerCode) : await customerOf(tx, r.customerName);
+  if (!customer) throw errors.validation([{ path: "customerCode", message: "Choose the customer: the Art No starts with the customer code" }]);
   const description = input.labelDescription.trim();
-  const bom = await createFatherCode(tx, a, { fileId: input.fileId, labelDescription: description, changeNote: `Sample ${r.requestNo}` }, now);
+  const bom = await createFatherCode(tx, a, { fileId: input.fileId, labelDescription: description, customerCode: customer.code, changeNote: `Sample ${r.requestNo}` }, now);
+  // Part Code = Art No.
+  const code = bom.fatherCode;
   const part = await tx.material.create({ data: { code, description, uom: r.uom, partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured", createdById: a.user.id, updatedById: a.user.id } });
   await recordAudit(tx, a.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: part.id, recordRef: code, next: { code, description, uom: r.uom, partType: "FINISHED_GOOD", fatherCode: bom.fatherCode, fromSample: r.requestNo } });
   const product = await createProduct(tx, a, { productCode: code, name: description, uom: r.uom, bomId: bom.id, partId: part.id });
   const card = await createDraft(tx, a, product.id);
-  const customer = await customerOf(tx, r.customerName);
-  if (customer) await updateDraft(tx, a, product.id, card.id, { spec: { customerCode: customer.code } as CardSpec, changeNote: `From sample request ${r.requestNo}` });
+  await updateDraft(tx, a, product.id, card.id, { spec: { customerCode: customer.code } as CardSpec, changeNote: `From sample request ${r.requestNo}` });
   await tx.sampleRequest.update({ where: { id: r.id }, data: { productId: product.id, updatedById: a.user.id } });
-  await audit(tx, a, r, "SAMPLE_LABEL_SET_UP", { next: { partCode: code, fatherCode: bom.fatherCode, cardRevision: card.revisionNo, customerCode: customer?.code ?? null } });
+  await audit(tx, a, r, "SAMPLE_LABEL_SET_UP", { next: { partCode: code, fatherCode: bom.fatherCode, cardRevision: card.revisionNo, customerCode: customer.code } });
   return { productId: product.id, partCode: code, fatherCode: bom.fatherCode, cardId: card.id };
 }
 

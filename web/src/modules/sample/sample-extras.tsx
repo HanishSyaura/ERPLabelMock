@@ -1,3 +1,5 @@
+import { useCustomers } from "@/modules/master-data/reference-api";
+import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -140,25 +142,27 @@ export function AddFileDialog({ requestId, roundId, onClose }: { requestId: stri
 }
 
 /** New product: our artwork → Parent Code → finished-good part → first Master Card draft, linked to the request. */
-export function SetupLabelDialog({ requestId, description, onClose }: { requestId: string; description: string; onClose: () => void }) {
+export function SetupLabelDialog({ requestId, description, customerName, onClose }: { requestId: string; description: string; customerName: string | null; onClose: () => void }) {
   const [file, setFile] = useState<FileInfo | null>(null);
-  const [form, setForm] = useState({ labelDescription: description, partCode: "" });
+  const [form, setForm] = useState({ labelDescription: description, customerCode: "" });
+  const customers = useCustomers({ status: "ACTIVE" });
+  const customerCode = form.customerCode || (customers.data?.find((c) => c.name === customerName || c.code === customerName)?.code ?? "");
   return (
     <FormDialog<{ partCode: string; fatherCode: string }>
       title="Set up the label"
-      description="Makes the Parent Code from the artwork we will print, the finished-good part with it as Artwork No., and its first Master Card draft (customer code filled in when the customer is in the Customer Master). Complete the draft before the sample is made."
+      description="Makes the Parent Code from the artwork we will print, the finished-good part with the same code, and its first Master Card draft. Complete the draft before the sample is made."
       size="lg"
       confirmLabel="Set up label"
-      done={(x) => `${x.partCode} set up with Parent Code ${x.fatherCode}.`}
+      done={(x) => `${x.partCode} set up.`}
       refresh={REFRESH}
       onClose={onClose}
-      onSave={() => api.post(`/samples/${requestId}/setup-label`, { ...form, fileId: file?.id ?? "" })}
+      onSave={() => api.post(`/samples/${requestId}/setup-label`, { ...form, customerCode, fileId: file?.id ?? "" })}
     >
       {(field) => (
         <>
           <UploadPick label="Artwork we will print" required value={file} onChange={setFile} error={field("fileId")} hint="Our redrawn artwork, not the customer's draft (keep that as a file of the request)." />
-          <Field label="Part code" required error={field("partCode")} hint="Finished-good part in the Part Master">
-            {(p) => <Input {...p} value={form.partCode} onChange={(e) => setForm((f) => ({ ...f, partCode: e.target.value }))} />}
+          <Field label="Customer" required error={field("customerCode")} hint="The Art No and Part Code are its code with the next running number.">
+            {(p) => <CustomerSelect {...p} value={customerCode} onChange={(v) => setForm((f) => ({ ...f, customerCode: v }))} />}
           </Field>
           <Field label="Label description" required error={field("labelDescription")} className="sm:col-span-2">
             {(p) => <Input {...p} value={form.labelDescription} onChange={(e) => setForm((f) => ({ ...f, labelDescription: e.target.value }))} />}

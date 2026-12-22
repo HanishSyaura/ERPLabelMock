@@ -20,7 +20,7 @@ async function upload(api: Api, name: string, bytes: Buffer) {
 
 async function createFather(api: Api, description = "Mango Juice 500ml Front Label", name = "mango.png", color = "#f80") {
   const up = await upload(api, name, await png(color));
-  const res = await api.post("/boms", { fileId: up.file.id, labelDescription: description }).expect(201);
+  const res = await api.post("/boms", { customerCode: "A012", fileId: up.file.id, labelDescription: description }).expect(201);
   return res.body.data as { id: string; fatherCode: string };
 }
 
@@ -83,10 +83,10 @@ describe("artwork upload", () => {
 describe("Parent Code and artwork revisions", () => {
   it("creates a Parent Code at artwork revision 1 with a generated code and audit", async () => {
     const bom = await createFather(admin);
-    expect(bom.fatherCode).toBe("BOM-000001");
+    expect(bom.fatherCode).toBe("A012-00001");
     const detail = await admin.get(`/boms/${bom.id}`).expect(200);
     expect(detail.body.data).toMatchObject({
-      fatherCode: "BOM-000001",
+      fatherCode: "A012-00001",
       status: "ACTIVE",
       labelDescription: "Mango Juice 500ml Front Label",
       artwork: { revisionNo: 1, changeType: "CREATED" },
@@ -99,15 +99,15 @@ describe("Parent Code and artwork revisions", () => {
 
   it("an upload can be used by one revision only", async () => {
     const up = await upload(admin, "a.png", await png("#123"));
-    await admin.post("/boms", { fileId: up.file.id, labelDescription: "A" }).expect(201);
-    const again = await admin.post("/boms", { fileId: up.file.id, labelDescription: "B" });
+    await admin.post("/boms", { customerCode: "A012", fileId: up.file.id, labelDescription: "A" }).expect(201);
+    const again = await admin.post("/boms", { customerCode: "A012", fileId: up.file.id, labelDescription: "B" });
     expect(again.status).toBe(422);
   });
 
   it("warns about duplicate checksum, file name and description without blocking", async () => {
     const bytes = await png("#abc");
     const first = await upload(admin, "same.png", bytes);
-    await admin.post("/boms", { fileId: first.file.id, labelDescription: "Chilli Sauce 340g" }).expect(201);
+    await admin.post("/boms", { customerCode: "A012", fileId: first.file.id, labelDescription: "Chilli Sauce 340g" }).expect(201);
 
     const sameContent = await upload(admin, "other-name.png", bytes);
     expect(sameContent.warnings.map((w) => w.type)).toEqual(["FILE_HASH"]);
@@ -115,9 +115,9 @@ describe("Parent Code and artwork revisions", () => {
     expect(sameName.warnings.map((w) => w.type)).toEqual(["FILE_NAME"]);
 
     const desc = await admin.post("/boms/duplicate-check", { labelDescription: "  chilli   SAUCE 340g " }).expect(200);
-    expect(desc.body.data[0]).toMatchObject({ type: "DESCRIPTION", matches: [{ fatherCode: "BOM-000001" }] });
+    expect(desc.body.data[0]).toMatchObject({ type: "DESCRIPTION", matches: [{ fatherCode: "A012-00001" }] });
     // Still allowed
-    await admin.post("/boms", { fileId: sameContent.file.id, labelDescription: "Chilli Sauce 340g" }).expect(201);
+    await admin.post("/boms", { customerCode: "A012", fileId: sameContent.file.id, labelDescription: "Chilli Sauce 340g" }).expect(201);
   });
 
   it("creates artwork revisions only for meaningful changes", async () => {
@@ -194,7 +194,7 @@ describe("Parent Code and artwork revisions", () => {
     await admin.post(`/boms/${a.id}/son-codes`, { lines: [{ materialId: m.id, quantity: 1.5 }] }).expect(201);
     const all = await admin.get("/boms?sort=fatherCode:asc").expect(200);
     expect(all.body.meta.total).toBe(2);
-    expect(all.body.data[0]).toMatchObject({ fatherCode: "BOM-000001", sonCount: 1, artworkRevision: 1, componentRevision: 1, artworkFile: { hasThumbnail: true } });
+    expect(all.body.data[0]).toMatchObject({ fatherCode: "A012-00001", sonCount: 1, artworkRevision: 1, componentRevision: 1, artworkFile: { hasThumbnail: true } });
     const byMaterial = await admin.get("/boms?q=PP-WHITE").expect(200);
     expect(byMaterial.body.data.map((b: { labelDescription: string }) => b.labelDescription)).toEqual(["Apple Juice"]);
   });
@@ -208,11 +208,11 @@ describe("Component Codes and component revisions", () => {
     const res = await admin
       .post(`/boms/${bom.id}/son-codes`, { lines: [{ materialId: face.id, quantity: "12.50" }, { materialId: ribbon.id }], changeNote: "Initial BOM" })
       .expect(201);
-    expect(res.body.data).toEqual({ revisionNo: 1, sonCodes: ["BOM-000001-01", "BOM-000001-02"] });
+    expect(res.body.data).toEqual({ revisionNo: 1, sonCodes: ["A012-00001-01", "A012-00001-02"] });
     const detail = await admin.get(`/boms/${bom.id}`).expect(200);
     expect(detail.body.data.components).toMatchObject([
-      { sonCode: "BOM-000001-01", materialCode: "PP-WHITE-80", materialDescription: "PP White 80mic face stock", quantity: "12.5", uom: "M2", status: "ACTIVE" },
-      { sonCode: "BOM-000001-02", materialCode: "RIB-WAX-110", quantity: null, uom: "ROLL" },
+      { sonCode: "A012-00001-01", materialCode: "PP-WHITE-80", materialDescription: "PP White 80mic face stock", quantity: "12.5", uom: "M2", status: "ACTIVE" },
+      { sonCode: "A012-00001-02", materialCode: "RIB-WAX-110", quantity: null, uom: "ROLL" },
     ]);
     // Artwork untouched by component changes
     expect(detail.body.data.artwork.revisionNo).toBe(1);
@@ -245,7 +245,7 @@ describe("Component Codes and component revisions", () => {
     await admin.patch(`/boms/${bom.id}/son-codes/${sonA.sonCodeId}`, { quantity: 3, remarks: "Increased", expectedComponentRevNo: 1 }).expect(200);
     await admin.post(`/boms/${bom.id}/son-codes/${sonB.sonCodeId}/remove`, { changeNote: "Not needed", expectedComponentRevNo: 2 }).expect(200);
     const added = await admin.post(`/boms/${bom.id}/son-codes`, { lines: [{ materialId: b.id }] }).expect(201);
-    expect(added.body.data.sonCodes).toEqual(["BOM-000001-03"]);
+    expect(added.body.data.sonCodes).toEqual(["A012-00001-03"]);
 
     const revs = await admin.get(`/boms/${bom.id}/component-revisions`).expect(200);
     expect(revs.body.data.map((r: { revisionNo: number; changeType: string }) => [r.revisionNo, r.changeType])).toEqual([
@@ -255,17 +255,17 @@ describe("Component Codes and component revisions", () => {
       [1, "ADDED"],
     ]);
     expect(revs.body.data[2].changes.modified[0]).toEqual({
-      sonCode: "BOM-000001-01",
+      sonCode: "A012-00001-01",
       before: { quantity: "2", remarks: null },
       after: { quantity: "3", remarks: "Increased" },
     });
-    expect(revs.body.data[1].changes.removed[0]).toMatchObject({ sonCode: "BOM-000001-02", materialCode: "MAT-B" });
+    expect(revs.body.data[1].changes.removed[0]).toMatchObject({ sonCode: "A012-00001-02", materialCode: "MAT-B" });
 
     // Revision 1 list is preserved exactly
     const rev1 = await admin.get(`/boms/${bom.id}/component-revisions/1`).expect(200);
     expect(rev1.body.data.lines.map((l: { sonCode: string; quantity: string }) => [l.sonCode, l.quantity])).toEqual([
-      ["BOM-000001-01", "2"],
-      ["BOM-000001-02", "1"],
+      ["A012-00001-01", "2"],
+      ["A012-00001-02", "1"],
     ]);
     // A removed Component Code can't be edited
     const gone = await admin.patch(`/boms/${bom.id}/son-codes/${sonB.sonCodeId}`, { quantity: 9 });
@@ -290,7 +290,7 @@ describe("Component Codes and component revisions", () => {
     const res = await admin.post(`/boms/${bom.id}/component-revisions/restore`, { revisionNo: 1, changeNote: "Undo removal" }).expect(200);
     expect(res.body.data.revisionNo).toBe(3);
     const detail = await admin.get(`/boms/${bom.id}`).expect(200);
-    expect(detail.body.data.components.map((c: { sonCode: string }) => c.sonCode)).toEqual(["BOM-000001-01", "BOM-000001-02"]);
+    expect(detail.body.data.components.map((c: { sonCode: string }) => c.sonCode)).toEqual(["A012-00001-01", "A012-00001-02"]);
     const son = await t.db.bomSonCode.findUniqueOrThrow({ where: { id: sonB.sonCodeId } });
     expect(son.status).toBe("ACTIVE");
   });
@@ -313,7 +313,7 @@ describe("Component Codes and component revisions", () => {
     const m = await material(admin, "MAT-S");
     await admin.post(`/boms/${bom.id}/son-codes`, { lines: [{ materialId: m.id, quantity: 4 }] }).expect(201);
     const snap = (await admin.get(`/boms/${bom.id}/production-snapshot`).expect(200)).body.data;
-    expect(snap).toMatchObject({ fatherCode: "BOM-000001", artworkRevision: { revisionNo: 1 }, componentRevision: { revisionNo: 1, lines: [{ materialCode: "MAT-S", quantity: "4" }] } });
+    expect(snap).toMatchObject({ fatherCode: "A012-00001", artworkRevision: { revisionNo: 1 }, componentRevision: { revisionNo: 1, lines: [{ materialCode: "MAT-S", quantity: "4" }] } });
     await admin.patch(`/boms/${bom.id}/artwork`, { labelDescription: "Snapshot Label v2" }).expect(200);
     // The revision rows a released job points to are unchanged
     const frozen = await t.db.bomArtworkRevision.findUniqueOrThrow({ where: { id: snap.artworkRevision.id } });

@@ -1,3 +1,4 @@
+import { demoLabel } from "./seed-demo-labels";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../lib/prisma";
 
@@ -26,7 +27,7 @@ const dayText = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
 /** A released Job Order with all its material issued. */
 export async function demoOrder({ db, get, post }: StoryDeps, o: { prefix: string; part: number | string; product: string; qty: number; dueDays: number; priority: string; now: Date }) {
   const today = dayText(o.now);
-  const { bomId } = await db.product.findFirstOrThrow({ where: { productCode: o.product }, select: { bomId: true } });
+  const { bomId } = await db.product.findFirstOrThrow({ where: demoLabel(o.product), select: { bomId: true } });
   const pjo = await post<{ id: string }>("/planning/production-job-orders", { bomId, orderQty: o.qty, uom: "PCS", customerRef: `${o.prefix}${o.part} ${today}`, requiredDate: dayText(new Date(o.now.getTime() + o.dueDays * 24 * 60 * MIN)), priority: o.priority });
   await post(`/planning/production-job-orders/${pjo.id}/release`);
   const wo = await post<{ id: string; woNo: string }>("/planning/work-orders", { pjoId: pjo.id, quantity: o.qty, plannedDate: today, priority: o.priority });
@@ -41,7 +42,7 @@ export async function demoOrder({ db, get, post }: StoryDeps, o: { prefix: strin
 /** The Master Cards of the story print on the digital press category (a new revision, once). */
 export async function digitalCards({ db, get, post, patch }: StoryDeps, categoryId: string) {
   for (const code of ["FG-20302", "FG-20101"]) {
-    const p = await db.product.findFirstOrThrow({ where: { productCode: code }, select: { id: true } });
+    const p = await db.product.findFirstOrThrow({ where: demoLabel(code), select: { id: true } });
     type Card = { id: string; spec: { processDetail?: { seq: number; machineCategoryId?: string | null }[] } };
     const { released, draft } = await get<{ released: Card; draft: Card | null }>(`/products/${p.id}`);
     if (released.spec.processDetail?.[0]?.machineCategoryId === categoryId) continue;
@@ -62,7 +63,7 @@ export async function loadCutQueue(deps: StoryDeps) {
     console.log("Cut queue demo: already loaded for today.");
     return;
   }
-  const products = await Promise.all(["FG-20302", "FG-20101"].map((code) => db.product.findFirst({ where: { productCode: code }, select: { id: true, bomId: true } })));
+  const products = await Promise.all(["FG-20302", "FG-20101"].map((code) => db.product.findFirst({ where: demoLabel(code), select: { id: true, bomId: true } })));
   if (!products[0] || !products[1]) throw new Error("Run db:seed:demo first (products FG-20302 and FG-20101).");
   const proc = (await get<Coded[]>("/planning/processes")).find((p) => p.code === "PRINT")!;
   const category = (await get<Coded[]>("/planning/machine-categories")).find((c) => c.code === "DIGITAL") ?? (await post<Coded>("/planning/machine-categories", { code: "DIGITAL", name: "Digital press (short runs)", processIds: [proc.id] }));

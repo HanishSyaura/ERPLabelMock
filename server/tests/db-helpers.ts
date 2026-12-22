@@ -147,6 +147,8 @@ export function setupDb() {
     );
     // Test fixtures build their own reason / defect lists (starter lists: shopfloor.test.ts).
     await syncReferenceData(db, { starterLists: false });
+    // Every label belongs to a customer: its Art No starts with the customer code.
+    await db.customer.create({ data: { code: "A012", name: "Test customer A012" } });
   });
   afterAll(async () => {
     await db.$disconnect();

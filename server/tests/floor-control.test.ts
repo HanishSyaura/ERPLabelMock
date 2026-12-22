@@ -29,7 +29,7 @@ beforeEach(async () => {
   stock = (await admin.post("/materials", { code: "PP330", description: "PP white", uom: "M2" }).expect(201)).body.data.id;
   ink = (await admin.post("/materials", { code: "INK-C", description: "Cyan base", uom: "KG" }).expect(201)).body.data.id;
   const file = (await admin.upload("label.png", await png("#f00")).expect(201)).body.data.file.id;
-  bomId = (await admin.post("/boms", { fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
+  bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock }] }).expect(201);
   const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
   await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);

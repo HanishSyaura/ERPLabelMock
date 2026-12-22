@@ -36,7 +36,7 @@ beforeEach(async () => {
   await admin.put(`/planning/machine-categories/${flexo}/operators`, { userIds: [opUser.id] }).expect(200);
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const up = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  const bomId = (await admin.post("/boms", { fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
+  const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
   pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1_000_000, uom: "PCS", requiredDate: "2026-11-30" }).expect(201)).body.data.id;
   await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
   await admin.post("/planning/shifts", { code: "DAY", name: "Day", startTime: "06:00", endTime: "18:00", weekdays: [1, 2, 3, 4, 5, 6, 7] }).expect(201);

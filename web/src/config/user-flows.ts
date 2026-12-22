@@ -123,9 +123,9 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     icon: Sparkles,
     keywords: ["product", "artwork", "parent code", "component code", "father code", "son code", "bom", "master card", "kad"],
     steps: [
-      { id: "artwork", title: "Artwork", permission: "bom.product.manage", keyIn: ["Artwork file (PDF / image)", "Label description"], result: "A Parent Code (artwork revision 01)." },
+      { id: "artwork", title: "Artwork", permission: "bom.product.manage", keyIn: ["Customer (its code starts the Art No.)", "Artwork file (PDF / image)", "Label description"], result: "A Parent Code (artwork revision 01)." },
       { id: "sons", title: "Component Codes", keyIn: ["Part from Part Master", "Quantity basis per component"], result: "BOM revision 01." },
-      { id: "part", title: "Part code", keyIn: ["Part code, description, NMI No., unit", "Customer and customer part no."], result: "The label's part code, added to Part Master for you." },
+      { id: "part", title: "Part code", keyIn: ["Description, NMI No., unit (the part code is the Art No.)", "Customer and customer part no."], result: "The label's part code, added to Part Master for you." },
       { id: "card", title: "Master Card", keyIn: ["Header (measurement, customer, end user) and AFRF-CS", "Material spec: Manual QPA and die cut spec", "Process detail: routine, machines, setup time, output, speed"], result: "A draft Master Card; QPA is calculated by the server." },
       { id: "release", title: "Release", keyIn: ["Confirm release (and the reason for a new revision)"], result: "Production Job Orders can be created from it. Blocked only when the label needs customer approval or a golden sample of this revision." },
     ],

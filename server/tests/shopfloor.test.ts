@@ -48,7 +48,7 @@ async function setup(): Promise<World> {
   // Parent Code -> Production Job Order -> Job Order (Work Order) with route PRINT -> SLIT
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const up = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  const bomId = (await admin.post("/boms", { fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
+  const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
   const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 5000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   const wo = (await admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 1000, processIds: [print, slit] }).expect(201)).body.data;

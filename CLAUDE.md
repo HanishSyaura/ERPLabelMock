@@ -88,6 +88,13 @@ Run typecheck, test and build before declaring work done.
   reorder columns stay in the database, unused; no route, screen or IQC store step). The
   Warehouse Master is only a list of places (die, print tool, ink, roll locations).
   `requireIqc` blocks issuing lots without a passed IQC.
+- **Art No = Part Code (2026-12-22, user request):** one code for a label, `<customer code>-<running
+  number>` counted per customer (`A012-00172`), made only by `nextArtNo()` (`bom/art-no.ts`); a new
+  Parent Code needs `customerCode` (active, Customer Master) and its finished-good part takes the
+  code (never typed). Component Codes are `<Art No>-NN`. Codes can be renumbered
+  (`db:renumber-art-no`, dry run unless `--apply`) while released cards stay frozen, so card rows are
+  matched by line number (`withCurrentSonCodes()`), never by the full Component Code.
+  `server/tests/art-no.test.ts`.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –

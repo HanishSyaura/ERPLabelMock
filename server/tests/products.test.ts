@@ -23,7 +23,7 @@ const SPEC = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser
 async function fatherCode(admin: Api, description: string, withComponents = true) {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f80" } }).png().toBuffer();
   const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-  const bomId = (await admin.post("/boms", { fileId: file, labelDescription: description }).expect(201)).body.data.id as string;
+  const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: description }).expect(201)).body.data.id as string;
   if (withComponents) {
     const m = (await admin.post("/materials", { code: `MAT-${description.length}-${Date.now() % 100000}`, description: "Face stock", uom: "M2" }).expect(201)).body.data.id;
     await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: m, quantity: 10 }] }).expect(201);
@@ -46,7 +46,7 @@ beforeEach(async () => {
 });
 
 /** A finished-good part with its Artwork No.; the response carries the Master Card holder as `product`. */
-const newProduct = (api: Api, bomId: string, code = "FG-10482") => api.post("/materials", { code, description: "Mango Juice 1L front label", uom: "PCS", partType: "FINISHED_GOOD", bomId });
+const newProduct = (api: Api, bomId: string, code?: string) => api.post("/materials", { code, description: "Mango Juice 1L front label", uom: "PCS", partType: "FINISHED_GOOD", bomId });
 
 async function releasedProduct() {
   const id = (await newProduct(w.planner, w.bomId).expect(201)).body.data.product.id as string;
@@ -58,21 +58,21 @@ async function releasedProduct() {
 
 describe("Product Master", () => {
   it("links exactly one finished-good part to a Parent Code and keeps the code immutable and upper-case", async () => {
-    const created = await newProduct(w.planner, w.bomId, "fg-10482").expect(201);
-    expect(created.body.data).toMatchObject({ code: "FG-10482", partType: "FINISHED_GOOD", bom: { id: w.bomId }, product: { currentCardRevNo: 0 } });
-    const again = await newProduct(w.planner, w.bomId, "FG-99999").expect(422);
+    const created = await newProduct(w.planner, w.bomId).expect(201);
+    expect(created.body.data).toMatchObject({ code: "A012-00001", partType: "FINISHED_GOOD", bom: { id: w.bomId }, product: { currentCardRevNo: 0 } });
+    const again = await newProduct(w.planner, w.bomId).expect(422);
     expect(again.body.issues[0]).toMatchObject({ path: "bomId" });
-    expect(again.body.issues[0].message).toContain("already belongs to part FG-10482");
+    expect(again.body.issues[0].message).toContain("already belongs to part A012-00001");
     // Only finished goods carry an Artwork No.
     const raw = await w.planner.post("/materials", { code: "RAW-1", description: "x", uom: "M2", bomId: w.bomId2 }).expect(422);
     expect(raw.body.issues[0].path).toBe("bomId");
 
     // The BOM list shows each Parent Code with its finished-good part.
     const withProduct = (await w.planner.get("/boms?product=with").expect(200)).body.data;
-    expect(withProduct.map((b: { id: string; product: { productCode: string } }) => [b.id, b.product.productCode])).toEqual([[w.bomId, "FG-10482"]]);
+    expect(withProduct.map((b: { id: string; product: { productCode: string } }) => [b.id, b.product.productCode])).toEqual([[w.bomId, "A012-00001"]]);
     const without = (await w.planner.get("/boms?product=without").expect(200)).body.data;
     expect(without.map((b: { id: string; product: unknown }) => [b.id, b.product])).toEqual([[w.bomId2, null]]);
-    expect((await w.planner.get("/boms?q=fg-10482").expect(200)).body.data.map((b: { id: string }) => b.id)).toEqual([w.bomId]);
+    expect((await w.planner.get("/boms?q=a012-00001").expect(200)).body.data.map((b: { id: string }) => b.id)).toEqual([w.bomId]);
 
     const available = (await w.planner.get("/products/available-father-codes").expect(200)).body.data;
     expect(available.map((b: { id: string }) => b.id)).toEqual([w.bomId2]);
@@ -81,17 +81,17 @@ describe("Product Master", () => {
     const partId = created.body.data.id;
     await w.planner.patch(`/materials/${partId}`, { description: "Mango Juice 1L front (new)" }).expect(200);
     const p = (await w.planner.get(`/products/${created.body.data.product.id}`).expect(200)).body.data;
-    expect(p).toMatchObject({ productCode: "FG-10482", name: "Mango Juice 1L front (new)", part: { id: partId }, currentCardRevNo: 0, released: null });
+    expect(p).toMatchObject({ productCode: "A012-00001", name: "Mango Juice 1L front (new)", part: { id: partId }, currentCardRevNo: 0, released: null });
     await w.planner.patch(`/materials/${partId}`, { bomId: w.bomId2 }).expect(422);
     await w.planner.patch(`/materials/${partId}`, { partType: "RAW_MATERIAL" }).expect(422);
-    await w.operator.post("/materials", { code: "X", description: "x", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2 }).expect(403);
+    await w.operator.post("/materials", { description: "x", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2 }).expect(403);
     await expect(t.db.$executeRawUnsafe("DELETE FROM products")).rejects.toThrow(/never deleted/);
   });
 });
 
 describe("Master Card", () => {
   it("drafts from the Parent Code, needs a complete spec and components to release, and supersedes the previous release", async () => {
-    const id = (await newProduct(w.planner, w.bomId2, "FG-2").expect(201)).body.data.product.id;
+    const id = (await newProduct(w.planner, w.bomId2).expect(201)).body.data.product.id;
     const d1 = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     expect(d1.revisionNo).toBe(1);
     await w.planner.post(`/products/${id}/cards`).expect(422);
@@ -156,7 +156,7 @@ describe("Production Job Orders run from the released Master Card", () => {
     await w.planner.post(`/products/${id}/cards/${d2.id}/release`).expect(200);
 
     const view = (await w.planner.get(`/planning/production-job-orders/${pjo.id}`).expect(200)).body.data;
-    expect(view.masterCard).toEqual({ productCode: "FG-10482", revisionNo: 1, newerAvailable: true });
+    expect(view.masterCard).toEqual({ productCode: "A012-00001", revisionNo: 1, newerAvailable: true });
     expect(view.bom.artworkRevision).toBe(1);
     const row = await t.db.productionJobOrder.findUniqueOrThrow({ where: { id: pjo.id } });
     expect(row.masterCardRevisionId).toBe(d1.id);
@@ -212,7 +212,7 @@ describe("Master Card sections and QPA", () => {
     const ink = (await w.admin.post("/materials", { code: "INKC", description: "Ink cyan", uom: "KG" }).expect(201)).body.data.id;
     await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: pp }, { materialId: cr }, { materialId: ink }] }).expect(201);
     const die = (await w.admin.post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 }).expect(201)).body.data.id;
-    const part = (await w.planner.post("/materials", { code: "FG-QPA", description: "QPA label", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2, nmiNo: "NMI-0001" }).expect(201)).body.data;
+    const part = (await w.planner.post("/materials", { description: "QPA label", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2, nmiNo: "NMI-0001" }).expect(201)).body.data;
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const sons = (await w.admin.get(`/boms/${w.bomId2}`).expect(200)).body.data.components.map((c: { sonCode: string }) => c.sonCode);
@@ -260,7 +260,7 @@ describe("Master Card sections and QPA", () => {
     expect(cor.formula).toContain("2,000 labels per roll");
     expect(inkLine).toMatchObject({ calculated: null, manualQpa: 0.00012, qpa: 0.00012, source: "MANUAL" });
     expect(card.releaseProblems).toEqual([]);
-    expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: "FG-QPA", nmiNo: "NMI-0001" });
+    expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: expect.stringMatching(/^A012-\d{5}$/), nmiNo: "NMI-0001" });
 
     // A code from the Customer master gives the product (and its labels) the customer's name.
     await w.admin.post("/master-data/customers", { code: "C-FRESH", name: "Fresh Valley Sdn Bhd" }).expect(201);

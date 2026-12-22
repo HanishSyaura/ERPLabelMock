@@ -28,7 +28,7 @@ const quantity = z
 const uom = uomCode.optional().nullable();
 const remarks = z.string().trim().max(500).optional().nullable();
 
-const createSchema = z.object({ fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, changeNote: note });
+const createSchema = z.object({ fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, customerCode: z.string({ message: "Choose the customer" }).trim().min(1, "Choose the customer").max(20), changeNote: note });
 const artworkSchema = z
   .object({ fileId: z.uuid().optional(), labelDescription: description.optional(), changeNote: note, expectedArtworkRevNo: z.number().int().min(1).optional() })
   .refine((v) => v.fileId || v.labelDescription !== undefined, "Nothing to change");

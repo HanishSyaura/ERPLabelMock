@@ -83,9 +83,9 @@ describe("Master Card to MRS", () => {
     const die = (await post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 })).id;
     const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f80" } }).png().toBuffer();
     const fileId = (await a.upload("label.png", png).expect(201)).body.data.file.id;
-    const bomId = (await post("/boms", { fileId, labelDescription: "Mango front" })).id;
+    const bomId = (await post("/boms", { customerCode: "A012", fileId, labelDescription: "Mango front" })).id;
     const sons = (await post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock, quantity: 1 }, { materialId: lam, quantity: 1 }] })).sonCodes as string[];
-    const productId = (await post("/materials", { code: "FG-1", description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId })).product.id as string;
+    const productId = (await post("/materials", { description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId })).product.id as string;
     const spec = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
     const draft = async (s: object, withRoutine = true) => {
       const id = (await post(`/products/${productId}/cards`)).id as string;
@@ -118,7 +118,7 @@ describe("Master Card to MRS", () => {
 
     const tpl = await w.template(after);
     expect(tpl.requirement).toEqual({
-      masterCard: { productCode: "FG-1", revisionNo: 2, status: "RELEASED" },
+      masterCard: { productCode: "A012-00001", revisionNo: 2, status: "RELEASED" },
       labels: "60000",
       allowance: [{ seq: 1, process: "Printing", setupWasteM: "80", runningWastePct: "2" }, { seq: 2, process: "Die cutting", setupWasteM: "20", runningWastePct: "1" }],
     });

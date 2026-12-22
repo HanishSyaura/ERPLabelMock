@@ -217,6 +217,7 @@ const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.l
 /** NMI No. belongs to the part, so it saves on its own, not with the draft. */
 function NmiField({ p }: { p: ProductDetail }) {
   const [value, setValue] = useState(p.part.nmiNo ?? "");
+  const toast = useToast();
   const save = useProductMutation(() => api.patch(`/materials/${p.part.id}`, { nmiNo: value.trim() || null }));
   const changed = value.trim() !== (p.part.nmiNo ?? "");
   return (

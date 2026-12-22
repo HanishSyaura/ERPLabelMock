@@ -471,6 +471,8 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
   });
   const fg = form.partType === "FINISHED_GOOD";
   const [artSearch, setArtSearch] = useState("");
+  // A finished good with an Art No has it as its Part Code.
+  const [artNo, setArtNo] = useState(part?.bom?.fatherCode ?? "");
   const fathers = useQuery({
     queryKey: ["products", "available-father-codes", artSearch],
     queryFn: () => api.get<{ id: string; fatherCode: string; labelDescription: string }[]>(`/products/available-father-codes${qs({ q: artSearch })}`),
@@ -533,8 +535,8 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
     >
       <form id="part-form" onSubmit={submit} className="space-y-5" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Part code" required error={field("code")} hint="Codes can't be changed.">
-            {(p) => <Input {...p} value={form.code} disabled />}
+          <Field label="Part code" required error={field("code")} hint={fg && !part.product ? "The same as the Art No once one is chosen." : "Codes can't be changed."}>
+            {(p) => <Input {...p} value={fg && !part.product && form.bomId && artNo ? artNo : form.code} disabled />}
           </Field>
           <Field label="Part type" required error={field("partType")} hint={part.product ? "Has a Master Card: stays a finished good." : undefined}>
             {(p) => (
@@ -556,7 +558,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
                 ) : (
                   <div className="space-y-2">
                     <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
-                    <Select {...p} value={form.bomId} onChange={set("bomId")}>
+                    <Select {...p} value={form.bomId} onChange={(e) => (set("bomId")(e), setArtNo(fathers.data?.find((b) => b.id === e.target.value)?.fatherCode ?? (e.target.value ? (part?.bom?.fatherCode ?? "") : "")))}>
                       <option value="">Not linked yet</option>
                       {part.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
                       {fathers.data?.map((b) => (

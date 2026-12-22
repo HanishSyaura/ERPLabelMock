@@ -38,6 +38,21 @@ export function CustomerNameOptions() {
   );
 }
 
+/** Customer from the Customer Master: the Art No and Part Code of a new label start with its code. */
+export function CustomerSelect({ value, onChange, ...props }: Omit<ComponentProps<typeof Select>, "value" | "onChange"> & { value: string; onChange: (v: string) => void }) {
+  const customers = useCustomers({ status: "ACTIVE" });
+  return (
+    <Select {...props} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{customers.isPending ? "Loading…" : customers.data?.length ? "Choose…" : "No customers yet, add them in Customer Master"}</option>
+      {customers.data?.map((c) => (
+        <option key={c.id} value={c.code}>
+          {c.code} · {c.name}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 const same = (a: string, b: string | null | undefined) => !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**

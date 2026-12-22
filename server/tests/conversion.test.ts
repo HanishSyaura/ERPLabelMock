@@ -57,7 +57,7 @@ describe("conversion endpoints", () => {
     const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f80" } }).png().toBuffer();
     const bom = async (label: string, parts: string[]) => {
       const fileId = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-      const id = (await admin.post("/boms", { fileId, labelDescription: label }).expect(201)).body.data.id as string;
+      const id = (await admin.post("/boms", { customerCode: "A012", fileId, labelDescription: label }).expect(201)).body.data.id as string;
       await admin.post(`/boms/${id}/son-codes`, { lines: parts.map((materialId) => ({ materialId, quantity: 1 })) }).expect(201);
       return id;
     };
@@ -70,7 +70,7 @@ describe("conversion endpoints", () => {
     const die = (await admin.post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 }).expect(201)).body.data.id;
 
     const bomId = await bom("Mango front", [film, stock, ink]);
-    const productId = (await admin.post("/materials", { code: "FG-1", description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id as string;
+    const productId = (await admin.post("/materials", { description: "Mango", uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id as string;
     const spec = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die };
     const card = async (s: object, release = true) => {
       const id = (await admin.post(`/products/${productId}/cards`).expect(201)).body.data.id as string;
@@ -90,7 +90,7 @@ describe("conversion endpoints", () => {
     const cardId = await w.card(w.spec);
     const url = `/products/${w.productId}/cards/${cardId}/conversion`;
     const r = (await w.admin.get(`${url}?qty=60000&unit=PCS`).expect(200)).body.data;
-    expect(r).toMatchObject({ masterCard: { productCode: "FG-1", revisionNo: 1 }, basis: { feedLengthMm: 254, actualUps: 6, labelsPerRoll: 2000 }, qty: "60000", unit: "PCS" });
+    expect(r).toMatchObject({ masterCard: { productCode: "A012-00001", revisionNo: 1 }, basis: { feedLengthMm: 254, actualUps: 6, labelsPerRoll: 2000 }, qty: "60000", unit: "PCS" });
     expect(r.webs.map((x: { materialCode: string }) => x.materialCode)).toEqual(["LAM300", "PP330"]);
     expect(r.webs.find((x: { sonCode: string }) => x.sonCode === r.sonCode).materialCode).toBe("PP330");
     expect(values(r.results)).toEqual({ PCS: "60000", M: "2540", M2: "838.2", ROLL: "30", KG: "134.112" });

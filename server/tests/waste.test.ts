@@ -43,10 +43,10 @@ beforeEach(async () => {
   const die = (await admin.post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 }).expect(201)).body.data.id;
   const jobOrder = async (label: string, withCard: boolean) => {
     const file = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
-    const bomId = (await admin.post("/boms", { fileId: file, labelDescription: label }).expect(201)).body.data.id;
+    const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: label }).expect(201)).body.data.id;
     await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock }] }).expect(201);
     if (withCard) {
-      const p = (await admin.post("/materials", { code: "FG-1", description: label, uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
+      const p = (await admin.post("/materials", { description: label, uom: "PCS", partType: "FINISHED_GOOD", bomId }).expect(201)).body.data.product.id;
       const c = (await admin.post(`/products/${p}/cards`).expect(201)).body.data.id;
       await admin.patch(`/products/${p}/cards/${c}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die } }).expect(200);
       await admin.post(`/products/${p}/cards/${c}/release`).expect(200);

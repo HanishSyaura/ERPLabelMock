@@ -1,9 +1,9 @@
 import type { Bom } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
-import { nextNumber } from "../../lib/numbering";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
+import { activeCustomer, nextArtNo, sonCodeOf } from "./art-no";
 import { cleanDescription, descriptionKey, diffLines, hasChanges, normQty, type ComponentChanges, type LineState } from "./bom.rules";
 
 /**
@@ -54,10 +54,10 @@ async function claimUpload(tx: Tx, a: Actor, fileId: string) {
 // Parent Code + artwork revisions
 // ---------------------------------------------------------------------------
 
-export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string; labelDescription: string; changeNote?: string | null }, now: Date) {
+export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string; labelDescription: string; customerCode: string; changeNote?: string | null }, now: Date) {
   const labelDescription = cleanDescription(input.labelDescription);
   const file = await claimUpload(tx, a, input.fileId);
-  const fatherCode = await nextNumber(tx, "BOM", now);
+  const fatherCode = await nextArtNo(tx, (await activeCustomer(tx, input.customerCode)).code, now);
   const bom = await tx.bom.create({
     data: {
       fatherCode,
@@ -298,7 +298,7 @@ export async function addSonCodes(
     const m = materials.get(l.materialId)!;
     return {
       sonCodeId: "",
-      sonCode: `${bom.fatherCode}-${String(bom.nextSonSeq + i).padStart(2, "0")}`,
+      sonCode: sonCodeOf(bom.fatherCode, bom.nextSonSeq + i),
       materialId: m.id,
       materialCode: m.code,
       materialDescription: m.description,

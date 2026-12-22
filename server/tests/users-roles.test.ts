@@ -209,12 +209,13 @@ describe("reference data", () => {
 
   it("numbers documents per sequence, restarting yearly sequences each year", async () => {
     const { nextNumber } = await import("../src/lib/numbering");
+    const { nextArtNo } = await import("../src/modules/bom/art-no");
     const n = await t.db.$transaction(async (tx) => [
-      await nextNumber(tx, "BOM", new Date("2026-05-01")),
-      await nextNumber(tx, "BOM", new Date("2026-05-01")),
+      await nextArtNo(tx, "A012", new Date("2026-05-01")),
+      await nextArtNo(tx, "A012", new Date("2026-05-01")),
       await nextNumber(tx, "PJO", new Date("2026-12-31")),
       await nextNumber(tx, "PJO", new Date("2027-01-01")),
     ]);
-    expect(n).toEqual(["BOM-000001", "BOM-000002", "PJO-2026-00001", "PJO-2027-00001"]);
+    expect(n).toEqual(["A012-00001", "A012-00002", "PJO-2026-00001", "PJO-2027-00001"]);
   });
 });
