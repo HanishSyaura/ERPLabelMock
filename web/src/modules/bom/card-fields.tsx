@@ -18,6 +18,43 @@ export const THIRDS = "grid gap-3 sm:grid-cols-3";
 export const spanClass = (span: SpecField["span"]) => (span === 4 ? "sm:col-span-2 lg:col-span-4" : span === 1 ? undefined : "sm:col-span-2");
 export const cardFields = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!.fields;
 
+/**
+ * The entries in their places, the same in New Master Card and the draft form (user request
+ * 2026-12-23). Mate, Detail, Special Instruction and NMI No are not entered any more.
+ */
+type Entry = (f: SpecField) => ReactNode;
+const place = (entry: Entry, title: string, keys: SpecField["key"][], as: Partial<SpecField> = {}) => keys.map((key) => entry({ ...cardFields(title).find((f) => f.key === key)!, span: 1, ...as }));
+const HALVES = "grid gap-3 sm:grid-cols-2";
+export const HeaderEntries = ({ entry }: { entry: Entry }) => (
+  <div className="space-y-3">
+    <div className={HALVES}>{place(entry, "Header", ["labelHeightMm", "labelWidthMm"])}</div>
+    <div className={THIRDS}>{place(entry, "Header", ["customerCode", "customerPartCode", "endUser"])}</div>
+  </div>
+);
+export const SpecificationEntries = ({ entry }: { entry: Entry }) => (
+  <div className="space-y-3">
+    <div className={HALVES}>
+      {place(entry, "Product Specification", ["packingInstruction"], { kind: "text" })}
+      {place(entry, "Product Specification", ["afrfForm"])}
+      {place(entry, "Product Specification", ["afrfColor"], { kind: "text" })}
+      {place(entry, "Product Specification", ["supplierCode"])}
+    </div>
+    {place(entry, "Product Specification", ["afrfRemark", "winding"])}
+  </div>
+);
+export const DieCutEntries = ({ entry }: { entry: Entry }) => (
+  <div className="space-y-3">
+    <div className={HALVES}>{place(entry, "Die Cut Spec", ["dieRef", "sampleCount"])}</div>
+    <div className={THIRDS}>{place(entry, "Die Cut Spec", ["feedLengthMm", "feedUps", "actualUps"])}</div>
+  </div>
+);
+/** Color as the number of colours of the Part Code: shown, changed there. */
+export const ColourQuantity = ({ count, span }: { count: number; span?: SpecField["span"] }) => (
+  <Field label="Color (quantity)" className={spanClass(span)}>
+    {(p) => <Input {...p} value={count} disabled />}
+  </Field>
+);
+
 type PickProps = Omit<ComponentProps<typeof SearchSelect>, "options" | "loading">;
 /** Search box of a master; a value typed before that is not in it stays until it is changed. */
 function MasterSelect({ options = [], master, ...props }: PickProps & { options: { value: string; label: string }[] | undefined; loading: boolean; master: string }) {
@@ -72,6 +109,9 @@ export function CardField({ f, value, onChange, error, disabled, newLabel, place
     </Field>
   );
 }
+
+export const Th = ({ children, right }: { children: ReactNode; right?: boolean }) => <th className={cn("px-2 py-2", right && "text-right")}>{children}</th>;
+export const Num = ({ v }: { v: number | string | null | undefined }) => <td className="px-2 py-2 text-right tabular-nums">{v ?? "—"}</td>;
 
 /** Read-only pairs in the same places as the form; `null` leaves a place empty. */
 export function CardFacts({ items }: { items: ({ label: string; value: ReactNode; span?: SpecField["span"] } | null)[] }) {

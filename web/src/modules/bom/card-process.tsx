@@ -1,5 +1,6 @@
 import { Input, Select } from "@/components/ui";
-import { categoriesFor, useMachineCategories, useMachines, type Machine } from "@/modules/planning/api";
+import { categoriesFor, useMachineCategories, useMachines } from "@/modules/planning/api";
+import { Num, Th } from "./card-fields";
 import { defaultMachines, type ProcessDetailRow } from "./product-api";
 
 /**
@@ -13,8 +14,6 @@ export type StepValues = typeof EMPTY_STEP;
 type StepText = Exclude<keyof StepValues, "defaultMachineIds">;
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 const num = (v: string) => (v.trim() === "" ? null : Number(v));
-/** A machine that isn't in the chosen category is cleared with the category change. */
-const keepMachine = (machines: Machine[] | undefined, machineId: string, categoryId: string) => (categoryId && machines?.find((m) => m.id === machineId)?.categoryId !== categoryId ? "" : machineId);
 
 export const stepValues = (r: ProcessDetailRow | undefined): StepValues => ({
   machineCategoryId: text(r?.machineCategoryId),
@@ -71,6 +70,8 @@ export function ProcessStepsTable({ rows, onChange, field, disabled }: { rows: {
             const props = (key: StepText, label: string) => ({ "aria-label": `${process}: ${label}`, "aria-invalid": !!field(`${path}.${key}`), value: value[key], disabled });
             const message = (at: string) => field(at) && <p className="mt-1 text-xs text-danger">{field(at)}</p>;
             const error = (key: StepText) => message(`${path}.${key}`);
+            // Choosing a category ticks all its machines; the ones not wanted are taken off (user request 2026-12-23).
+            const inCategory = (id: string) => (id ? (machines.data ?? []).filter((m) => m.isActive && m.categoryId === id).map((m) => m.id) : []);
             const machineList = machines.data?.filter((m) => value.defaultMachineIds.includes(m.id) || (m.isActive && m.categoryId === value.machineCategoryId)) ?? [];
             const figure = (key: "setupMins" | "outputPerPress" | "noOfPrint" | "speed", label: string) => (
               <td className="w-28 px-1.5 py-2">
@@ -83,7 +84,7 @@ export function ProcessStepsTable({ rows, onChange, field, disabled }: { rows: {
                 <td className="px-1.5 py-4">{seq}</td>
                 <td className="px-1.5 py-4 font-medium">{process}</td>
                 <td className="min-w-44 px-1.5 py-2">
-                  <Select {...props("machineCategoryId", "machine category")} onChange={(e) => set({ machineCategoryId: e.target.value, defaultMachineIds: value.defaultMachineIds.filter((id) => keepMachine(machines.data, id, e.target.value)) })}>
+                  <Select {...props("machineCategoryId", "machine category")} onChange={(e) => set({ machineCategoryId: e.target.value, defaultMachineIds: inCategory(e.target.value) })}>
                     <option value="">Any machine</option>
                     {able.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -120,6 +121,52 @@ export function ProcessStepsTable({ rows, onChange, field, disabled }: { rows: {
                   <Input {...props("speedUom", "speed unit")} maxLength={20} placeholder="m/min" onChange={(e) => set({ speedUom: e.target.value })} />
                   {error("speedUom")}
                 </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Process Detail read-only: one row per routine step. */
+export function ProcessFactsTable({ steps, rows }: { steps: { seq: number; process: string }[]; rows: ProcessDetailRow[] | undefined }) {
+  const cats = useMachineCategories();
+  const machines = useMachines();
+  const catName = (id?: string | null) => cats.data?.find((c) => c.id === id)?.code ?? "—";
+  const machineName = (id?: string | null) => machines.data?.find((m) => m.id === id)?.code ?? "—";
+  const detail = new Map((rows ?? []).map((r) => [r.seq, r]));
+  return (
+    <div className="relative overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs text-muted">
+          <tr>
+            <Th>Seq No</Th>
+            <Th>Process</Th>
+            <Th>Machine Category</Th>
+            <Th>Default Machine</Th>
+            <Th right>Setup Time (mins)</Th>
+            <Th right>Output Per Press</Th>
+            <Th right>No of Print</Th>
+            <Th right>Speed Time</Th>
+            <Th>Speed UOM</Th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {steps.map((st) => {
+            const r = detail.get(st.seq);
+            return (
+              <tr key={st.seq}>
+                <td className="px-2 py-2">{st.seq}</td>
+                <td className="px-2 py-2">{st.process}</td>
+                <td className="px-2 py-2">{catName(r?.machineCategoryId)}</td>
+                <td className="px-2 py-2">{defaultMachines(r).map(machineName).join(", ") || "—"}</td>
+                <Num v={r?.setupMins} />
+                <Num v={r?.outputPerPress} />
+                <Num v={r?.noOfPrint} />
+                <Num v={r?.speed} />
+                <td className="px-2 py-2">{r?.speedUom ?? "—"}</td>
               </tr>
             );
           })}

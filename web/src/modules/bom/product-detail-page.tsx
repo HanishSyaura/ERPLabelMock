@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useBlocker, useParams, useSearchParams } from "react-router";
 import {
   ConfirmDialog,
@@ -25,14 +25,14 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
-import { rev } from "./api";
-import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
-import { buildProcess, MACHINE_NOTE, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
-import { CARD_GRID, CardFacts, CardField, cardFields, spanClass, THIRDS } from "./card-fields";
+import { rev, useBom } from "./api";
+import { cardColour, cardMaterial, detailValues } from "./artwork-details";
+import { useRoutines } from "@/modules/planning/api";
+import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
+import { CARD_GRID, CardFacts, CardField, cardFields, ColourQuantity, DieCutEntries, HeaderEntries, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { WindingIcon } from "./winding";
 import {
-  defaultMachines,
   SPEC_GROUPS,
   specValue,
   useProduct,
@@ -364,7 +364,29 @@ function DraftEditor({
   };
   // What the die gives shows in the empty entries as of the last save.
   const fromDie: Partial<Record<string, number | null>> = { feedLengthMm: draft.dieSpec.feedLengthMm, feedUps: draft.dieSpec.feedUps, actualUps: draft.dieSpec.actualUps };
-  const entry = (f: SpecField) => <CardField key={f.key} f={f} value={values[f.key] ?? ""} onChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))} error={field(`spec.${f.key}`)} disabled={!manage} placeholder={fromDie[f.key]?.toString()} />;
+  // What the Part Code has is locked and follows it, as in New Master Card (user request 2026-12-23):
+  // its customer, and the artwork details while this draft uses the current artwork.
+  const partCode = useBom(p.fatherCode.id).data;
+  const fromPartCode = useMemo(() => {
+    if (!partCode) return {};
+    const a = detailValues(partCode.artwork);
+    const all: Record<string, string> = {
+      customerCode: partCode.customerCode ?? "",
+      ...(draft.artwork.current ? { afrfMaterial: cardMaterial(a.materials), afrfColor: cardColour(a.colourCount), labelHeightMm: a.labelHeightMm, labelWidthMm: a.labelWidthMm } : {}),
+    };
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => v)) as Record<string, string>;
+  }, [partCode, draft.artwork.current]);
+  useEffect(() => {
+    if (manage) setValues((s) => ({ ...s, ...fromPartCode }));
+  }, [fromPartCode, manage]);
+  const entry = (f: SpecField) =>
+    f.key === "afrfColor" && fromPartCode.afrfColor ? (
+      <ColourQuantity key={f.key} count={partCode!.artwork.colourCount!} span={f.span} />
+    ) : (
+      <CardField key={f.key} f={f} value={values[f.key] ?? ""} onChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))} error={field(`spec.${f.key}`)} disabled={!manage || !!fromPartCode[f.key]} placeholder={fromDie[f.key]?.toString()} newLabel={!!fromPartCode.customerCode} />
+    );
+  // Not entered any more; a card that has one still shows it, so it can be corrected before it is printed.
+  const older = cardFields("Product Specification").filter((f) => ["afrfMaterial", "afrfDetail", "specialInstruction"].includes(f.key) && draft.spec[f.key] && partCode && !fromPartCode[f.key]);
 
   const buildSpec = () => {
     const spec: Record<string, string | number> = {};
@@ -480,24 +502,27 @@ function DraftEditor({
         </div>
       )}
       <form onSubmit={submit} noValidate>
-        <div className={cn(CARD_GRID, "mb-6")}>
-          <Field label="NMI No" className={spanClass(2)} error={field("nmiNo")}>
-            {(f) => <Input {...f} value={nmiNo} maxLength={40} disabled={!manage || !can("bom.material.manage")} onChange={(e) => setNmiNo(e.target.value)} />}
-          </Field>
+        <fieldset className="mb-6 min-w-0">
+          <legend className="mb-2 text-[0.9375rem] font-semibold">Header</legend>
+          <div className="mb-3 grid gap-3 sm:grid-cols-2">
+          {p.part.nmiNo && (
+            <Field label="NMI No" className="sm:col-span-2" error={field("nmiNo")}>
+              {(f) => <Input {...f} value={nmiNo} maxLength={40} disabled={!manage || !can("bom.material.manage")} onChange={(e) => setNmiNo(e.target.value)} />}
+            </Field>
+          )}
           <Field label="Part Code">{(f) => <Input {...f} value={p.productCode} disabled />}</Field>
           <Field label="Part Description">{(f) => <Input {...f} value={p.name} title={p.name} disabled />}</Field>
-          <Field label="Art No" className={spanClass(2)}>
-            {(f) => <Input {...f} value={p.fatherCode.fatherCode} disabled />}
-          </Field>
-          <div aria-hidden className="hidden lg:col-span-2 lg:block" />
-          {cardFields("Header").map(entry)}
-          <Field label="Prepared By" className={spanClass(2)}>
+          </div>
+          <HeaderEntries entry={entry} />
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Prepared By">
             {(f) => <Input {...f} value={draft.createdBy ?? "—"} disabled />}
           </Field>
-          <Field label="Approved By" className={spanClass(2)}>
+          <Field label="Approved By">
             {(f) => <Input {...f} value={approvedBy(draft)} disabled />}
           </Field>
-        </div>
+          </div>
+        </fieldset>
 
         <nav aria-label="Master Card sections" className="relative mb-6 overflow-x-auto pb-1.5">
           <ol className="flex min-w-max gap-2 xl:grid xl:min-w-0 xl:grid-cols-4">
@@ -527,8 +552,9 @@ function DraftEditor({
         <div className="space-y-5">
           {section === "afrf" && (
             <fieldset className="min-w-0">
-              <legend className="mb-2 text-[0.9375rem] font-semibold">Product Specification</legend>
-              <div className={CARD_GRID}>{cardFields("Product Specification").map(entry)}</div>
+              <legend className="mb-2 text-[0.9375rem] font-semibold">AFRF-CS – Product Specification</legend>
+              <SpecificationEntries entry={entry} />
+              {older.length > 0 && <div className="mt-3 space-y-3">{older.map((f) => entry({ ...f, span: 1 }))}</div>}
             </fieldset>
           )}
           {section === "material" && (
@@ -537,8 +563,7 @@ function DraftEditor({
               <fieldset className="min-w-0">
                 <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
                 <div className="space-y-3">
-                  <div className={CARD_GRID}>{cardFields("Die Cut Spec").slice(0, 2).map(entry)}</div>
-                  <div className={THIRDS}>{cardFields("Die Cut Spec").slice(2).map((f) => entry({ ...f, span: 1 }))}</div>
+                  <DieCutEntries entry={entry} />
                   <Field label="QPA (mm)" hint={draft.dieSpec.formula}>
                     {(f) => <Input {...f} value={fmtQpa(draft.dieSpec.qpa)} disabled />}
                   </Field>
@@ -835,18 +860,10 @@ function QpaTable({ lines, manual }: { lines: QpaLine[]; manual?: ManualCell }) 
   );
 }
 
-const Th = ({ children, right }: { children: ReactNode; right?: boolean }) => <th className={cn("px-2 py-2", right && "text-right")}>{children}</th>;
-const Num = ({ v }: { v: number | null | undefined }) => <td className="px-2 py-2 text-right tabular-nums">{v ?? "—"}</td>;
-
 /** Read-only Process Detail of a card. */
 function ProcessView({ card }: { card: CardView }) {
-  const cats = useMachineCategories();
-  const machines = useMachines();
-  const catName = (id?: string | null) => cats.data?.find((c) => c.id === id)?.code ?? "—";
-  const machineName = (id?: string | null) => machines.data?.find((m) => m.id === id)?.code ?? "—";
   const steps = card.routine?.stepDetail ?? [];
   const { spec } = card;
-  const detail = new Map((spec.processDetail ?? []).map((r) => [r.seq, r]));
   return (
     <div className="space-y-5">
       <Card title="Process Detail">
@@ -857,40 +874,8 @@ function ProcessView({ card }: { card: CardView }) {
           ]}
         />
         {steps.length > 0 && (
-          <div className="relative mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-muted">
-                <tr>
-                  <Th>Seq No</Th>
-                  <Th>Process</Th>
-                  <Th>Machine Category</Th>
-                  <Th>Default Machine</Th>
-                  <Th right>Setup Time (mins)</Th>
-                  <Th right>Output Per Press</Th>
-                  <Th right>No of Print</Th>
-                  <Th right>Speed Time</Th>
-                  <Th>Speed UOM</Th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {steps.map((st) => {
-                  const r = detail.get(st.seq);
-                  return (
-                    <tr key={st.seq}>
-                      <td className="px-2 py-2">{st.seq}</td>
-                      <td className="px-2 py-2">{st.process}</td>
-                      <td className="px-2 py-2">{catName(r?.machineCategoryId)}</td>
-                      <td className="px-2 py-2">{defaultMachines(r).map(machineName).join(", ") || "—"}</td>
-                      <Num v={r?.setupMins} />
-                      <Num v={r?.outputPerPress} />
-                      <Num v={r?.noOfPrint} />
-                      <Num v={r?.speed} />
-                      <td className="px-2 py-2">{r?.speedUom ?? "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="mt-4">
+            <ProcessFactsTable steps={steps} rows={spec.processDetail} />
           </div>
         )}
       </Card>

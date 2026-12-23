@@ -15,8 +15,9 @@ import { NewFatherCodeDialog } from "./bom-dialogs";
 import { PartCodeChooser } from "./part-code-chooser";
 import { buildProcess, EMPTY_STEP, MACHINE_NOTE, ProcessStepsTable, type StepValues } from "./card-process";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
+import { OnboardingReview } from "./onboarding-review";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
-import { CardField, spanClass, THIRDS } from "./card-fields";
+import { CardField, ColourQuantity, DieCutEntries, HeaderEntries, SpecificationEntries } from "./card-fields";
 
 /**
  * New Master Card, start to end. The only way to make one: the finished-good part
@@ -51,10 +52,6 @@ interface Created {
 /** A Part Code without a Master Card. */
 type ParentPick = Pick<BomRow, "id" | "fatherCode" | "labelDescription">;
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
-/**
- * Step 4 has its own order and widths (user request 2026-12-23). Mate, Detail and Special
- * Instruction are only on the draft form; Mate still comes from the Part Code's materials.
- */
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
 
 export function ProductOnboardingPage() {
@@ -168,6 +165,8 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const routine = routines.data?.find((r) => r.id === routineId);
   const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) ?? [], [routine]);
 
+  const processRows = buildProcess(routeSteps.flatMap((st) => (proc[st.seq] ? [{ seq: st.seq, ...proc[st.seq]! }] : [])));
+
   const check = (s: StepId): Record<string, string> => {
     const e: Record<string, string> = {};
     if (s === "artwork" && !existing) e.existing = "Choose the Part Code first";
@@ -277,8 +276,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
           if (v) specOut[f.key] = f.kind === "number" || f.kind === "int" ? Number(v) : v;
         }
       if (bomDetail.length) specOut.bomDetail = bomDetail;
-      const processDetail = buildProcess(routeSteps.flatMap((st) => (proc[st.seq] ? [{ seq: st.seq, ...proc[st.seq]! }] : [])));
-      if (processDetail.length) specOut.processDetail = processDetail;
+      if (processRows.length) specOut.processDetail = processRows;
       await api.patch(`/products/${pid}/cards/${card.id}`, { spec: specOut, routineId: routineId || null, changeNote: "First issue (product onboarding)" });
       push({ label: "Master Card", ref: `Rev ${String(card.revisionNo).padStart(2, "0")}`, to: `/bom/master-card/${pid}` });
       if (release) {
@@ -310,17 +308,14 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const lockedDescription = part.description === picked?.labelDescription && part.description.length <= 255;
   const specField = (f: SpecField) => f.key === "afrfColor" && colours !== null ? (
     // Entered on the Part Code: shown for reference, changed there. Without a number there it is entered here.
-    <Field key={f.key} label="Color (quantity)" className={spanClass(f.span)}>
-      {(p) => <Input {...p} value={colours} disabled />}
-    </Field>
+    <ColourQuantity key={f.key} count={colours} span={f.span} />
   ) : (
     <CardField key={f.key} f={f} disabled={locked.has(f.key)} value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors[`spec.${f.key}`]} newLabel={!!existingDetail.data?.customerCode} />
   );
-  const fields = (title: string, keys: string[], as: Partial<SpecField>) => keys.map((key) => specField({ ...group(title).fields.find((f) => f.key === key)!, ...as }));
   const section = (label: string, rows: ReactNode) => (
     <fieldset className="mb-5">
       <legend className="mb-2 text-[0.9375rem] font-semibold">{label}</legend>
-      <div className="space-y-3">{rows}</div>
+      {rows}
     </fieldset>
   );
 
@@ -460,23 +455,11 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
         <Card title="4. Master Card header and AFRF-CS">
           {section(
             "Header",
-            <>
-              <div className="grid gap-3 sm:grid-cols-2">{fields("Header", ["labelHeightMm", "labelWidthMm"], { span: 1 })}</div>
-              <div className={THIRDS}>{fields("Header", ["customerCode", "customerPartCode", "endUser"], { span: 1 })}</div>
-            </>,
+            <HeaderEntries entry={specField} />,
           )}
           {section(
             "AFRF-CS – Product Specification",
-            <>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {fields("Product Specification", ["packingInstruction"], { kind: "text", span: 1 })}
-                {fields("Product Specification", ["afrfForm"], { span: 1 })}
-                {fields("Product Specification", ["afrfColor"], { kind: "text", span: 1 })}
-                {fields("Product Specification", ["supplierCode"], { span: 1 })}
-              </div>
-              {fields("Product Specification", ["afrfRemark"], { span: 1 })}
-              {fields("Product Specification", ["winding"], { span: 1 })}
-            </>,
+            <SpecificationEntries entry={specField} />,
           )}
         </Card>
       )}
@@ -485,10 +468,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
         <Card title="5. Material spec and process detail">
           <fieldset className="mb-5">
             <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
-            <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">{fields("Die Cut Spec", ["dieRef", "sampleCount"], { span: 1 })}</div>
-              <div className={THIRDS}>{fields("Die Cut Spec", ["feedLengthMm", "feedUps", "actualUps"], { span: 1 })}</div>
-            </div>
+            <DieCutEntries entry={specField} />
             <p className="mt-2 text-xs text-muted">QPA needs the Feed Length and the UPS. It is calculated when the card is saved; check it on the Material Spec tab.</p>
           </fieldset>
           <fieldset className="min-w-0">
@@ -515,29 +495,19 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
       {step === "review" && (
         <Card title="6. Review and create">
-          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
-            <dt className="text-muted">Part Code</dt>
-            <dd>{artNo} · {existing?.labelDescription}</dd>
-            <dt className="text-muted">Component Codes</dt>
-            <dd>{[...existingSons.map((s) => s.materialCode), ...newSons.map((s) => `${s.material!.code}${s.quantity ? ` × ${s.quantity}` : ""}${s.manualQpa ? ` (QPA ${s.manualQpa})` : ""}`)].join(", ")}</dd>
-            <dt className="text-muted">Part</dt>
-            <dd>
-              {artNo} · {part.description} · {part.uom}
-              {part.categoryId && ` · ${partCats.data?.find((c) => c.id === part.categoryId)?.name}`}
-            </dd>
-            <dt className="text-muted">Customer</dt>
-            <dd>{[spec.customerCode, spec.customerPartCode, spec.endUser].filter(Boolean).join(" · ") || "—"}</dd>
-            <dt className="text-muted">AFRF-CS</dt>
-            <dd>{[spec.afrfMaterial, spec.afrfColor, spec.afrfForm, spec.packingInstruction].filter(Boolean).join(" · ") || "—"}</dd>
-            <dt className="text-muted">Measurement (H x W)</dt>
-            <dd>
-              {spec.labelHeightMm} mm x {spec.labelWidthMm} mm, printing direction {spec.winding}{part.pcsPerRoll ? `, ${part.pcsPerRoll} pcs per roll` : ""}{part.packQty ? `, ${part.packQty} rolls per pack` : ""}
-            </dd>
-            <dt className="text-muted">Material and process</dt>
-            <dd>
-              {spec.dieRef?.trim() ? `Die ${spec.dieRef.trim()}` : "No die"} · {routine ? `${routine.code} (${routeSteps.length} steps, ${Object.keys(proc).length} with machine data)` : "No routing"}
-            </dd>
-          </dl>
+          <OnboardingReview
+            partCode={artNo}
+            lines={[
+              ...existingSons.map((s) => ({ key: s.sonCode, sonCode: s.sonCode, materialCode: s.materialCode, description: s.materialDescription, quantity: s.quantity ?? "", uom: s.uom ?? "", manualQpa: existingQpa[s.sonCode] ?? "" })),
+              ...newSons.map((l, i) => ({ key: `new-${i}`, sonCode: null, materialCode: l.material!.code, description: l.material!.description, quantity: l.quantity, uom: l.material!.uom, manualQpa: l.manualQpa })),
+            ]}
+            part={{ ...part, category: partCats.data?.find((c) => c.id === part.categoryId)?.name, group: partGroups.data?.find((g) => g.id === part.groupId)?.name }}
+            spec={spec}
+            colour={spec.afrfColor ?? ""}
+            routine={routine ? `${routine.code} – ${routeSteps.map((s) => s.process).join(" → ")}` : ""}
+            steps={routeSteps}
+            process={processRows}
+          />
           <div className="mt-5 border-t border-line pt-4">
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
