@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "@/modules/bom/api";
 
-/** Part Category / Part Group / Part Master specs / Die Cut Master. */
+/** Part Category / Part Group / Product Master specs / Die Cut Master. */
 
 export type RecordStatus = "ACTIVE" | "INACTIVE";
 export type PartKind = "LABEL_STOCK" | "FILM" | "PAPER" | "LAMINATE" | "ADHESIVE" | "INK" | "VARNISH" | "FOIL" | "RIBBON" | "CORE" | "PLATE" | "PACKAGING" | "OTHER";
@@ -71,7 +71,9 @@ export interface Part {
   partType: PartType;
   bomId: string | null;
   bom: { id: string; fatherCode: string; labelDescription: string } | null;
-  product: { id: string; currentCardRevNo: number } | null;
+  product: { id: string; currentCardRevNo: number; customerName: string | null } | null;
+  /** What the WMS tracks: a finished good's own code (null = not entered yet), any other item's `code`. */
+  materialCode: string | null;
   specification: string | null;
   source: string | null;
   revisionNo: number;
@@ -231,7 +233,7 @@ export const usePartCategories = (status?: RecordStatus) =>
 export const usePartGroups = (p: { categoryId?: string; status?: RecordStatus } = {}) =>
   useQuery({ queryKey: ["parts", "groups", p], queryFn: () => api.get<PartGroup[]>(`/parts/groups${qs(p)}`) });
 export const usePart = (id: string) => useQuery({ queryKey: ["materials", "detail", id], queryFn: () => api.get<PartDetail>(`/materials/${id}`) });
-export const useParts = (p: { page: number; q?: string; status?: string; partType?: string; categoryId?: string; groupId?: string }) =>
+export const useParts = (p: { page: number; q?: string; status?: string; list?: "materials" | "finished"; partType?: string; categoryId?: string; groupId?: string }) =>
   useQuery({ queryKey: ["materials", p], queryFn: () => api.list<Part>(`/materials${qs(p)}`), placeholderData: (prev) => prev });
 export const useDieCuts = (p: { page: number; pageSize?: number; q?: string; status?: string; dieType?: string; width?: string; height?: string }) =>
   useQuery({ queryKey: ["die-cuts", p], queryFn: () => api.list<DieCut>(`/die-cuts${qs(p)}`), placeholderData: (prev) => prev });

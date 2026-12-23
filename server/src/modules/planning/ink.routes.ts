@@ -120,7 +120,7 @@ export function inkRoutes(deps: Deps) {
       if (input.formulaId && !(await tx.inkFormula.count({ where: { id: input.formulaId, status: "ACTIVE" } }))) throw errors.validation([{ path: "formulaId", message: "Choose an active formula" }]);
       const lines = components.map((c, i) => {
         const part = parts.find((p) => p.id === c.materialId);
-        if (!part) throw errors.validation([{ path: `components.${i}.materialId`, message: "Choose an active material from Part Master" }]);
+        if (!part) throw errors.validation([{ path: `components.${i}.materialId`, message: "Choose an active material from Product Master" }]);
         return { lineNo: i + 1, materialId: part.id, materialCode: part.code, materialDescription: part.description, lotRef: c.lotRef, qty: D(c.qty) };
       });
       const mixedQty = lines.reduce((t, l) => t.plus(l.qty), ZERO);

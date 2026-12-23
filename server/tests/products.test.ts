@@ -212,7 +212,7 @@ describe("Master Card sections and QPA", () => {
     const ink = (await w.admin.post("/materials", { code: "INKC", description: "Ink cyan", uom: "KG" }).expect(201)).body.data.id;
     await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: pp }, { materialId: cr }, { materialId: ink }] }).expect(201);
     const die = (await w.admin.post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 }).expect(201)).body.data.id;
-    const part = (await w.planner.post("/materials", { description: "QPA label", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2, nmiNo: "NMI-0001" }).expect(201)).body.data;
+    const part = (await w.planner.post("/materials", { description: "QPA label", uom: "PCS", partType: "FINISHED_GOOD", bomId: w.bomId2 }).expect(201)).body.data;
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const sons = (await w.admin.get(`/boms/${w.bomId2}`).expect(200)).body.data.components.map((c: { sonCode: string }) => c.sonCode);
@@ -262,7 +262,7 @@ describe("Master Card sections and QPA", () => {
     expect(cor.formula).toContain("2,000 labels per roll");
     expect(inkLine).toMatchObject({ calculated: null, manualQpa: 0.00012, qpa: 0.00012, source: "MANUAL" });
     expect(card.releaseProblems).toEqual([]);
-    expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: expect.stringMatching(/^A012-\d{5}$/), nmiNo: "NMI-0001" });
+    expect((await w.planner.get(`/products/${id}`).expect(200)).body.data.part).toMatchObject({ code: expect.stringMatching(/^A012-\d{5}$/) });
 
     // A code from the Customer master gives the product (and its labels) the customer's name.
     await w.admin.post("/master-data/customers", { code: "C-FRESH", name: "Fresh Valley Sdn Bhd" }).expect(201);

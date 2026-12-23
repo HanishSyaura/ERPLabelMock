@@ -504,11 +504,11 @@ export function dashboardRoutes(deps: Deps) {
           .findMany({ where: { product: null, OR: [{ fatherCode: { contains: term } }, { labelDescription: { contains: term } }] }, take, orderBy: { fatherCode: "asc" } })
           .then((rows) => void hits.push(...rows.map((b) => ({ type: "Part Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
         db.product
-          .findMany({ where: { OR: [{ productCode: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { productCode: "asc" } })
+          .findMany({ where: { OR: [{ productCode: { contains: term } }, { name: { contains: term } }, { part: { is: { materialCode: { contains: term } } } }] }, take, orderBy: { productCode: "asc" } })
           .then((rows) => void hits.push(...rows.map((p) => ({ type: "Master Card", label: p.productCode, detail: p.name, path: `/bom/master-card/${p.id}` })))),
         db.material
           .findMany({ where: { partType: { not: "FINISHED_GOOD" }, OR: [{ code: { contains: term } }, { description: { contains: term } }] }, take, orderBy: { code: "asc" } })
-          .then((rows) => void hits.push(...rows.map((m) => ({ type: "Part", label: m.code, detail: m.description, path: `/master-data/part-master/${m.id}` })))),
+          .then((rows) => void hits.push(...rows.map((m) => ({ type: "Material", label: m.code, detail: m.description, path: `/master-data/product-master/${m.id}` })))),
       );
     }
     if (can("planning.mrs.view"))

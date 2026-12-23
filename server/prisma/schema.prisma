@@ -268,7 +268,7 @@ model PartGroup {
   @@map("part_groups")
 }
 
-/// Part Master (table "materials"; Son Codes and the MRS refer to it).
+/// Product Master (table "materials"; Component Codes and the MRS refer to it).
 /// Spec fields are optional; which ones apply depends on the category kind.
 model Material {
   id               String              @id @default(uuid()) @db.Char(36)
@@ -279,7 +279,9 @@ model Material {
   partType         PartType            @default(RAW_MATERIAL) @map("part_type")
   /// Artwork No.: the Father Code of a finished-good part (one per part).
   bomId            String?             @unique @map("bom_id") @db.Char(36)
-  /// NMI No.: shown, entered and printed on the Master Card only, not in Part Master, lists or search.
+  /// Material Code of a finished good, as the WMS tracks it (its `code` is the Part Code). Null on other items: theirs is `code`.
+  materialCode     String?             @unique @map("material_code") @db.VarChar(40)
+  /// Not used since 2026-12-23 (user request): old numbers stay here only.
   nmiNo            String?             @unique @map("nmi_no") @db.VarChar(40)
   /// Free-text specification line as in TBS.
   specification    String?             @db.VarChar(1000)

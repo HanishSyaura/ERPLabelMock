@@ -73,7 +73,7 @@ const toggleColumn = <T,>(can: boolean, onToggle: (row: T) => void, status: (row
     : [];
 
 // ---------------------------------------------------------------------------
-// Part Category Master
+// Product Category Master
 // ---------------------------------------------------------------------------
 
 export function PartCategoryPage() {
@@ -93,9 +93,9 @@ export function PartCategoryPage() {
   return (
     <>
       <PageHeader
-        title="Part Category Master"
+        title="Product Category Master"
         description="What a part is, such as label stock, ink or core. The kind decides which fields its parts have."
-        crumbs={[{ label: "Master Data" }, { label: "Part Category Master" }]}
+        crumbs={[{ label: "Master Data" }, { label: "Product Category Master" }]}
         actions={
           manage && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>
@@ -144,7 +144,7 @@ function CategoryDialog({ category, onClose }: { category: PartCategory | null; 
     <Dialog
       open
       onClose={onClose}
-      title={category ? `Edit ${category.code}` : "New part category"}
+      title={category ? `Edit ${category.code}` : "New product category"}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -180,7 +180,7 @@ function CategoryDialog({ category, onClose }: { category: PartCategory | null; 
 }
 
 // ---------------------------------------------------------------------------
-// Part Group Master
+// Product Group Master
 // ---------------------------------------------------------------------------
 
 export function PartGroupPage() {
@@ -203,9 +203,9 @@ export function PartGroupPage() {
   return (
     <>
       <PageHeader
-        title="Part Group Master"
+        title="Product Group Master"
         description="Finer grouping inside a category, e.g. PP white gloss, PE white, semi-gloss paper under Label stock."
-        crumbs={[{ label: "Master Data" }, { label: "Part Group Master" }]}
+        crumbs={[{ label: "Master Data" }, { label: "Product Group Master" }]}
         actions={
           manage && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")} disabled={!categories.data?.some((c) => c.status === "ACTIVE")}>
@@ -232,7 +232,7 @@ export function PartGroupPage() {
             ))}
           </Select>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{categories.data?.length ? "No part groups yet." : "Add a part category first, then its groups."}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{categories.data?.length ? "No part groups yet." : "Add a product category first, then its groups."}</p>}
       />
       {editing && <GroupDialog group={editing === "new" ? null : editing} categories={categories.data ?? []} defaultCategoryId={categoryId} onClose={() => setEditing(null)} />}
       {toggling && (
@@ -264,7 +264,7 @@ function GroupDialog({ group, categories, defaultCategoryId, onClose }: { group:
     <Dialog
       open
       onClose={onClose}
-      title={group ? `Edit ${group.code}` : "New part group"}
+      title={group ? `Edit ${group.code}` : "New product group"}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -302,10 +302,12 @@ function GroupDialog({ group, categories, defaultCategoryId, onClose }: { group:
 }
 
 // ---------------------------------------------------------------------------
-// Part Master
+// Product Master: Material Codes (raw material, finished goods), as the WMS tracks them
 // ---------------------------------------------------------------------------
 
-export function PartMasterPage() {
+type ProductList = "materials" | "finished";
+
+export function ProductMasterPage() {
   const { can } = useAuth();
   const manage = can(MANAGE);
   const navigate = useNavigate();
@@ -313,33 +315,33 @@ export function PartMasterPage() {
   const page = Number(params.get("page") ?? 1);
   const q = params.get("q") ?? "";
   const status = params.get("status") ?? "";
-  const partType = params.get("partType") ?? "";
+  const tab: ProductList = params.get("list") === "finished" ? "finished" : "materials";
+  const finished = tab === "finished";
+  const partType = finished ? "" : (params.get("partType") ?? "");
   const categoryId = params.get("categoryId") ?? "";
   const groupId = params.get("groupId") ?? "";
   const categories = usePartCategories();
   const groups = usePartGroups(categoryId ? { categoryId } : {});
-  const list = useParts({ page, q, status, partType, categoryId, groupId });
+  const list = useParts({ page, q, status, list: tab, partType, categoryId, groupId });
   const [toggling, setToggling] = useState<Part | null>(null);
   const columns: Column<Part>[] = [
     {
       key: "code",
-      header: "Part",
+      header: "Material Code",
       cell: (m) => (
         <div className="min-w-0">
-          <p className="font-medium whitespace-nowrap">{m.code}</p>
+          {m.materialCode ? <p className="font-medium whitespace-nowrap">{m.materialCode}</p> : <Badge tone="warning">Not entered yet</Badge>}
           <p className="line-clamp-1 max-w-sm text-xs text-muted">{m.description}</p>
         </div>
       ),
     },
-    {
-      key: "type",
-      header: "Type",
-      cell: (m) => (
-        <div className="text-sm">
-          <p className="whitespace-nowrap">{PART_TYPE_LABEL[m.partType]}</p>
-        </div>
-      ),
-    },
+    ...(finished
+      ? ([
+          { key: "partCode", header: "Part Code", cell: (m) => <span className="whitespace-nowrap">{m.code}</span> },
+          { key: "customer", header: "Customer", hideOnMobile: true, cell: (m) => m.product?.customerName ?? <span className="text-muted">—</span> },
+        ] satisfies Column<Part>[])
+      : ([{ key: "type", header: "Type", cell: (m) => <span className="whitespace-nowrap">{PART_TYPE_LABEL[m.partType]}</span> }] satisfies Column<Part>[])),
+    { key: "uom", header: "UOM", hideOnMobile: true, cell: (m) => m.uom },
     {
       key: "class",
       header: "Category / Group",
@@ -360,13 +362,21 @@ export function PartMasterPage() {
   ];
   // Old links: a finished label starts from its Master Card, any other part from its own journey.
   const wanted = params.get("new");
-  if (wanted) return <Navigate to={wanted === "fg" ? "/bom/new-product" : "/master-data/part-master/new"} replace />;
+  if (wanted) return <Navigate to={wanted === "fg" ? "/bom/new-product" : "/master-data/product-master/new"} replace />;
   return (
     <>
       <PageHeader
-        title="Part Master"
-        description="Every item code: raw materials, packaging and finished labels. A finished label is added by its Master Card."
-        crumbs={[{ label: "Master Data" }, { label: "Part Master" }]}
+        title="Product Master"
+        description={finished ? "Finished goods by the Material Code the WMS tracks. A finished good is added by its Master Card; enter its Material Code here." : "Raw materials, packaging and consumables by the Material Code the WMS tracks."}
+        crumbs={[{ label: "Master Data" }, { label: "Product Master" }]}
+      />
+      <Tabs<ProductList>
+        value={tab}
+        onChange={(t) => set({ list: t === "finished" ? t : "", partType: "", categoryId: "", groupId: "", q: "" })}
+        tabs={[
+          { id: "materials", label: "Raw Material" },
+          { id: "finished", label: "Finished Goods" },
+        ]}
       />
       <DataTable
         columns={columns}
@@ -379,18 +389,22 @@ export function PartMasterPage() {
         pageCount={list.data?.meta.pageCount}
         total={list.data?.meta.total}
         onPage={(p) => set({ page: String(p) })}
-        onRowClick={(m) => navigate(`/master-data/part-master/${m.id}`)}
+        onRowClick={(m) => navigate(`/master-data/product-master/${m.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, Part Code, supplier" />
-            <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Part type">
-              <option value="">All types</option>
-              {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
-                <option key={k} value={k}>
-                  {l}
-                </option>
-              ))}
-            </Select>
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder={finished ? "Material Code, Part Code, description" : "Material Code, description, supplier"} />
+            {!finished && (
+              <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Type">
+                <option value="">All types</option>
+                {Object.entries(PART_TYPE_LABEL)
+                  .filter(([k]) => k !== "FINISHED_GOOD")
+                  .map(([k, l]) => (
+                    <option key={k} value={k}>
+                      {l}
+                    </option>
+                  ))}
+              </Select>
+            )}
             <Select value={categoryId} onChange={(e) => set({ categoryId: e.target.value, groupId: "" })} className="sm:w-44" aria-label="Category">
               <option value="">All categories</option>
               {categories.data?.map((c) => (
@@ -415,18 +429,18 @@ export function PartMasterPage() {
               <option value="INACTIVE">Inactive / obsolete</option>
             </Select>
             <div className="flex-1" />
-            {manage && (
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/master-data/part-master/new")}>
-                New part
+            {manage && !finished && (
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/master-data/product-master/new")}>
+                New material
               </Button>
             )}
           </>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || categoryId || partType ? "No parts match." : "No parts yet."}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || categoryId || partType ? "No product matches." : finished ? "No finished goods yet." : "No materials yet."}</p>}
       />
       {toggling && (
         <StatusToggle
-          what="part"
+          what={toggling.partType === "FINISHED_GOOD" ? "finished good" : "material"}
           code={toggling.code}
           status={toggling.status}
           path={`/materials/${toggling.id}/status`}
@@ -438,7 +452,7 @@ export function PartMasterPage() {
   );
 }
 
-type PartForm = Record<"code" | "description" | "uom" | "partType" | "bomId" | "specification" | "source" | "categoryId" | "groupId" | "supplierName" | "supplierPartNo" | "remarks" | SpecKey, string>;
+type PartForm = Record<"code" | "materialCode" | "description" | "uom" | "partType" | "bomId" | "specification" | "source" | "categoryId" | "groupId" | "supplierName" | "supplierPartNo" | "remarks" | SpecKey, string>;
 const SPEC_KEYS: SpecKey[] = ["stockForm", "widthMm", "lengthM", "thicknessMicron", "gsm", "faceFinish", "adhesive", "liner", "coreIdMm", "colour", "system", "shelfLifeDays", "certifications"];
 const NUMERIC: SpecKey[] = ["widthMm", "lengthM", "thicknessMicron", "gsm", "coreIdMm", "shelfLifeDays"];
 const SOURCES = ["Purchased", "Manufactured", "Customer supplied", "Local", "Import"];
@@ -453,6 +467,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
   const [form, setForm] = useState<PartForm>(() => {
     const f = {
       code: part.code,
+      materialCode: part.materialCode ?? "",
       description: part.description,
       uom: part.uom,
       partType: part.partType,
@@ -494,6 +509,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
       supplierPartNo: form.supplierPartNo,
       remarks: form.remarks,
     };
+    if (fg) payload.materialCode = form.materialCode;
     if (fg && !part.product) payload.bomId = form.bomId || null;
     // Only the fields this kind shows are sent; values saved earlier for other fields are kept.
     for (const k of SPEC_KEYS) if (shown.has(k)) payload[k] = k === "stockForm" ? form[k] || null : form[k];
@@ -534,10 +550,15 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
     >
       <form id="part-form" onSubmit={submit} className="space-y-5" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Part code" required error={field("code")} hint={fg && !part.product ? "Comes with the artwork chosen below." : "Codes can't be changed."}>
+          {fg && (
+            <Field label="Material Code" error={field("materialCode")} hint="The code the WMS tracks this finished good by." className="sm:col-span-2">
+              {(p) => <Input {...p} value={form.materialCode} maxLength={40} onChange={set("materialCode")} />}
+            </Field>
+          )}
+          <Field label={fg ? "Part Code" : "Material Code"} required error={field("code")} hint={fg && !part.product ? "Comes with the artwork chosen below." : "Codes can't be changed."}>
             {(p) => <Input {...p} value={fg && !part.product && form.bomId && artNo ? artNo : form.code} disabled />}
           </Field>
-          <Field label="Part type" required error={field("partType")} hint={part.product ? "Has a Master Card: stays a finished good." : undefined}>
+          <Field label="Type" required error={field("partType")} hint={part.product ? "Has a Master Card: stays a finished good." : undefined}>
             {(p) => (
               <Select {...p} value={form.partType} disabled={!!part.product} onChange={(e) => setForm((f) => ({ ...f, partType: e.target.value, bomId: e.target.value === "FINISHED_GOOD" ? f.bomId : "" }))}>
                 {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
@@ -548,7 +569,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
               </Select>
             )}
           </Field>
-          <Field label="Part description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
+          <Field label="Description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
           {fg && (
             <Field label="Artwork" error={field("bomId")} className="sm:col-span-2" hint={part.product ? "Fixed once the Master Card exists." : "Part Codes not yet used by another finished-good part. You can add it later."}>
               {(p) =>
@@ -595,7 +616,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
               </>
             )}
           </Field>
-          <Field label="Part category" error={field("categoryId")}>
+          <Field label="Product category" error={field("categoryId")}>
             {(p) => (
               <Select {...p} value={form.categoryId} onChange={(e) => setForm((f) => ({ ...f, categoryId: e.target.value, groupId: "" }))}>
                 <option value="">Not classified</option>
@@ -609,7 +630,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
               </Select>
             )}
           </Field>
-          <Field label="Part group" error={field("groupId")}>
+          <Field label="Product group" error={field("groupId")}>
             {(p) => (
               <Select {...p} value={form.groupId} disabled={!form.categoryId} onChange={set("groupId")}>
                 <option value="">{form.categoryId ? "No group" : "Choose a category first"}</option>
@@ -706,9 +727,9 @@ export function PartDetailPage() {
   return (
     <>
       <PageHeader
-        title={p.code}
+        title={p.materialCode ?? p.code}
         description={p.description}
-        crumbs={[{ label: "Master Data" }, { label: "Part Master", to: "/master-data/part-master" }, { label: p.code }]}
+        crumbs={[{ label: "Master Data" }, { label: "Product Master", to: `/master-data/product-master${p.partType === "FINISHED_GOOD" ? "?list=finished" : ""}` }, { label: p.materialCode ?? p.code }]}
         actions={
           <>
             {p.product && (
@@ -765,11 +786,13 @@ export function PartDetailPage() {
       {tab === "general" && (
         <Card title="General">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr_11rem_1fr]">
-            <Row label="Part code">{p.code}</Row>
+            <Row label="Material Code">{p.materialCode ?? <Badge tone="warning">Not entered yet</Badge>}</Row>
+            {p.partType === "FINISHED_GOOD" && <Row label="Part Code">{p.code}</Row>}
+            {p.partType === "FINISHED_GOOD" && <Row label="Customer">{p.product?.customerName}</Row>}
             <Row label="Artwork">{p.bom ? <Link to={`/bom/${p.bom.id}`} className="text-primary hover:underline">{p.bom.labelDescription}</Link> : "—"}</Row>
-            <Row label="Part description">{p.description}</Row>
-            <Row label="Part category">{p.category?.name}</Row>
-            <Row label="Part group">{p.group?.name}</Row>
+            <Row label="Description">{p.description}</Row>
+            <Row label="Product category">{p.category?.name}</Row>
+            <Row label="Product group">{p.group?.name}</Row>
             <Row label="Part UOM">{p.uom}</Row>
             <Row label="Source">{p.source}</Row>
             <Row label="Supplier">{[p.supplierName, p.supplierPartNo].filter(Boolean).join(" · ") || null}</Row>

@@ -16,7 +16,9 @@ import { uomCode } from "./uom";
 import { checkUoms } from "../masterdata/references.routes";
 
 /**
- * Part Master (table "materials", mounted at /materials): every item code –
+ * Product Master (table "materials", mounted at /materials): every item by its
+ * Material Code, the code the WMS tracks. Raw materials have it as `code`; a
+ * finished good's `code` is its Part Code and `materialCode` its Material Code –
  * raw materials, packaging, and finished labels. A finished-good part's
  * Artwork No. is its Part Code (one each); giving it one creates the record
  * that holds its Master Card revisions. Sections follow TBS: General,
@@ -82,7 +84,7 @@ const baseShape = {
   uom: uomCode,
   partType: z.enum(PART_TYPES).optional(),
   bomId: z.uuid({ message: "Choose the Part Code" }).nullable().optional(),
-  nmiNo: text(40),
+  materialCode: z.preprocess((v) => (typeof v === "string" && !v.trim() ? null : v), code(40, "material code").nullable().optional()),
   specification: text(1000),
   source: text(40),
   categoryId: z.uuid({ message: "Choose a category" }).nullable().optional(),
@@ -102,6 +104,8 @@ const listSchema = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
   partType: z.enum(PART_TYPES).optional(),
+  /** Tab of the Product Master: finished goods, or everything else. */
+  list: z.enum(["materials", "finished"]).optional(),
   categoryId: z.uuid().optional(),
   groupId: z.uuid().optional(),
   sort: z.enum(["code:asc", "code:desc", "description:asc", "description:desc", "updatedAt:desc"]).default("code:asc"),
@@ -115,7 +119,7 @@ const PART_INCLUDE = {
   category: { select: { id: true, code: true, name: true, kind: true, status: true } },
   group: { select: { id: true, code: true, name: true, status: true } },
   bom: { select: { id: true, fatherCode: true, labelDescription: true } },
-  product: { select: { id: true, currentCardRevNo: true } },
+  product: { select: { id: true, currentCardRevNo: true, customerName: true } },
   image: true,
 } as const;
 type PartRow = Prisma.MaterialGetPayload<{ include: typeof PART_INCLUDE }>;
@@ -129,9 +133,10 @@ function plain<T extends Record<string, unknown>>(m: T) {
 }
 const partView = (m: PartRow, names: Map<string, string> = new Map()) => {
   // Stock columns (reorder level / qty, max qty) belong to the WMS: not shown.
-  const { image, reorderLevel: _rl, reorderQty: _rq, maxQty: _mq, ...rest } = m;
+  const { image, reorderLevel: _rl, reorderQty: _rq, maxQty: _mq, nmiNo: _old, ...rest } = m;
   return {
     ...plain(rest),
+    materialCode: m.partType === "FINISHED_GOOD" ? m.materialCode : m.code,
     image: image ? fileView(image) : null,
     updatedBy: m.updatedById ? (names.get(m.updatedById) ?? null) : null,
     obsoleteBy: m.obsoleteById ? (names.get(m.obsoleteById) ?? null) : null,
@@ -152,10 +157,12 @@ async function checkClassification(tx: Tx, next: { categoryId: string | null; gr
   }
 }
 
-async function checkUnique(tx: Tx, id: string | null, nmiNo: string | null | undefined) {
-  if (!nmiNo) return;
-  const other = await tx.material.findUnique({ where: { nmiNo } });
-  if (other && other.id !== id) throw errors.validation([{ path: "nmiNo", message: `NMI No. ${nmiNo} is already used by ${other.code}` }]);
+/** A Material Code names one item: it is no other item's Material Code or code. */
+async function checkMaterialCode(tx: Tx, id: string | null, partType: string, materialCode: string | null | undefined) {
+  if (!materialCode) return;
+  if (partType !== "FINISHED_GOOD") throw errors.validation([{ path: "materialCode", message: "Only a finished good has a separate Material Code" }]);
+  const other = await tx.material.findFirst({ where: { ...(id ? { id: { not: id } } : {}), OR: [{ materialCode }, { code: materialCode }] }, select: { code: true } });
+  if (other) throw errors.validation([{ path: "materialCode", message: `Material Code ${materialCode} is already used by ${other.code}` }]);
 }
 
 /** One Part Code is the Artwork No. of one finished-good part. */
@@ -206,11 +213,11 @@ export function materialRoutes(deps: Deps) {
     const [field, dir] = q0.sort.split(":") as [string, "asc" | "desc"];
     const where: Prisma.MaterialWhereInput = {
       ...(q0.status ? { status: q0.status } : {}),
-      ...(q0.partType ? { partType: q0.partType } : {}),
+      AND: [q0.partType ? { partType: q0.partType } : {}, q0.list ? { partType: q0.list === "finished" ? "FINISHED_GOOD" : { not: "FINISHED_GOOD" } } : {}],
       ...(q0.categoryId ? { categoryId: q0.categoryId } : {}),
       ...(q0.groupId ? { groupId: q0.groupId } : {}),
       ...(q0.q
-        ? { OR: [{ code: { contains: q0.q } }, { description: { contains: q0.q } }, { supplierPartNo: { contains: q0.q } }, { supplierName: { contains: q0.q } }, { bom: { fatherCode: { contains: q0.q } } }] }
+        ? { OR: [{ code: { contains: q0.q } }, { materialCode: { contains: q0.q } }, { description: { contains: q0.q } }, { supplierPartNo: { contains: q0.q } }, { supplierName: { contains: q0.q } }, { bom: { fatherCode: { contains: q0.q } } }] }
         : {}),
     };
     const [total, rows] = await Promise.all([
@@ -273,10 +280,10 @@ export function materialRoutes(deps: Deps) {
       if (input.bomId && partType !== "FINISHED_GOOD") throw errors.validation([{ path: "bomId", message: "Only finished-good parts have an Artwork No." }]);
       await checkUoms(tx, [{ path: "uom", uom: input.uom }]);
       await checkClassification(tx, { categoryId: input.categoryId ?? null, groupId: input.groupId ?? null });
-      await checkUnique(tx, null, input.nmiNo);
+      await checkMaterialCode(tx, null, partType, input.materialCode);
       await checkArtwork(tx, null, input.bomId);
       const code = await partCodeOf(tx, input.bomId, input.code);
-      if (await tx.material.findUnique({ where: { code } })) throw errors.validation([{ path: "code", message: "This part code already exists" }]);
+      if (await tx.material.findFirst({ where: { OR: [{ code }, { materialCode: code }] }, select: { id: true } })) throw errors.validation([{ path: "code", message: "This code already exists" }]);
       await attachImage(tx, input.imageFileId, now);
       const { obsolete, ...data } = input;
       const m = await tx.material.create({
@@ -312,7 +319,8 @@ export function materialRoutes(deps: Deps) {
       if (input.categoryId !== undefined && input.groupId === undefined && categoryId !== row.categoryId && row.groupId) input.groupId = null;
       const groupId = input.groupId !== undefined ? input.groupId : row.groupId;
       await checkClassification(tx, { categoryId, groupId }, row);
-      await checkUnique(tx, id, input.nmiNo);
+      if (partType !== "FINISHED_GOOD" && row.materialCode) input.materialCode = null;
+      await checkMaterialCode(tx, id, partType, input.materialCode);
       if (input.imageFileId !== undefined && input.imageFileId !== row.imageFileId) await attachImage(tx, input.imageFileId, now);
       const change = diff(before, input as Record<string, unknown>);
       if (change.changed) {

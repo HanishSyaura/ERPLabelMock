@@ -201,7 +201,7 @@ export function InspectionTemplatePage() {
     <>
       <PageHeader
         title="Inspection Template"
-        description="The checks an inspector fills in, and the set-up sheets of a process. A part category can have its own IQC template."
+        description="The checks an inspector fills in, and the set-up sheets of a process. A product category can have its own IQC template."
         crumbs={[{ label: "Master Data" }, { label: "Inspection Template" }]}
         actions={
           manage && (
@@ -288,7 +288,7 @@ function TemplateDialog({ template, onClose }: { template: InspectionTemplate | 
             )}
           </Field>
           {form.type === "IQC" && (
-            <Field label="Default for part category" error={field("partCategoryId")}>
+            <Field label="Default for product category" error={field("partCategoryId")}>
               {(p) => (
                 <Select {...p} value={form.partCategoryId} onChange={(e) => setForm((f) => ({ ...f, partCategoryId: e.target.value }))}>
                   <option value="">None (choose at Check In)</option>

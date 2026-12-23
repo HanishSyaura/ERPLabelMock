@@ -22,7 +22,7 @@ import { CardField, ColourQuantity, DieCutEntries, HeaderEntries, SpecificationE
 
 /**
  * New Master Card, start to end. The only way to make one: the finished-good part
- * is made here too, never first in Part Master. `?parent=<Part Code id>` starts
+ * is made here too, never first in Product Master. `?parent=<Part Code id>` starts
  * with a Part Code that has no Master Card yet. Every record gets what it needs:
  *   1 Part Code      an existing one without a Master Card (made first in the Part Code window)
  *   2 Component Codes      component materials and quantities (the BOM)
@@ -47,7 +47,7 @@ interface SonLine {
 interface Created {
   label: string;
   ref: string;
-  /** Not set for the part: nobody needs to go to Part Master to finish the card. */
+  /** Not set for the part: nobody needs to go to Product Master to finish the card. */
   to?: string;
 }
 /** A Part Code without a Master Card. */
@@ -304,7 +304,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const colours = picked?.artwork.colourCount ?? null;
   /** Entries the Part Code has already: not changed here. */
   const locked = new Set([picked?.customerCode && "customerCode", picked?.artwork.labelHeightMm && "labelHeightMm", picked?.artwork.labelWidthMm && "labelWidthMm"].filter(Boolean));
-  // Part Master takes 255 characters, a label description may be longer: then it is shortened here.
+  // Product Master takes 255 characters, a label description may be longer: then it is shortened here.
   const lockedDescription = part.description === picked?.labelDescription && part.description.length <= 255;
   const specField = (f: SpecField) => f.key === "afrfColor" && colours !== null ? (
     // Entered on the Part Code: shown for reference, changed there. Without a number there it is entered here.
@@ -393,7 +393,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
           </Button>
           <p className="mt-3 text-xs text-muted">
             Material missing?{" "}
-            <Link to="/master-data/part-master/new" target="_blank" className="text-primary hover:underline">
+            <Link to="/master-data/product-master/new" target="_blank" className="text-primary hover:underline">
               Add it as a new part
             </Link>{" "}
             and search again.
@@ -403,7 +403,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
       {step === "part" && (
         <Card title="3. Part details of the finished label">
-          <p className="mb-3 text-sm text-muted">The code orders use for this label. It is added to Part Master for you when you create the Master Card.</p>
+          <p className="mb-3 text-sm text-muted">The code orders use for this label. It is added to Product Master for you when you create the Master Card.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Part Code">{(p) => <Input {...p} value={artNo} disabled />}</Field>
             <PartUom value={part} onChange={(v) => setPart((x) => ({ ...x, ...v }))} />

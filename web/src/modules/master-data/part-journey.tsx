@@ -12,7 +12,7 @@ import { NotInMaster, SUPPLIER_NAMES_LIST, SupplierNameOptions } from "./referen
 import { PART_KIND_LABEL, PART_TYPE_LABEL, specFieldsFor, specMeta, usePartCategories, usePartGroups, type PartType, type SpecKey } from "./api";
 
 /**
- * New part (raw material, packaging, consumable, semi-finished), start to end:
+ * New material (raw material, packaging, consumable, semi-finished), start to end:
  *   1 Type      part type, category (decides the technical fields), group
  *   2 General   code, description, UOM, source, specification, supplier
  *   3 Technical the fields of the category kind (width, thickness, adhesive…)
@@ -48,7 +48,7 @@ export function NewPartJourney() {
   const check = (s: StepId) => {
     const e: Record<string, string> = {};
     if (s === "general") {
-      if (!(f.code ?? "").trim()) e.code = "Enter the part code";
+      if (!(f.code ?? "").trim()) e.code = "Enter the Material Code";
       if (!(f.description ?? "").trim()) e.description = "Enter the description";
       if (!f.uom) e.uom = "Choose the unit";
     }
@@ -97,14 +97,14 @@ export function NewPartJourney() {
 
   return (
     <>
-      <PageHeader title="New part" description="Add a material, packaging or consumable to Part Master, step by step." crumbs={[{ label: "Master Data" }, { label: "Part Master", to: "/master-data/part-master" }, { label: "New part" }]} />
+      <PageHeader title="New material" description="Add a material, packaging or consumable to Product Master, step by step." crumbs={[{ label: "Master Data" }, { label: "Product Master", to: "/master-data/product-master" }, { label: "New material" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || busy ? undefined : go} locked={(s) => s === "done"} />
       </Card>
       {errors.form && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{errors.form}</p>}
 
       {step === "type" && (
-        <Card title="1. What kind of part?">
+        <Card title="1. What kind of material?">
           <div className="mb-4 grid gap-2 sm:grid-cols-4">
             {(["RAW_MATERIAL", "PACKAGING", "CONSUMABLE", "SEMI_FINISHED"] as PartType[]).map((t) => (
               <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm ${f.partType === t ? "border-primary bg-primary-soft" : "border-line"}`}>
@@ -121,7 +121,7 @@ export function NewPartJourney() {
             .
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Part category" error={errors.categoryId} hint="Decides which technical fields the part has.">
+            <Field label="Product category" error={errors.categoryId} hint="Decides which technical fields the part has.">
               {(p) => (
                 <Select {...p} value={f.categoryId} onChange={(e) => setF((x) => ({ ...x, categoryId: e.target.value, groupId: "" }))}>
                   <option value="">Not classified</option>
@@ -133,7 +133,7 @@ export function NewPartJourney() {
                 </Select>
               )}
             </Field>
-            <Field label="Part group" error={errors.groupId}>
+            <Field label="Product group" error={errors.groupId}>
               {(p) => (
                 <Select {...p} value={f.groupId} disabled={!f.categoryId} onChange={set("groupId")}>
                   <option value="">{f.categoryId ? "No group" : "Choose a category first"}</option>
@@ -152,7 +152,7 @@ export function NewPartJourney() {
       {step === "general" && (
         <Card title="2. General">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Part code" required error={errors.code}>{(p) => <Input {...p} value={f.code} onChange={set("code")} autoFocus />}</Field>
+            <Field label="Material Code" required error={errors.code}>{(p) => <Input {...p} value={f.code} onChange={set("code")} autoFocus />}</Field>
             <Field label="Part UOM" required error={errors.uom}>
               {(p) => (
                 <Select {...p} value={f.uom} onChange={set("uom")}>
@@ -165,7 +165,7 @@ export function NewPartJourney() {
                 </Select>
               )}
             </Field>
-            <Field label="Part description" required className="sm:col-span-2" error={errors.description}>{(p) => <Input {...p} value={f.description} onChange={set("description")} />}</Field>
+            <Field label="Description" required className="sm:col-span-2" error={errors.description}>{(p) => <Input {...p} value={f.description} onChange={set("description")} />}</Field>
             <Field label="Source">
               {(p) => (
                 <>
@@ -266,23 +266,23 @@ export function NewPartJourney() {
 
       {step === "done" && created && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <Card title="Part created">
+          <Card title="Material created">
             <p className="flex items-center gap-2 text-sm">
               <CheckCircle2 className="size-4 text-success" />
-              <Link to={`/master-data/part-master/${created.id}`} className="font-medium text-primary hover:underline">
+              <Link to={`/master-data/product-master/${created.id}`} className="font-medium text-primary hover:underline">
                 {created.code}
               </Link>
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => navigate(`/master-data/part-master/${created.id}`)}>
-                Open the part
+              <Button variant="primary" onClick={() => navigate(`/master-data/product-master/${created.id}`)}>
+                Open the material
               </Button>
               <Button onClick={() => window.location.reload()}>Add another</Button>
             </div>
           </Card>
           <NextJourney
             items={[
-              { label: "UOM conversion", detail: "On the part's tabs in Part Master.", action: <Link to={`/master-data/part-master/${created.id}?tab=uom`} className="text-xs text-primary hover:underline">Part</Link> },
+              { label: "UOM conversion", detail: "On the material's tabs in Product Master.", action: <Link to={`/master-data/product-master/${created.id}?tab=uom`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
               { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Part Code, or in New Master Card.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
@@ -301,7 +301,7 @@ export function NewPartJourney() {
           <div className="flex-1" />
           {step === "review" ? (
             <Button variant="primary" loading={busy} disabled={!can("bom.material.manage")} onClick={() => void create()}>
-              Create part
+              Create material
             </Button>
           ) : (
             <Button variant="primary" onClick={() => go(ORDER[index + 1]!)}>

@@ -121,7 +121,7 @@ export function TargetDialog({ standard, onClose, onSaved }: { standard: ColourS
             {sel("geometry", "Geometry", GEOMETRIES)}
             {sel("backing", "Backing", BACKINGS)}
             {txt("instrument", "Instrument", { placeholder: "Make and model" })}
-            <Field label="Measured on (substrate)" className="sm:col-span-2" error={field("substrateId")} hint="Material from Part Master. The same ink gives another colour on another material.">
+            <Field label="Measured on (substrate)" className="sm:col-span-2" error={field("substrateId")} hint="Material from Product Master. The same ink gives another colour on another material.">
               {() => (
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">

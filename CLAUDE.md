@@ -35,7 +35,7 @@ Run typecheck, test and build before declaring work done.
   the component in `PAGE_REGISTRY` (`web/src/app/router.tsx`) when done.
   Detail/create routes go in `MODULE_ROUTES`. All master data lists sit in
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
-  Part Master, Part Group Master, Part Category Master, (Die Cut Master: not in the menu since 2026-12-23, user request; page, data and die picker stay, opened from the Master data setup journey),
+  Product Master, Product Group Master, Product Category Master, (Die Cut Master: not in the menu since 2026-12-23, user request; page, data and die picker stay, opened from the Master data setup journey),
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
   Master, Inspection Template, Colour Standard Master, Unit of Measure, Customer Master, End User
   Master, Supplier Master,
@@ -57,6 +57,13 @@ Run typecheck, test and build before declaring work done.
   Orders are completed from the PJO detail page; the four material registers
   are tabs of one Material Movement register; the BOM page is one Parent Code
   list with its product.
+- **Product Master replaces Part Master (2026-12-23, user request):** `/master-data/product-master`, table `materials`,
+  tabs Raw Material (everything but finished goods) and Finished Goods. It holds **Material Codes**, the codes the WMS tracks
+  (text only, no integration): a raw material's is `code`; a finished good's is `material_code` (optional, unique over both
+  columns, `checkMaterialCode()`), next to its Part Code (`code`). A **Part Code** is something else: one unique code per label with artwork,
+  customer, label description, raw material, colour and measurement (the `boms` row). Never call the item list Part Master
+  on screen; "Part Master" in these notes = Product Master. **NMI No is removed from the whole system** (user request); only the
+  unused `nmi_no` column stays because other worktrees share the database.
 - **Part Master / Master Card (2026-11-24):** Part Master (`materials`) is the
   only item list – raw materials, packaging and finished goods (`partType`).
   A finished-good part's Artwork No. = its Parent Code (`materials.bom_id`,
@@ -69,13 +76,12 @@ Run typecheck, test and build before declaring work done.
   (chosen, or `?parent=`); no Part Code, no Master Card (2026-12-23, user request). The Part Code window
   (`PartCodeDialog`) also updates the artwork of an existing Part Code, chosen first with
   separate filters; only the file and a change note are entered there.
-  **NMI No. (2026-12-22, user request)** is shown (the draft form has the entries of New Master Card in the same places, `HeaderEntries` … in `card-fields.tsx`, 2026-12-23: NMI No., Mate, Detail and Special Instruction are not entered, only shown there while an older card has one; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`) and never printed (2026-12-23, user request); it stays hidden in
-  Part Master, lists and search.
+  The draft form has the entries of New Master Card in the same places, `HeaderEntries` … in `card-fields.tsx`, 2026-12-23: Mate, Detail and Special Instruction are not entered, only shown there while an older card has one; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`.
   The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
   Process Detail - Engineering, Review & release – `SECTIONS`), entries in the same places as the customer's
   screens (2026-12-23, user request; `card-fields.tsx`, shared with New Master Card).
   **Card format (2026-12-22, user request): only the entries of the customer's card** –
-  `SPEC_GROUPS` (web), `FORMAT_KEYS` (`product.service.ts`), `card-process.tsx`: header (NMI No., part
+  `SPEC_GROUPS` (web), `FORMAT_KEYS` (`product.service.ts`), `card-process.tsx`: header (part
   code, art no., measurement H x W, customer / part code, end user, prepared / approved by), Product
   Specification, BOM detail (material search that adds a Component Code, Manual QPA tick; sizes shown from Part Master), Die Cut Spec, Process Detail (no Printing Machine block since 2026-12-23: it repeated the printing step). Don't add
   others. Label shape / gaps / core / print method / colours, waste allowance, `usedFromSeq` and
@@ -149,7 +155,7 @@ Run typecheck, test and build before declaring work done.
   (tables split by row with repeated headings); print and PDF (html-to-image +
   jsPDF, loaded on demand) use the same pages. Paper colours are the fixed
   `.doc-paper` tokens (always light). The **Master Card** prints only the customer's sheet (2026-12-22, user
-  request: Art No … Packing, revision strip, prepared / approved by; no NMI No since 2026-12-23, user request); its built-in layout has no
+  request: Art No … Packing, revision strip, prepared / approved by); its built-in layout has no
   letterhead or footer (`bare`), artwork is an optional section, and Machine / Setup / Speed list the
   machines of the step's category (`stepMachines()`), never a chosen machine. Shipping labels keep their own label templates.
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all

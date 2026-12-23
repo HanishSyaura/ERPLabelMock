@@ -137,19 +137,28 @@ describe("Die Cut Master", () => {
 
 describe("Part Master TBS sections", () => {
   it("raises the revision on technical changes, keeps UOM conversions, leaves stock to the WMS, and obsoletes parts", async () => {
-    const p = (await admin.post("/materials", { code: "PP80", description: "PP 80", uom: "M2", nmiNo: "NMI-1", source: "Purchased", pcsPerRoll: 1000, reorderLevel: 500, leadTimeDays: 14, overReceivePct: 5, requireIqc: true }).expect(201)).body.data;
-    expect(p).toMatchObject({ revisionNo: 0, nmiNo: "NMI-1", pcsPerRoll: "1000", leadTimeDays: 14, overReceivePct: 5, requireIqc: true });
+    const p = (await admin.post("/materials", { code: "PP80", description: "PP 80", uom: "M2", source: "Purchased", pcsPerRoll: 1000, reorderLevel: 500, leadTimeDays: 14, overReceivePct: 5, requireIqc: true }).expect(201)).body.data;
+    expect(p).toMatchObject({ revisionNo: 0, materialCode: "PP80", pcsPerRoll: "1000", leadTimeDays: 14, overReceivePct: 5, requireIqc: true });
     // Stock (reorder, quantities per location) is kept in the WMS, not here.
     expect(p).not.toHaveProperty("reorderLevel");
-    expect((await admin.post("/materials", { code: "PP81", description: "x", uom: "M2", nmiNo: "NMI-1" }).expect(422)).body.issues[0].path).toBe("nmiNo");
+    expect(p).not.toHaveProperty("nmiNo");
+    // Product Master: a finished good has its own Material Code, unique over every item; a raw material's is its code.
+    expect((await admin.post("/materials", { code: "PP81", description: "x", uom: "M2", materialCode: "MC-1" }).expect(422)).body.issues[0].path).toBe("materialCode");
+    const fg = (await admin.post("/materials", { code: "FG-1", description: "Label", uom: "PCS", partType: "FINISHED_GOOD" }).expect(201)).body.data;
+    expect(fg.materialCode).toBeNull();
+    expect((await admin.patch(`/materials/${fg.id}`, { materialCode: "PP80" }).expect(422)).body.issues[0].path).toBe("materialCode");
+    expect((await admin.patch(`/materials/${fg.id}`, { materialCode: "WMS-FG-1" }).expect(200)).body.data).toMatchObject({ code: "FG-1", materialCode: "WMS-FG-1", revisionNo: 0 });
+    expect((await admin.post("/materials", { code: "WMS-FG-1", description: "x", uom: "M2" }).expect(422)).body.issues[0].path).toBe("code");
+    const codes = async (q: string) => (await admin.get(`/materials?${q}`).expect(200)).body.data.map((x: { code: string }) => x.code);
+    expect(await codes("list=finished&q=WMS-FG")).toEqual(["FG-1"]);
+    expect(await codes("list=materials&q=WMS-FG")).toEqual([]);
+    expect(await codes("list=materials&q=PP80")).toEqual(["PP80"]);
+    expect((await admin.patch(`/materials/${fg.id}`, { materialCode: "" }).expect(200)).body.data.materialCode).toBeNull();
     // Shipping data doesn't revise the part; specification does.
     expect((await admin.patch(`/materials/${p.id}`, { leadTimeDays: 21 }).expect(200)).body.data.revisionNo).toBe(0);
     const r1 = (await admin.patch(`/materials/${p.id}`, { specification: "PP white gloss 80 µm" }).expect(200)).body.data;
     expect(r1.revisionNo).toBe(1);
     expect(r1.revisedAt).toBeTruthy();
-    // NMI No. is hidden (2026-12-22): edits that don't send it keep the saved number, and search doesn't match it.
-    expect(r1.nmiNo).toBe("NMI-1");
-    expect((await admin.get("/materials?q=NMI-1").expect(200)).body.data).toEqual([]);
 
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: 330 }, { uom: "M2", factor: 1 }] }).expect(422);
     await admin.put(`/materials/${p.id}/uom-conversions`, { items: [{ uom: "ROLL", factor: "330.5" }] }).expect(200);

@@ -64,7 +64,7 @@ export const MasterDataFlow = ({ flow }: { flow: SystemFlow }) => (
       warehouses: "warehouse-master",
       "part-categories": "part-category-master",
       "part-groups": "part-group-master",
-      parts: "part-master",
+      parts: "product-master",
       processes: "process",
       "machine-categories": "machine-category",
       machines: "machine",

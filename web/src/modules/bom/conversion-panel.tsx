@@ -112,7 +112,7 @@ export function ConversionPanel({ path, initialQty, uom }: { path: string; initi
         )}
       </div>
       <p className="mt-3 text-xs text-muted">
-        Metres are running metres of the full web, before slitting. Rolls are finished rolls. Weight uses the gsm in Part Master, which must be the total of face, adhesive and liner. Results are not rounded to whole labels or rolls.
+        Metres are running metres of the full web, before slitting. Rolls are finished rolls. Weight uses the gsm in Product Master, which must be the total of face, adhesive and liner. Results are not rounded to whole labels or rolls.
       </p>
     </Card>
   );

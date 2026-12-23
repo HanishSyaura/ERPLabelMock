@@ -20,7 +20,7 @@ export const cardFields = (title: string) => SPEC_GROUPS.find((g) => g.title ===
 
 /**
  * The entries in their places, the same in New Master Card and the draft form (user request
- * 2026-12-23). Mate, Detail, Special Instruction and NMI No are not entered any more.
+ * 2026-12-23). Mate, Detail and Special Instruction are not entered any more.
  */
 type Entry = (f: SpecField) => ReactNode;
 const place = (entry: Entry, title: string, keys: SpecField["key"][], as: Partial<SpecField> = {}) => keys.map((key) => entry({ ...cardFields(title).find((f) => f.key === key)!, span: 1, ...as }));

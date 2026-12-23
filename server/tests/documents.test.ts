@@ -70,7 +70,7 @@ describe("document templates", () => {
     const cat = (await a.post("/parts/categories", { code: "LS", name: "Label stock", kind: "LABEL_STOCK" }).expect(201)).body.data.id;
     await a.post("/materials", { code: "PPWHITE80", description: "PP white 80", uom: "M2", categoryId: cat }).expect(201);
     const hits = (await a.get("/dashboard/find?q=PPWH").expect(200)).body.data;
-    expect(hits[0]).toMatchObject({ type: "Part", label: "PPWHITE80" });
+    expect(hits[0]).toMatchObject({ type: "Material", label: "PPWHITE80" });
     await a.get("/dashboard/find?q=P").expect(422);
 
     // Machines are found too, the exact code first

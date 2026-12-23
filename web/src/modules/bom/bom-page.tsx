@@ -18,7 +18,7 @@ import { PartCodeDialog } from "./bom-dialogs";
 export function MasterCardHomePage() {
   const [params] = useSearchParams();
   const raw = params.get("tab");
-  if (raw === "materials") return <Navigate to="/master-data/part-master" replace />;
+  if (raw === "materials") return <Navigate to="/master-data/product-master" replace />;
   if (raw === "products") return <Navigate to="/bom?product=with" replace />;
   return <LabelList />;
 }

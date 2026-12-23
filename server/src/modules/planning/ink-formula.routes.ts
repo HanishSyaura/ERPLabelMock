@@ -36,7 +36,7 @@ export function inkFormulaRoutes(deps: Deps) {
   const check = async (tx: Tx, input: { colourStandardId: string | null; lines: { materialId: string; sharePct: string | number }[] }) => {
     const parts = await tx.material.findMany({ where: { id: { in: input.lines.map((l) => l.materialId) }, status: "ACTIVE", partType: { not: "FINISHED_GOOD" } }, select: { id: true } });
     const issues = input.lines.flatMap((l, i) => [
-      ...(parts.some((p) => p.id === l.materialId) ? [] : [{ path: `lines.${i}.materialId`, message: "Choose an active material from Part Master" }]),
+      ...(parts.some((p) => p.id === l.materialId) ? [] : [{ path: `lines.${i}.materialId`, message: "Choose an active material from Product Master" }]),
       ...(input.lines.findIndex((x) => x.materialId === l.materialId) < i ? [{ path: `lines.${i}.materialId`, message: "This part is already in the formula" }] : []),
     ]);
     const total = input.lines.reduce((t, l) => t.plus(D(l.sharePct)), ZERO);

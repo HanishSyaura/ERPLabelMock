@@ -132,7 +132,7 @@ export function IqcReceivingJourney() {
             <Field label="Delivery order / GRN">{(p) => <Input {...p} value={lot.deliveryRef} onChange={(e) => setLot((l) => ({ ...l, deliveryRef: e.target.value }))} />}</Field>
             <Field label="Supplier" hint="Empty = the part's supplier.">{(p) => <><Input {...p} list={SUPPLIER_NAMES_LIST} value={lot.supplierName} onChange={(e) => setLot((l) => ({ ...l, supplierName: e.target.value }))} /><NotInMaster kind="supplierName" value={lot.supplierName} /><SupplierNameOptions /></>}</Field>
             <Field label="Sample size" hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={lot.sampleSize} onChange={(e) => setLot((l) => ({ ...l, sampleSize: e.target.value }))} />}</Field>
-            <Field label="Template" hint="Empty = the part category's default.">
+            <Field label="Template" hint="Empty = the product category's default.">
               {(p) => (
                 <Select {...p} value={lot.templateId} onChange={(e) => setLot((l) => ({ ...l, templateId: e.target.value }))}>
                   <option value="">Default</option>
