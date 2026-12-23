@@ -308,7 +308,7 @@ export function SupplierMasterPage() {
     path: "suppliers",
     title: "Supplier Master",
     noun: "supplier",
-    description: "Suppliers of label stock, inks, consumables and tooling. Part Master, Die Cut Master and IQC receiving pick the supplier from here.",
+    description: "Suppliers of label stock, inks, consumables and tooling. Part Master, dies and IQC receiving pick the supplier from here.",
     empty: "No suppliers yet.",
     columns: [
       { key: "code", header: "Supplier Code", cell: (s) => <span className="font-medium">{s.code}</span> },

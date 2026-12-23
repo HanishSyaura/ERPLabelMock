@@ -35,7 +35,7 @@ Run typecheck, test and build before declaring work done.
   the component in `PAGE_REGISTRY` (`web/src/app/router.tsx`) when done.
   Detail/create routes go in `MODULE_ROUTES`. All master data lists sit in
   the **Master Data** module (`/master-data/*`, user request 2026-11-23):
-  Part Master, Part Group Master, Part Category Master, Die Cut Master,
+  Part Master, Part Group Master, Part Category Master, (Die Cut Master: not in the menu since 2026-12-23, user request; page, data and die picker stay, opened from the Master data setup journey),
   Process, Machine Category, Machine, Routine Master, Reason Code, Defect
   Master, Inspection Template, Colour Standard Master, Unit of Measure, Customer Master, End User
   Master, Supplier Master,
@@ -69,7 +69,7 @@ Run typecheck, test and build before declaring work done.
   (chosen, or `?parent=`); no Part Code, no Master Card (2026-12-23, user request). The Part Code window
   (`PartCodeDialog`) also updates the artwork of an existing Part Code, chosen first with
   separate filters; only the file and a change note are entered there.
-  **NMI No. (2026-12-22, user request)** is shown, entered and printed on the Master Card only; it stays hidden in
+  **NMI No. (2026-12-22, user request)** is shown (the draft form has the entries of New Master Card in the same places, `HeaderEntries` … in `card-fields.tsx`, 2026-12-23: NMI No., Mate, Detail and Special Instruction are not entered, only shown there while an older card has one; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`) and printed on the Master Card only; it stays hidden in
   Part Master, lists and search.
   The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
   Process Detail - Engineering, Review & release – `SECTIONS`), entries in the same places as the customer's
@@ -77,7 +77,7 @@ Run typecheck, test and build before declaring work done.
   **Card format (2026-12-22, user request): only the entries of the customer's card** –
   `SPEC_GROUPS` (web), `FORMAT_KEYS` (`product.service.ts`), `card-process.tsx`: header (NMI No., part
   code, art no., measurement H x W, customer / part code, end user, prepared / approved by), Product
-  Specification, BOM detail (material search that adds a Component Code, Manual QPA tick; sizes shown from Part Master), Die Cut Spec, Process Detail, Printing Machine. Don't add
+  Specification, BOM detail (material search that adds a Component Code, Manual QPA tick; sizes shown from Part Master), Die Cut Spec, Process Detail (no Printing Machine block since 2026-12-23: it repeated the printing step). Don't add
   others. Label shape / gaps / core / print method / colours, waste allowance, `usedFromSeq` and
   per-part sizes are no longer entered: released cards keep them, the API still reads them, a new
   draft starts without them (`formatSpec()`). Labels per roll and rolls per carton come from Part Master
@@ -260,7 +260,10 @@ Run typecheck, test and build before declaring work done.
   step earliest (`machinesFor()` in `schedule.rules.ts`); a step already started
   or moved by a person keeps its machine. Auto schedule takes
   setup time and speed only from Master Data › Machine. The card also states a default machine, setup time,
-  speed and printing machines (2026-12-22, user request): shown on the card, not used by auto schedule.
+  and speed (2026-12-22, user request): shown on the card, not used by auto schedule.
+  Default machines are several per process since 2026-12-23 (`defaultMachineIds`, checkboxes of the category's machine codes; one `defaultMachineId`
+  on older cards, read with `defaultMachines()`). The Die Cut Code is typed (`spec.dieRef`, not checked; Feed Length and UPS are entered);
+  older cards keep `dieCutId` until another code is typed. One die on two Job Orders is known by its code (`dieKey()`).
 - **A Job Order step belongs to a machine (2026-12-09, user request):**
   `machine-lock.ts` is the one rule: started / moved → that machine; in the
   applied plan → the planned machine; else the Master Card's category. Any other

@@ -125,7 +125,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     steps: [
       { id: "artwork", title: "Part Code", permission: "bom.product.manage", keyIn: ["Choose a Part Code without a Master Card", "None yet: New Part Code (artwork, customer, description, materials, colors, measurement)"], result: "The Part Code the Master Card belongs to." },
       { id: "sons", title: "Component Codes", keyIn: ["Part from Part Master", "Quantity basis per component"], result: "BOM revision 01." },
-      { id: "part", title: "Part details", keyIn: ["Description, NMI No., unit", "Customer and customer part no."], result: "The label's part code, added to Part Master for you." },
+      { id: "part", title: "Part details", keyIn: ["Description, unit", "Customer and customer part no."], result: "The label's part code, added to Part Master for you." },
       { id: "card", title: "Master Card", keyIn: ["Header (measurement, customer, end user) and AFRF-CS", "Material spec: Manual QPA and die cut spec", "Process detail: routine, machines, setup time, output, speed"], result: "A draft Master Card; QPA is calculated by the server." },
       { id: "release", title: "Release", keyIn: ["Confirm release (and the reason for a new revision)"], result: "Production Job Orders can be created from it. Blocked only when the label needs customer approval or a golden sample of this revision." },
     ],

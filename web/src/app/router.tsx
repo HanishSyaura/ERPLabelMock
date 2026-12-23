@@ -187,6 +187,8 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
   ["/master-data/part-master/new", "bom.material.manage", NewPartJourney],
   ["/master-data/part-master/:id", "bom.view", PartDetailPage],
+  // Not in the menu (user request 2026-12-23): dies are kept from the Master data setup journey.
+  ["/master-data/die-cut-master", "planning.master.view", DieCutPage],
   ["/master-data/colour-standard-master/:id", "qc.colour.view", ColourStandardDetailPage],
   ["/planning/production-job-order/new", "planning.pjo.create", NewPjoJourneyPage],
   ["/planning/production-job-order/:id/finish", "planning.pjo.view", FinishOrderJourney],

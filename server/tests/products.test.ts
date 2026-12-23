@@ -271,7 +271,7 @@ describe("Master Card sections and QPA", () => {
     expect(after).toMatchObject({ customerName: "Fresh Valley Sdn Bhd", customerPartNo: "FV-77" });
   });
 
-  it("follows the card format: machines, setup and speed per step, a printing machine block, and no older entries in a new draft", async () => {
+  it("follows the card format: machines, setup and speed per step, and no older entries (printing machine block included) in a new draft", async () => {
     const pr = (await w.admin.post("/planning/processes", { code: "PRINT", name: "Printing", sequence: 10 }).expect(201)).body.data.id;
     const sl = (await w.admin.post("/planning/processes", { code: "SLIT", name: "Slitting", sequence: 20 }).expect(201)).body.data.id;
     const press = (await w.admin.post("/planning/machine-categories", { code: "PRESS", name: "Press", processIds: [pr] }).expect(201)).body.data.id;
@@ -288,7 +288,8 @@ describe("Master Card sections and QPA", () => {
     const get = async () => (await w.planner.get(`/products/${id}`).expect(200)).body.data;
     expect((await get()).draft.spec).toEqual({ customerCode: "A012", sampleCount: 300 });
 
-    const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", winding: "3", sampleCount: 300 };
+    // No end user: optional since 2026-12-23, the card is still released.
+    const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", winding: "3", sampleCount: 300 };
     const save = (spec: object) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...base, ...spec } });
     const issue = async (spec: object) => (await save(spec).expect(422)).body.issues[0];
     const step = { seq: 1, machineCategoryId: press, defaultMachineId: fp, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "m/min" };
@@ -298,20 +299,29 @@ describe("Master Card sections and QPA", () => {
     const printing = { printingMachines: [{ machineCategoryId: press, machineId: fp }], printNoOfPrint: 1, printSetupMins: 20, printOutputPerPress: 6, printSpeed: 50, printSpeedUom: "m/min" };
     await save({ processDetail: [step], ...printing }).expect(200);
 
+    // Several default machines per process, each checked; the die code is typed, no Die Cut Master (2026-12-23).
+    const { defaultMachineId: _, ...many } = step;
+    expect(await issue({ processDetail: [{ ...many, defaultMachineIds: [fp, sr] }] })).toEqual({ path: "spec.processDetail.0.defaultMachineIds.1", message: "SR-01 is not in that machine category" });
+    await save({ processDetail: [{ ...many, defaultMachineIds: [fp] }], ...printing, dieRef: "D-2001", feedLengthMm: 254, feedUps: 6 }).expect(200);
+    expect((await get()).draft.spec).toMatchObject({ dieRef: "D-2001", processDetail: [{ seq: 1, defaultMachineIds: [fp] }] });
+    expect((await get()).draft.dieSpec).toMatchObject({ actualUps: 6, qpa: 42.333333 });
+
     // One core serves a roll of labels: its BOM quantity never counts per label. Pcs per roll come from Part Master.
     expect((await get()).draft.releaseProblems).toEqual([expect.stringMatching(/^QPA of .* needs the pcs per roll in Part Master, or a Manual QPA$/)]);
     await w.planner.patch(`/materials/${part.id}`, { pcsPerRoll: 2000, packQty: 12 }).expect(200);
     expect((await get()).draft.qpa[0]).toMatchObject({ qpa: 0.0005, source: "CALCULATED" });
     // A card saved through the API with entries of the older format.
-    await save({ processDetail: [{ ...step, setupWasteM: 50 }], ...printing, shape: "Circle", coreMm: 76, varnish: "Gloss" }).expect(200);
+    await save({ processDetail: [{ ...many, defaultMachineIds: [fp], setupWasteM: 50 }], ...printing, dieRef: "D-2001", shape: "Circle", coreMm: 76, varnish: "Gloss" }).expect(200);
     await w.planner.post(`/products/${id}/cards/${d.id}/release`).expect(200);
     // The release keeps the pcs per roll it was calculated with; Part Master changes only reach the next draft.
     await w.planner.patch(`/materials/${part.id}`, { pcsPerRoll: 1000 }).expect(200);
     await w.planner.post(`/products/${id}/cards`).expect(201);
     const after = await get();
-    expect(after.released.spec).toMatchObject({ shape: "Circle", labelsPerRoll: 2000, rollsPerCarton: 12 });
+    expect(after.released.spec).toMatchObject({ ...printing, shape: "Circle", labelsPerRoll: 2000, rollsPerCarton: 12 });
     expect(after.released.qpa[0].qpa).toBe(0.0005);
     expect(after.draft.qpa[0].qpa).toBe(0.001);
-    expect(after.draft.spec).toEqual({ ...base, processDetail: [step], ...printing, labelsPerRoll: 1000, rollsPerCarton: 12 });
+    // The next draft starts with the typed die code and the machines.
+    expect(after.draft.spec).toMatchObject({ dieRef: "D-2001", processDetail: [{ seq: 1, defaultMachineIds: [fp] }] });
+    expect(after.draft.spec).toEqual({ ...base, dieRef: "D-2001", processDetail: [{ ...many, defaultMachineIds: [fp] }], labelsPerRoll: 1000, rollsPerCarton: 12 });
   });
 });

@@ -8,7 +8,7 @@ import type { AuthUser, RequestContext } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import type { CardSpec } from "../bom/product.service";
 import { cardCategoryId } from "../shopfloor/machine-lock";
-import { dieSpec } from "../bom/qpa";
+import { dieKey, dieSpec } from "../bom/qpa";
 import { openInterruptions } from "../shopfloor/cut-queue.service";
 import { BLOCKED_MACHINE } from "../shopfloor/state";
 import { loadCalendar } from "./capacity.routes";
@@ -168,7 +168,7 @@ export async function loadScheduleInput(db: Db, now: Date, opts: RunOptions, urg
         processName: p.process.name,
         completed: p.status === "COMPLETED",
         remainingQty: left.get(p.id)!.remaining,
-        dieId: p.process.usesDie ? (die?.id ?? null) : null,
+        dieId: p.process.usesDie ? dieKey(spec?.dieRef, die) : null,
         runningMachineId: running(p.id)[0] ?? null,
         runningMachineIds: running(p.id),
         allowSplit: p.allowSplit,

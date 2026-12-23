@@ -56,6 +56,9 @@ export interface QpaLine {
 const round = (n: number) => Math.round(n * 1_000_000) / 1_000_000;
 const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString("en-US") : round(n).toLocaleString("en-US", { maximumFractionDigits: 6 }));
 
+/** The same die on two cards, typed or from the Die Cut Master: compared by its code. */
+export const dieKey = (typed: string | null | undefined, die?: { code: string } | null) => (die?.code ?? typed)?.trim().toUpperCase() || null;
+
 /** Die Cut Spec: feed length, feed / actual UPS and web length per label. */
 export function dieSpec(input: { feedLengthMm?: number | null; feedUps?: number | null; actualUps?: number | null; die?: { across: number; around: number; repeatMm: number | null } | null }) {
   const feedLengthMm = input.feedLengthMm ?? input.die?.repeatMm ?? null;
@@ -65,7 +68,7 @@ export function dieSpec(input: { feedLengthMm?: number | null; feedUps?: number 
   const formula =
     feedLengthMm && actualUps
       ? `Feed length ${fmt(feedLengthMm)} mm ÷ actual UPS ${fmt(actualUps)} = ${fmt(qpa!)} mm of web per label`
-      : "Needs the feed length and the UPS (choose a die, or enter them)";
+      : "Needs the feed length and the UPS of the card";
   return {
     feedLengthMm,
     feedLengthFrom: input.feedLengthMm != null ? "card" : input.die?.repeatMm != null ? "die repeat" : null,

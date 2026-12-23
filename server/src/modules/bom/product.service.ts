@@ -56,6 +56,7 @@ export const specSchema = z
     colours: str(200),
     varnish: str(120),
     finishing: str(200),
+    /** Die Cut Code typed on the card (2026-12-23); older cards point to the Die Cut Master with `dieCutId`. */
     dieRef: str(60),
     plateRef: str(60),
     customerRequirements: str(1000),
@@ -100,7 +101,9 @@ export const specSchema = z
         z.object({
           seq: z.number().int().min(1).max(100),
           machineCategoryId: z.uuid().nullable().optional(),
+          /** One machine on older cards; several since 2026-12-23. */
           defaultMachineId: z.uuid().nullable().optional(),
+          defaultMachineIds: z.array(z.uuid()).max(50).optional(),
           setupMins: mins.nullable().optional(),
           speed: speed.nullable().optional(),
           speedUom: speedUom.nullable().optional(),
@@ -112,7 +115,7 @@ export const specSchema = z
         }),
       )
       .max(30),
-    // Printing Machine block: up to three machines with one set of figures.
+    // Printing Machine block of older cards: it repeated the printing step, so it is no longer entered or carried to a new draft (2026-12-23).
     printingMachines: z.array(z.object({ machineCategoryId: z.uuid().nullable().optional(), machineId: z.uuid().nullable().optional() })).max(3),
     printNoOfPrint: z.number().int().min(0).max(100),
     printSetupMins: mins,
@@ -144,8 +147,7 @@ export type CardSpec = z.infer<typeof specSchema>;
 const FORMAT_KEYS = [
   "labelWidthMm", "labelHeightMm", "customerCode", "customerPartCode", "endUser",
   "afrfMaterial", "packingInstruction", "afrfForm", "afrfColor", "supplierCode", "afrfDetail", "afrfRemark", "winding", "specialInstruction",
-  "dieCutId", "sampleCount", "feedLengthMm", "feedUps", "actualUps",
-  "printNoOfPrint", "printSetupMins", "printOutputPerPress", "printSpeed", "printSpeedUom",
+  "dieRef", "dieCutId", "sampleCount", "feedLengthMm", "feedUps", "actualUps",
 ] as const satisfies readonly (keyof CardSpec)[];
 /** Not on the card: owned by Part Master (pcs per roll, rolls per pack), kept with the revision for QPA, conversion and labels. */
 const PACKING_KEYS = ["labelsPerRoll", "rollsPerCarton"] as const satisfies readonly (keyof CardSpec)[];
@@ -155,18 +157,11 @@ const pick = <T extends object>(o: T, keys: readonly (keyof T)[]) => Object.from
 
 /** What a new draft takes over from an earlier revision. */
 export function formatSpec(spec: CardSpec): CardSpec {
-  // Cards before 2026-12-08 kept the printing figures on each machine row; the block has one set.
-  const old = (spec.printingMachines?.[0] ?? {}) as { noOfPrint?: number; setupMins?: number; outputPerPress?: number; speed?: number };
   return cleanSpec({
-    printNoOfPrint: old.noOfPrint,
-    printSetupMins: old.setupMins,
-    printOutputPerPress: old.outputPerPress,
-    printSpeed: old.speed,
     sampleCount: DEFAULT_SAMPLE_COUNT,
     ...pick(spec, [...FORMAT_KEYS, ...PACKING_KEYS]),
     bomDetail: (spec.bomDetail ?? []).filter((b) => b.manualQpa != null).map((b) => ({ sonCode: b.sonCode, manualQpa: b.manualQpa })),
-    processDetail: (spec.processDetail ?? []).map((x) => ({ seq: x.seq, ...pick(x, ["machineCategoryId", "defaultMachineId", "setupMins", "outputPerPress", "noOfPrint", "speed", "speedUom"]) })),
-    printingMachines: (spec.printingMachines ?? []).slice(0, 3).map((m) => pick(m, ["machineCategoryId", "machineId"])),
+    processDetail: (spec.processDetail ?? []).map((x) => ({ seq: x.seq, ...pick(x, ["machineCategoryId", "defaultMachineId", "defaultMachineIds", "setupMins", "outputPerPress", "noOfPrint", "speed", "speedUom"]) })),
   });
 }
 
@@ -179,8 +174,7 @@ const withPacking = (spec: CardSpec, status: MasterCardRevision["status"], part:
 const REQUIRED: { key: keyof CardSpec; label: string }[] = [
   { key: "labelWidthMm", label: "Label width" },
   { key: "labelHeightMm", label: "Label height" },
-  { key: "customerCode", label: "Customer code" },
-  { key: "endUser", label: "End user" },
+  { key: "customerCode", label: "Customer" },
   { key: "winding", label: "Printing direction" },
 ];
 
@@ -207,7 +201,7 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   const printing = spec.printingMachines ?? [];
   const ids = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))];
   const catIds = ids([...rows, ...printing].map((x) => x.machineCategoryId));
-  const machineIds = ids([...rows.map((x) => x.defaultMachineId), ...printing.map((x) => x.machineId)]);
+  const machineIds = ids([...rows.flatMap((x) => [x.defaultMachineId, ...(x.defaultMachineIds ?? [])]), ...printing.map((x) => x.machineId)]);
   const cats = new Map((catIds.length ? await tx.machineCategory.findMany({ where: { id: { in: catIds } }, include: { processes: true } }) : []).map((c) => [c.id, c]));
   const machines = new Map((machineIds.length ? await tx.machine.findMany({ where: { id: { in: machineIds } }, include: { category: { include: { processes: true } } } }) : []).map((m) => [m.id, m]));
   const steps = new Map((routineId && (cats.size || machines.size) ? await tx.routineStep.findMany({ where: { routineId }, include: { process: true } }) : []).map((s) => [s.seq, s]));
@@ -228,6 +222,7 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   rows.forEach((x, i) => {
     checkCategory(x.machineCategoryId, `spec.processDetail.${i}.machineCategoryId`, steps.get(x.seq));
     checkMachine(x.defaultMachineId, x.machineCategoryId, `spec.processDetail.${i}.defaultMachineId`, steps.get(x.seq));
+    x.defaultMachineIds?.forEach((id, n) => checkMachine(id, x.machineCategoryId, `spec.processDetail.${i}.defaultMachineIds.${n}`, steps.get(x.seq)));
   });
   printing.forEach((x, i) => {
     checkCategory(x.machineCategoryId, `spec.printingMachines.${i}.machineCategoryId`, undefined);

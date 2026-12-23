@@ -40,6 +40,7 @@ export interface CardSpec {
   printingDirection?: string;
   specialInstruction?: string;
   // Die Cut Spec
+  /** Die of the Die Cut Master (cards before 2026-12-23); the code is typed in `dieRef` now. */
   dieCutId?: string;
   feedLengthMm?: number;
   sampleCount?: number;
@@ -48,7 +49,7 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
-  // Printing Machine block of Process Detail
+  // Printing Machine block, on cards before 2026-12-23
   printingMachines?: { machineCategoryId?: string | null; machineId?: string | null }[];
   printNoOfPrint?: number;
   printSetupMins?: number;
@@ -82,7 +83,9 @@ export interface BomDetailRow {
 export interface ProcessDetailRow {
   seq: number;
   machineCategoryId?: string | null;
+  /** One machine, on cards before 2026-12-23; read with `defaultMachines()`. */
   defaultMachineId?: string | null;
+  defaultMachineIds?: string[];
   setupMins?: number | null;
   outputPerPress?: number | null;
   noOfPrint?: number | null;
@@ -91,6 +94,7 @@ export interface ProcessDetailRow {
   setupWasteM?: number | null;
   runningWastePct?: number | null;
 }
+export const defaultMachines = (r: ProcessDetailRow | undefined) => r?.defaultMachineIds ?? (r?.defaultMachineId ? [r.defaultMachineId] : []);
 export interface QpaLine {
   sonCode: string;
   materialCode: string;
@@ -310,12 +314,14 @@ export const WINDINGS: { value: string; label: string }[] = [
   { value: "8", label: "8 – inside wound, left side first" },
 ];
 
-type FieldKind = "number" | "int" | "text" | "winding" | "long" | "customer" | "end-user" | "supplier";
+type FieldKind = "number" | "int" | "text" | "winding" | "long" | "customer" | "end-user" | "supplier" | "choice";
 export interface SpecField {
   key: keyof CardSpec;
   label: string;
   unit?: string;
   kind: FieldKind;
+  /** What a `choice` offers. */
+  options?: string[];
   required?: boolean;
   /** Columns taken out of 4 (default 2 = half of the card). */
   span?: 1 | 2 | 4;
@@ -329,8 +335,8 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
       { key: "labelHeightMm", label: "Measurement H", unit: "mm", kind: "number", required: true, span: 1 },
       { key: "labelWidthMm", label: "Measurement W", unit: "mm", kind: "number", required: true, span: 1 },
       { key: "customerPartCode", label: "Customer Part Code", kind: "text" },
-      { key: "customerCode", label: "Customer Code", kind: "customer", required: true },
-      { key: "endUser", label: "End User", kind: "end-user", required: true },
+      { key: "customerCode", label: "Customer", kind: "customer", required: true },
+      { key: "endUser", label: "End User", kind: "end-user" },
     ],
   },
   {
@@ -338,9 +344,9 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
     fields: [
       { key: "afrfMaterial", label: "Mate", kind: "long" },
       { key: "packingInstruction", label: "Packing Instruction", kind: "long", span: 1 },
-      { key: "afrfForm", label: "Form", kind: "text", span: 1 },
+      { key: "afrfForm", label: "Form", kind: "choice", options: ["Roll", "Sheet"], span: 1 },
       { key: "afrfColor", label: "Color", kind: "long" },
-      { key: "supplierCode", label: "Supplier Code", kind: "supplier" },
+      { key: "supplierCode", label: "Supplier", kind: "supplier" },
       { key: "afrfDetail", label: "Detail", kind: "long", rows: 4 },
       { key: "afrfRemark", label: "Remark", kind: "long", rows: 4 },
       { key: "winding", label: "Printing Direction", kind: "winding", required: true, span: 4 },
@@ -350,6 +356,7 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
     title: "Die Cut Spec",
     fields: [
+      { key: "dieRef", label: "Die Cut Code", kind: "text" },
       { key: "sampleCount", label: "Sample Count", kind: "int" },
       { key: "feedLengthMm", label: "Feed Length", unit: "mm", kind: "number" },
       { key: "feedUps", label: "Feed UPS", unit: "UPS", kind: "int" },
