@@ -179,8 +179,7 @@ const withPacking = (spec: CardSpec, status: MasterCardRevision["status"], part:
 const REQUIRED: { key: keyof CardSpec; label: string }[] = [
   { key: "labelWidthMm", label: "Label width" },
   { key: "labelHeightMm", label: "Label height" },
-  { key: "customerCode", label: "Customer code" },
-  { key: "endUser", label: "End user" },
+  { key: "customerCode", label: "Customer" },
   { key: "winding", label: "Printing direction" },
 ];
 

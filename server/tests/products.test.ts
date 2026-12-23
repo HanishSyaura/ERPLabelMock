@@ -288,7 +288,8 @@ describe("Master Card sections and QPA", () => {
     const get = async () => (await w.planner.get(`/products/${id}`).expect(200)).body.data;
     expect((await get()).draft.spec).toEqual({ customerCode: "A012", sampleCount: 300 });
 
-    const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", winding: "3", sampleCount: 300 };
+    // No end user: optional since 2026-12-23, the card is still released.
+    const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", winding: "3", sampleCount: 300 };
     const save = (spec: object) => w.planner.patch(`/products/${id}/cards/${d.id}`, { routineId, spec: { ...base, ...spec } });
     const issue = async (spec: object) => (await save(spec).expect(422)).body.issues[0];
     const step = { seq: 1, machineCategoryId: press, defaultMachineId: fp, setupMins: 30, outputPerPress: 6, noOfPrint: 4, speed: 60, speedUom: "m/min" };

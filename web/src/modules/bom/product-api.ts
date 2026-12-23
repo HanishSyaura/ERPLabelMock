@@ -310,12 +310,14 @@ export const WINDINGS: { value: string; label: string }[] = [
   { value: "8", label: "8 – inside wound, left side first" },
 ];
 
-type FieldKind = "number" | "int" | "text" | "winding" | "long" | "customer" | "end-user" | "supplier";
+type FieldKind = "number" | "int" | "text" | "winding" | "long" | "customer" | "end-user" | "supplier" | "choice";
 export interface SpecField {
   key: keyof CardSpec;
   label: string;
   unit?: string;
   kind: FieldKind;
+  /** What a `choice` offers. */
+  options?: string[];
   required?: boolean;
   /** Columns taken out of 4 (default 2 = half of the card). */
   span?: 1 | 2 | 4;
@@ -329,8 +331,8 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
       { key: "labelHeightMm", label: "Measurement H", unit: "mm", kind: "number", required: true, span: 1 },
       { key: "labelWidthMm", label: "Measurement W", unit: "mm", kind: "number", required: true, span: 1 },
       { key: "customerPartCode", label: "Customer Part Code", kind: "text" },
-      { key: "customerCode", label: "Customer Code", kind: "customer", required: true },
-      { key: "endUser", label: "End User", kind: "end-user", required: true },
+      { key: "customerCode", label: "Customer", kind: "customer", required: true },
+      { key: "endUser", label: "End User", kind: "end-user" },
     ],
   },
   {
@@ -338,9 +340,9 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
     fields: [
       { key: "afrfMaterial", label: "Mate", kind: "long" },
       { key: "packingInstruction", label: "Packing Instruction", kind: "long", span: 1 },
-      { key: "afrfForm", label: "Form", kind: "text", span: 1 },
+      { key: "afrfForm", label: "Form", kind: "choice", options: ["Roll", "Sheet"], span: 1 },
       { key: "afrfColor", label: "Color", kind: "long" },
-      { key: "supplierCode", label: "Supplier Code", kind: "supplier" },
+      { key: "supplierCode", label: "Supplier", kind: "supplier" },
       { key: "afrfDetail", label: "Detail", kind: "long", rows: 4 },
       { key: "afrfRemark", label: "Remark", kind: "long", rows: 4 },
       { key: "winding", label: "Printing Direction", kind: "winding", required: true, span: 4 },

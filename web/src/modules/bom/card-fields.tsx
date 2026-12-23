@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { SearchSelect } from "@/components/search-select";
-import { Field, Input, Textarea } from "@/components/ui";
+import { Field, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { CustomerCodeOptions, CustomerSelect, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { useEndUsers, useSuppliers } from "@/modules/master-data/reference-api";
@@ -39,6 +39,18 @@ export function CardField({ f, value, onChange, error, disabled, newLabel, place
       {(p) => {
         const props = { ...p, value, disabled };
         if (f.kind === "winding") return <WindingPicker value={value} onChange={onChange} disabled={disabled} />;
+        if (f.kind === "choice")
+          return (
+            <Select {...props} onChange={(e) => onChange(e.target.value)}>
+              <option value="">Not set</option>
+              {/* A value typed before the list existed stays until it is changed. */}
+              {[...(value && !f.options!.includes(value) ? [value] : []), ...f.options!].map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </Select>
+          );
         if (f.kind === "end-user") return <EndUserSelect {...props} onChange={onChange} />;
         if (f.kind === "supplier") return <SupplierCodeSelect {...props} onChange={onChange} />;
         if (f.kind === "customer" && newLabel) return <CustomerSelect {...props} onChange={onChange} />;

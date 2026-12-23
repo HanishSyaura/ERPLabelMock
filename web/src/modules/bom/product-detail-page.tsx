@@ -239,7 +239,7 @@ function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
           null,
           { label: "Measurement (H x W)", value: measurement(s) },
           { label: "Customer Part Code", value: s.customerPartCode ?? "—" },
-          { label: "Customer Code", value: s.customerCode ?? "—" },
+          { label: "Customer", value: s.customerCode ?? "—" },
           { label: "End User", value: s.endUser ?? "—" },
           { label: "Prepared By", value: card?.createdBy ?? "—" },
           { label: "Approved By", value: approvedBy(card) },

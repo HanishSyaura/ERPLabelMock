@@ -69,7 +69,7 @@ Run typecheck, test and build before declaring work done.
   (chosen, or `?parent=`); no Part Code, no Master Card (2026-12-23, user request). The Part Code window
   (`PartCodeDialog`) also updates the artwork of an existing Part Code, chosen first with
   separate filters; only the file and a change note are entered there.
-  **NMI No. (2026-12-22, user request)** is shown, entered and printed on the Master Card only; it stays hidden in
+  **NMI No. (2026-12-22, user request)** is shown, entered (draft form, not New Master Card: 2026-12-23, as Mate, Detail and Special Instruction; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`) and printed on the Master Card only; it stays hidden in
   Part Master, lists and search.
   The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
   Process Detail - Engineering, Review & release – `SECTIONS`), entries in the same places as the customer's
