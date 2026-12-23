@@ -196,8 +196,8 @@ export interface Area {
   sections?: { id: string; label: string; icon: LucideIcon; pages: string[] }[];
 }
 export const AREAS: Area[] = [
-  { id: "core", label: "Core", summary: "Parts, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
-    { id: "parts", label: "Parts & Units", icon: Package, pages: ["part-master", "part-group-master", "part-category-master", "unit-of-measure"] },
+  { id: "core", label: "Core", summary: "Products, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
+    { id: "parts", label: "Products & Units", icon: Package, pages: ["product-master", "part-group-master", "part-category-master", "unit-of-measure"] },
     { id: "tooling", label: "Print Tooling", icon: Stamp, pages: ["print-tool-master"] },
     { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
     { id: "quality", label: "QC & Reason Codes", icon: ClipboardCheck, pages: ["defect-master", "inspection-template", "reason-code", "colour-standard-master"] },
