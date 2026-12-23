@@ -22,7 +22,7 @@ describe("guided journeys", () => {
     const file = (await a.upload("art.png", png).expect(201)).body.data.file.id;
     const bom = (await a.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Onboarded label" }).expect(201)).body.data;
     await a.post(`/boms/${bom.id}/son-codes`, { lines: [{ materialId: pp }, { materialId: cr }], changeNote: "Product onboarding" }).expect(201);
-    const part = (await a.post("/materials", { description: "Onboarded label", uom: "PCS", nmiNo: "NMI-9", partType: "FINISHED_GOOD", source: "Manufactured", bomId: bom.id }).expect(201)).body.data;
+    const part = (await a.post("/materials", { description: "Onboarded label", uom: "PCS", partType: "FINISHED_GOOD", source: "Manufactured", bomId: bom.id }).expect(201)).body.data;
     const pid = part.product.id;
     const card = (await a.post(`/products/${pid}/cards`).expect(201)).body.data;
     await a.patch(`/products/${pid}/cards/${card.id}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die }, routineId: rt }).expect(200);
@@ -62,7 +62,7 @@ describe("guided journeys", () => {
     const part = (
       await a
         .post("/materials", {
-          description: "Mango juice front", uom: "PCS", nmiNo: "NMI-77", source: "Manufactured", categoryId: fgCat, groupId: grp,
+          description: "Mango juice front", uom: "PCS", source: "Manufactured", categoryId: fgCat, groupId: grp,
           specification: "80 × 120 mm", partType: "FINISHED_GOOD", bomId: bom.id, measureWMm: 80, measureHMm: 120, pcsPerRoll: 2000, packQty: 8, cartonsPerPallet: 40, materialType: "Self-adhesive label",
         })
         .expect(201)
@@ -83,7 +83,7 @@ describe("guided journeys", () => {
     const qpa = detail.draft.qpa.find((l: { sonCode: string }) => l.sonCode === added.sonCodes[0]);
     expect(qpa.qpa).toBe(0.02);
     const m = (await a.get(`/materials/${part.id}`).expect(200)).body.data;
-    expect(m).toMatchObject({ groupId: grp, nmiNo: "NMI-77", cartonsPerPallet: 40 });
+    expect(m).toMatchObject({ groupId: grp, cartonsPerPallet: 40 });
     expect(Number(m.measureWMm)).toBe(80);
     expect(Number(m.pcsPerRoll)).toBe(2000);
   });

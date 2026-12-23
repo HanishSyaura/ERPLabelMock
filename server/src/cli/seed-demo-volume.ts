@@ -155,7 +155,7 @@ export async function loadVolume(d: VolumeDeps) {
     bomOf[p.code] = bom.id;
     await post(`/boms/${bom.id}/son-codes`, { lines: p.lines.map(([code, quantity]) => ({ materialId: d.part[code], quantity })) });
     const fg = await post<{ id: string; product: { id: string } }>("/materials", { description: p.name, uom: "PCS", partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured" });
-    await patch(`/materials/${fg.id}`, { nmiNo: `NMI-25-${String(501 + i).padStart(4, "0")}`, specification: `${p.name}. Customer artwork per Master Card.`, pcsPerRoll: p.spec.labelsPerRoll, packQty: p.spec.rollsPerCarton, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
+    await patch(`/materials/${fg.id}`, { specification: `${p.name}. Customer artwork per Master Card.`, pcsPerRoll: p.spec.labelsPerRoll, packQty: p.spec.rollsPerCarton, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const productId = fg.product.id;
     const card = await post<{ id: string }>(`/products/${productId}/cards`);
     const steps = routeOf(p.routine);

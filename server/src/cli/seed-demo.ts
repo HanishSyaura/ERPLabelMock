@@ -554,17 +554,17 @@ try {
   console.log("Part Master data and Master Card sections…");
   const dieList = await get<{ id: string; code: string }[]>("/die-cuts?pageSize=100");
   const dieId = (code: string) => dieList.find((d) => d.code === code)?.id;
-  const ENRICH: Record<string, { nmi: string; die: string; endUser: string; afrf: Body; machines: [string, string][] }> = {
-    "FG-10501": { nmi: "NMI-24-0101", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
-    "FG-10502": { nmi: "NMI-24-0102", die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
-    "BP-PCM500": { nmi: "NMI-24-0217", die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
-    "MLG-DT100150": { nmi: "NMI-24-0330", die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
-    "KLC-ALOE200": { nmi: "NMI-24-0412", die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+  const ENRICH: Record<string, { die: string; endUser: string; afrf: Body; machines: [string, string][] }> = {
+    "FG-10501": { die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "CMYK", afrfForm: "Roll", packingInstruction: "12 rolls per carton, cartons shrink-wrapped", specialInstruction: "Colour to approved proof FV-0425 ±ΔE 2" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "FG-10502": { die: "D-1001", endUser: "Fresh Valley retail", afrf: { afrfMaterial: "PP white gloss 80 µm", afrfColor: "Black", afrfForm: "Roll", packingInstruction: "12 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "BP-PCM500": { die: "D-0907", endUser: "Hospitals and clinics", afrf: { afrfMaterial: "Semi-gloss paper 80 gsm", afrfColor: "Cyan + black, UV matt varnish", afrfForm: "Roll", specialInstruction: "Batch / expiry area left unvarnished for thermal overprint" }, machines: [["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
+    "MLG-DT100150": { die: "D-1002", endUser: "E-commerce couriers", afrf: { afrfMaterial: "Direct thermal eco", afrfColor: "Blank", afrfForm: "Roll", packingInstruction: "500 labels per roll, 24 rolls per carton" }, machines: [["PRESS", "FP-02"], ["DIESTN", "DC-01"], ["REWIND", "SR-02"]] },
+    "KLC-ALOE200": { die: "D-1004", endUser: "KL Cosmetics consumers", afrf: { afrfMaterial: "PE white 85 µm + BOPP gloss laminate", afrfColor: "CMY + gold foil", afrfForm: "Roll", specialInstruction: "Squeeze test after lamination" }, machines: [["PRESS", "FP-01"], ["PRESS", "FP-01"], ["DIESTN", "DC-01"], ["REWIND", "SR-01"]] },
   };
   for (const [code, e] of Object.entries(ENRICH)) {
     const part = await db.material.findFirst({ where: { product: demoLabel(code) }, include: { product: true } });
     if (!part?.product) continue;
-    if (!part.nmiNo) await patch(`/materials/${part.id}`, { nmiNo: e.nmi, specification: `${part.description}. Customer artwork per Master Card.`, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
+    if (!part.tariffCode) await patch(`/materials/${part.id}`, { specification: `${part.description}. Customer artwork per Master Card.`, cartonsPerPallet: 40, materialType: "Self-adhesive label", tariffCode: "4821.10.1000", leadTimeDays: 10, overReceivePct: 5 });
     const detail = await get<{ released: { spec: Body; revisionNo: number } | null; draft: { id: string; spec: Body } | null }>(`/products/${part.product.id}`);
     const base = detail.draft?.spec ?? detail.released?.spec;
     if (!base || base.processDetail) continue;
@@ -593,13 +593,13 @@ try {
   }
   // A few raw parts with TBS shipping data (stock is kept in the WMS).
   for (const [code, data] of [
-    ["PPWG80-330", { nmiNo: "NMI-RM-0001", pcsPerRoll: 1, leadTimeDays: 21, overReceivePct: 5, customCode: "3919.90.9000", controlPoint: "Store A" }],
-    ["SGP80-330", { nmiNo: "NMI-RM-0002", leadTimeDays: 14, overReceivePct: 3 }],
-    ["PEW85-250", { nmiNo: "NMI-RM-0003", requireIqc: true, leadTimeDays: 28 }],
-    ["INK-UV-C", { nmiNo: "NMI-RM-0010", leadTimeDays: 7 }],
+    ["PPWG80-330", { pcsPerRoll: 1, leadTimeDays: 21, overReceivePct: 5, customCode: "3919.90.9000", controlPoint: "Store A" }],
+    ["SGP80-330", { leadTimeDays: 14, overReceivePct: 3 }],
+    ["PEW85-250", { requireIqc: true, leadTimeDays: 28 }],
+    ["INK-UV-C", { leadTimeDays: 7 }],
   ] as [string, Body][]) {
     const part = await db.material.findUnique({ where: { code } });
-    if (!part || part.nmiNo) continue;
+    if (!part || part.leadTimeDays != null) continue;
     await patch(`/materials/${part.id}`, data);
     await call("put", `/materials/${part.id}/uom-conversions`, { items: code.startsWith("INK") ? [{ uom: "BOX", factor: 5, remark: "5 kg tin" }] : [{ uom: "ROLL", factor: Number(part.widthMm ?? 330) / 1000 * Number(part.lengthM ?? 1000), remark: "Full roll" }] });
   }

@@ -751,7 +751,7 @@ export async function productDetail(db: DbOrTx, id: string) {
   const p = await db.product.findUnique({
     where: { id },
     include: {
-      part: { select: { id: true, code: true, nmiNo: true, description: true, ...PACKING, cartonsPerPallet: true } },
+      part: { select: { id: true, code: true, description: true, ...PACKING, cartonsPerPallet: true } },
       bom: { select: { id: true, fatherCode: true, status: true, labelDescription: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
       cards: { orderBy: { revisionNo: "desc" }, include: CARD_INCLUDE },
       productionJobOrders: { orderBy: { createdAt: "desc" }, take: 100, select: { id: true, pjoNo: true, kind: true, status: true, orderQty: true, uom: true, requiredDate: true, masterCardRevision: { select: { revisionNo: true } } } },

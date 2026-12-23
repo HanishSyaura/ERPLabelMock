@@ -36,7 +36,7 @@ export const detailBody = (v: ArtworkDetailValues) => ({
 });
 
 /**
- * The Part Master items behind the materials of an artwork. A material chosen from
+ * The Product Master items behind the materials of an artwork. A material chosen from
  * the list is kept as "CODE description", so its code finds it again; the others are
  * specifications in words and stay words.
  */
@@ -68,7 +68,7 @@ export const detailText = (a: ArtworkDetails) =>
     .filter(Boolean)
     .join(" · ");
 
-/** Material from Part Master (searched while typing) or a specification in words. */
+/** Material from Product Master (searched while typing) or a specification in words. */
 function MaterialSpecInput(props: { value: string; onChange: (v: string) => void; disabled?: boolean; "aria-label"?: string }) {
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
@@ -91,7 +91,7 @@ function MaterialSpecInput(props: { value: string; onChange: (v: string) => void
       loading={found.isPending || text.trim().slice(0, 60) !== term}
       options={found.data?.map((m) => ({ value: `${m.code} ${m.description}`.slice(0, 200), label: m.code, hint: m.description })) ?? []}
       placeholder="Search, or type the specification"
-      emptyText="Not in Part Master: kept as typed."
+      emptyText="Not in Product Master: kept as typed."
     />
   );
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, useLocation, type RouteObject } from "react-router";
+import { createBrowserRouter, Navigate, Outlet, useLocation, useParams, type RouteObject } from "react-router";
 import { LoadingState } from "@/components/common";
 import { AppShell } from "@/components/layout";
 import { NAV_MODULES } from "@/config/navigation";
@@ -77,7 +77,7 @@ const RolesPage = lazyNamed(roles, "RolesPage");
 const RoleDetailPage = lazyNamed(roles, "RoleDetailPage");
 const UsersPage = lazyNamed(users, "UsersPage");
 const partPages = () => import("@/modules/master-data/part-pages");
-const PartMasterPage = lazyNamed(partPages, "PartMasterPage");
+const ProductMasterPage = lazyNamed(partPages, "ProductMasterPage");
 const PartGroupPage = lazyNamed(partPages, "PartGroupPage");
 const PartCategoryPage = lazyNamed(partPages, "PartCategoryPage");
 const PartDetailPage = lazyNamed(partPages, "PartDetailPage");
@@ -135,7 +135,7 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "label-templates": LabelTemplatesPage,
   "material-requisition-sheet": MrsListPage,
   "material-movement": MaterialMovementPage,
-  "part-master": PartMasterPage,
+  "product-master": ProductMasterPage,
   "part-group-master": PartGroupPage,
   "part-category-master": PartCategoryPage,
   "die-cut-master": DieCutPage,
@@ -184,8 +184,8 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/master-card/:id", "bom.view", MasterCardPage],
   ["/sample/sample-request/:id", "sample.view", SampleDetailPage],
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
-  ["/master-data/part-master/new", "bom.material.manage", NewPartJourney],
-  ["/master-data/part-master/:id", "bom.view", PartDetailPage],
+  ["/master-data/product-master/new", "bom.material.manage", NewPartJourney],
+  ["/master-data/product-master/:id", "bom.view", PartDetailPage],
   // Not in the menu (user request 2026-12-23): dies are kept from the Master data setup journey.
   ["/master-data/die-cut-master", "planning.master.view", DieCutPage],
   ["/master-data/colour-standard-master/:id", "qc.colour.view", ColourStandardDetailPage],
@@ -206,6 +206,10 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
 ];
 
 /** Old Daily Job Information URL → Job Order › Daily jobs, or Machine Schedule. */
+function OldPartRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/master-data/product-master/${id}${useLocation().search}`} replace />;
+}
 function DailyJobInformationRedirect() {
   const next = new URLSearchParams(useLocation().search);
   if (next.get("tab") === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
@@ -264,7 +268,10 @@ export const PAGE_ROUTES: RouteObject[] = [
     ["/qc/defect-master", "/master-data/defect-master"],
     // Bill of Material + Master Card list became one Master Card page.
     ["/bom/master-card", "/bom"],
-    ["/master-data/material", "/master-data/part-master"],
+    ["/master-data/material", "/master-data/product-master"],
+    // Product Master became Product Master (2026-12-23).
+    ["/master-data/part-master", "/master-data/product-master"],
+    ["/master-data/part-master/new", "/master-data/product-master/new"],
     ["/planning/pre-plan", "/planning/job-order?tab=daily"],
     ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
     ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
@@ -274,6 +281,7 @@ export const PAGE_ROUTES: RouteObject[] = [
     ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
   ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
   // Daily Job Information became tabs of Job Order (keeps date and section).
+  { path: "/master-data/part-master/:id", element: <OldPartRedirect /> },
   { path: "/planning/daily-job-information", element: <DailyJobInformationRedirect /> },
 ];
 

@@ -193,7 +193,7 @@ export interface ProductDetail {
   id: string;
   productCode: string;
   name: string;
-  part: { id: string; code: string; nmiNo: string | null; description: string; pcsPerRoll: string | null; packQty: string | null; cartonsPerPallet: number | null };
+  part: { id: string; code: string; description: string; pcsPerRoll: string | null; packQty: string | null; cartonsPerPallet: number | null };
   customerName: string | null;
   customerPartNo: string | null;
   uom: string;

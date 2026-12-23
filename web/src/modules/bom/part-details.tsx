@@ -2,7 +2,7 @@ import { Field, Input, Select } from "@/components/ui";
 import { PART_KIND_LABEL, usePartCategories, usePartGroups, type PartDetail } from "@/modules/master-data/api";
 import { useUoms } from "./api";
 
-/** What New Master Card enters about the finished label; kept in Part Master, the same entries on the draft form (user request 2026-12-23). */
+/** What New Master Card enters about the finished label; kept in Product Master, the same entries on the draft form (user request 2026-12-23). */
 export interface PartValues {
   uom: string;
   categoryId: string;
@@ -49,7 +49,7 @@ export function PartClassAndPacking({ value, onChange, disabled, error }: EntryP
   const groups = usePartGroups(value.categoryId ? { categoryId: value.categoryId } : {});
   return (
     <>
-      <Field label="Part category" error={error?.("categoryId")}>
+      <Field label="Product category" error={error?.("categoryId")}>
         {(p) => (
           <Select {...p} value={value.categoryId} disabled={disabled} onChange={(e) => onChange({ categoryId: e.target.value, groupId: "" })}>
             <option value="">Not classified</option>
@@ -63,7 +63,7 @@ export function PartClassAndPacking({ value, onChange, disabled, error }: EntryP
           </Select>
         )}
       </Field>
-      <Field label="Part group" error={error?.("groupId")}>
+      <Field label="Product group" error={error?.("groupId")}>
         {(p) => (
           <Select {...p} value={value.groupId} disabled={disabled || !value.categoryId} onChange={(e) => onChange({ groupId: e.target.value })}>
             <option value="">{value.categoryId ? "No group" : "Choose a category first"}</option>

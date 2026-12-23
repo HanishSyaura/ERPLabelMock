@@ -212,7 +212,7 @@ function IqcCheckInDialog({ onClose }: { onClose: () => void }) {
         <Field label="Delivery order / GRN" error={field("deliveryRef")}>{(p) => <Input {...p} value={form.deliveryRef} onChange={set("deliveryRef")} />}</Field>
         <Field label="Purchase order no." hint="Keyed in from the Purchase system" error={field("purchaseOrderRef")}>{(p) => <Input {...p} value={form.purchaseOrderRef} onChange={set("purchaseOrderRef")} />}</Field>
         <Field label="Sample size" error={field("sampleSize")} hint="Empty = 100 % inspection.">{(p) => <Input {...p} inputMode="decimal" value={form.sampleSize} onChange={set("sampleSize")} />}</Field>
-        <Field label="Template" error={field("templateId")} hint="Empty = the part category's default.">
+        <Field label="Template" error={field("templateId")} hint="Empty = the product category's default.">
           {(p) => (
             <Select {...p} value={form.templateId} onChange={set("templateId")}>
               <option value="">Default</option>

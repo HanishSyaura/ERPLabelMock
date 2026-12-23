@@ -98,7 +98,7 @@ Draft (a Released row may only become Superseded); `products` reject DELETE.
 
 | Table / column | Purpose |
 | --- | --- |
-| `materials` + `part_type`, `bom_id` (unique, Artwork No. of a finished good), `nmi_no` (unique; hidden since 2026-12-22, saved numbers kept), `specification`, `source`, `revision_no`, `revised_at`, engineering columns, shipping columns (`reorder_level`, `reorder_qty`, `max_qty` – unused since 2026-12-16, stock is the WMS's; `lead_time_days`, `over_receive_pct`, `custom_code`, `obsolete`, `obsolete_at`, `obsolete_by`, `require_iqc`, `control_point`), `image_file_id` | Part Master sections |
+| `materials` + `part_type`, `bom_id` (unique, Artwork No. of a finished good), `material_code` (unique; Material Code of a finished good for the WMS), `nmi_no` (not used since 2026-12-23), `specification`, `source`, `revision_no`, `revised_at`, engineering columns, shipping columns (`reorder_level`, `reorder_qty`, `max_qty` – unused since 2026-12-16, stock is the WMS's; `lead_time_days`, `over_receive_pct`, `custom_code`, `obsolete`, `obsolete_at`, `obsolete_by`, `require_iqc`, `control_point`), `image_file_id` | Part Master sections |
 | `part_uom_conversions` | 1 uom = factor × the part's unit (unique per part + uom) |
 | `part_locations` | Unused since 2026-12-16 (stock is kept in the WMS). Was Location Qty, manual: warehouse, location, shelf, lot, DO hold qty, qty. Rows are kept, never shown or changed. |
 | `products.part_id` (unique, required) | The finished-good part that owns the Master Card revisions; existing products were migrated to finished-good parts with the same code |

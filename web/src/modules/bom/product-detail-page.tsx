@@ -236,7 +236,6 @@ function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
       </div>
       <CardFacts
         items={[
-          { label: "NMI No", value: p.part.nmiNo ?? "—" },
           { label: "Part Code", value: `${p.productCode}, ${p.name}` },
           { label: "Art No", value: <TextLink to={`/bom/${p.fatherCode.id}`}>{p.fatherCode.fatherCode}</TextLink> },
           null,
@@ -410,11 +409,7 @@ function DraftEditor({
   const payload = { spec: buildSpec(), routineId: routineId || null, changeNote: changeNote || null };
   const snapshot = JSON.stringify(payload);
   const [saved, setSaved] = useState(snapshot);
-  // The NMI No belongs to the part, so it is saved there, together with the draft.
-  const [nmiNo, setNmiNo] = useState(p.part.nmiNo ?? "");
-  const [savedNmi, setSavedNmi] = useState(nmiNo);
-  const nmiChanged = nmiNo.trim() !== savedNmi;
-  // Part details belong to Part Master, the BOM quantity to the Part Code: both are saved there with the draft.
+  // Part details belong to Product Master, the BOM quantity to the Part Code: both are saved there with the draft.
   const partDetail = usePart(p.part.id).data;
   const [partEdit, setPartEdit] = useState<Partial<PartValues>>({});
   const partNow = partValues(partDetail ?? { uom: p.uom, categoryId: null, groupId: null, pcsPerRoll: p.part.pcsPerRoll, packQty: p.part.packQty });
@@ -429,7 +424,7 @@ function DraftEditor({
   const canEditQty = manage && upToDate && can("bom.son.edit");
   const qtyChange = draft.qpa.filter((l) => bomQty[l.sonCode] !== undefined && numOrNull(bomQty[l.sonCode]!) !== (l.bomQty == null ? null : Number(l.bomQty)));
   const qtyError = (sonCode: string) => (bomQty[sonCode]?.trim() && !(Number(bomQty[sonCode]) > 0) ? "Enter a number above 0" : undefined);
-  const dirty = manage && (saved !== snapshot || nmiChanged || Object.keys(partChange).length > 0 || qtyChange.length > 0);
+  const dirty = manage && (saved !== snapshot || Object.keys(partChange).length > 0 || qtyChange.length > 0);
   /** Set before leaving on purpose (released / discarded), so nothing asks. */
   const leaving = useRef(false);
   const blocker = useBlocker(
@@ -444,10 +439,6 @@ function DraftEditor({
   }, [dirty]);
 
   const save = useProductMutation(async (extra: DraftExtra) => {
-    if (nmiChanged) {
-      await api.patch(`/materials/${p.part.id}`, { nmiNo: nmiNo.trim() || null });
-      setSavedNmi(nmiNo.trim());
-    }
     if (Object.keys(partChange).length) {
       await api.patch(`/materials/${p.part.id}`, partChange);
       await qc.invalidateQueries({ queryKey: ["materials", "detail", p.part.id] });
@@ -542,11 +533,6 @@ function DraftEditor({
         <fieldset className="mb-6 min-w-0">
           <legend className="mb-2 text-[0.9375rem] font-semibold">Header</legend>
           <div className="mb-3 grid gap-3 sm:grid-cols-2">
-          {p.part.nmiNo && (
-            <Field label="NMI No" className="sm:col-span-2" error={field("nmiNo")}>
-              {(f) => <Input {...f} value={nmiNo} maxLength={40} disabled={!manage || !can("bom.material.manage")} onChange={(e) => setNmiNo(e.target.value)} />}
-            </Field>
-          )}
           <Field label="Part Code">{(f) => <Input {...f} value={p.productCode} disabled />}</Field>
           <Field label="Part Description">{(f) => <Input {...f} value={p.name} title={p.name} disabled />}</Field>
           </div>
@@ -602,7 +588,7 @@ function DraftEditor({
                   <PartUom value={part} onChange={(v) => setPartEdit((x) => ({ ...x, ...v }))} disabled={!manage || !can("bom.material.manage")} error={field} />
                   <PartClassAndPacking value={part} onChange={(v) => setPartEdit((x) => ({ ...x, ...v }))} disabled={!manage || !partDetail || !can("bom.material.manage")} error={(k) => partErrors[k] ?? field(k)} />
                 </div>
-                <p className="mt-2 text-xs text-muted">Kept in Part Master: a change counts there as soon as the draft is saved.</p>
+                <p className="mt-2 text-xs text-muted">Kept in Product Master: a change counts there as soon as the draft is saved.</p>
               </fieldset>
               <BomDetailEditor bomQty={{ values: bomQty, set: (code, v) => setBomQty((x) => ({ ...x, [code]: v })), error: qtyError, disabled: !canEditQty }} draft={draft} s={structs} field={field} disabled={!manage} onAdd={manage && can("bom.son.add") ? addMaterial : undefined} upToDate={upToDate} busy={adding || save.isPending} />
               <fieldset className="min-w-0">
@@ -1015,7 +1001,7 @@ function BomDetailEditor({ bomQty, draft, s, field, disabled, onAdd, upToDate, b
           );
         }}
       />
-      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes come from Part Master. A changed BOM qty makes a new Component Code revision of the Part Code. Remove a material on the Part Code page.</p>
+      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes come from Product Master. A changed BOM qty makes a new Component Code revision of the Part Code. Remove a material on the Part Code page.</p>
     </fieldset>
   );
 }
