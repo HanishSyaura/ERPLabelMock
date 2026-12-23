@@ -1,18 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Loader2, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { ErrorState, LoadingState, PageHeader, SearchInput } from "@/components/common";
+import { ErrorState, LoadingState, PageHeader } from "@/components/common";
 import { Journey, NextJourney, type JourneyStep } from "@/components/journey";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
-import { api, ApiError, qs } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/master-data/api";
 import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
 import { useRoutines } from "@/modules/planning/api";
-import { useBom, useUoms, type BomRow } from "./api";
-import { CustomerSelect } from "@/modules/master-data/reference-pickers";
-import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
+import { useBom, useUoms, type BomDetail, type BomRow } from "./api";
+import { cardColour, cardMaterial, detailText, detailValues, findMaterials } from "./artwork-details";
+import { NewFatherCodeDialog } from "./bom-dialogs";
+import { PartCodeChooser } from "./part-code-chooser";
 import { buildPrinting, buildProcess, EMPTY_STEP, MACHINE_NOTE, PrintingMachineFields, printingValues, ProcessStepsTable, type PrintingValues, type StepValues } from "./card-process";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
@@ -20,9 +21,9 @@ import { CARD_GRID, CardField } from "./card-fields";
 
 /**
  * New Master Card, start to end. The only way to make one: the finished-good part
- * is made here too, never first in Part Master. `?parent=<Parent Code id>` starts
- * with a Parent Code that has no Master Card yet. Every record gets what it needs:
- *   1 Artwork        new Parent Code (artwork + label description) or one without a part
+ * is made here too, never first in Part Master. `?parent=<Part Code id>` starts
+ * with a Part Code that has no Master Card yet. Every record gets what it needs:
+ *   1 Part Code      an existing one without a Master Card (made first in the Part Code window)
  *   2 Component Codes      component materials and quantities (the BOM)
  *   3 Part           finished-good part: description, UOM (code = Art No.), NMI No., source,
  *                    category / group, specification, pcs per roll, rolls per pack, cartons per pallet
@@ -40,6 +41,8 @@ interface SonLine {
   material: PickedMaterial | null;
   quantity: string;
   manualQpa: string;
+  /** Filled in from the Part Code, not chosen here. */
+  fromPartCode?: boolean;
 }
 interface Created {
   label: string;
@@ -47,7 +50,7 @@ interface Created {
   /** Not set for the part: nobody needs to go to Part Master to finish the card. */
   to?: string;
 }
-/** A Parent Code without a Master Card. */
+/** A Part Code without a Master Card. */
 type ParentPick = Pick<BomRow, "id" | "fatherCode" | "labelDescription">;
 const group = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!;
 const num = (v: string | undefined) => (v && v.trim() ? Number(v) : undefined);
@@ -61,7 +64,7 @@ export function ProductOnboardingPage() {
     setParams({}, { replace: true });
   };
   if (!parentId) return <NewMasterCard key={run} parent={null} onAnother={another} />;
-  // The wizard's own save refreshes this Parent Code: only the first load decides where to start.
+  // The wizard's own save refreshes this Part Code: only the first load decides where to start.
   return <ParentStart key={parentId} id={parentId} onAnother={another} />;
 }
 
@@ -87,10 +90,8 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const routines = useRoutines();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>(parent ? "sons" : "artwork");
-  // 1
-  const [artMode, setArtMode] = useState<"new" | "existing">(parent ? "existing" : "new");
-  const [upload, setUpload] = useState<UploadResult | null>(null);
-  const [labelDescription, setLabelDescription] = useState("");
+  // 1: a Master Card always starts from an existing Part Code (user request 2026-12-23)
+  const [newCode, setNewCode] = useState(false);
   const [existing, setExisting] = useState<ParentPick | null>(parent);
   // 2
   const [sons, setSons] = useState<SonLine[]>([{ material: null, quantity: "", manualQpa: "" }]);
@@ -115,13 +116,42 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   /** Stopped before the part was made: what is saved already, to carry on from here. */
   const [resume, setResume] = useState<ParentPick | null>(null);
 
-  const artNo = artMode === "existing" ? (existing?.fatherCode ?? "") : spec.customerCode ? `${spec.customerCode}-(next number)` : "";
+  const artNo = existing?.fatherCode ?? "";
   const existingDetail = useQuery({
     queryKey: ["boms", "detail", existing?.id],
-    queryFn: () => api.get<{ components: { sonCode: string; materialCode: string; materialDescription: string; quantity: string | null; uom: string | null }[] }>(`/boms/${existing!.id}`),
-    enabled: artMode === "existing" && !!existing,
+    queryFn: () => api.get<BomDetail>(`/boms/${existing!.id}`),
+    enabled: !!existing,
   });
-  const existingSons = artMode === "existing" ? (existingDetail.data?.components ?? []) : [];
+  /** Materials the Part Code has in words only: somebody has to choose the item they stand for. */
+  const [inWords, setInWords] = useState<string[]>([]);
+  // The Part Code starts the card with its customer and what its artwork says, and the
+  // Component Codes with its materials (once: later typing stays).
+  const filledFrom = useRef("");
+  const picked = existingDetail.data;
+  useEffect(() => {
+    if (!picked || filledFrom.current === picked.id) return;
+    filledFrom.current = picked.id;
+    const d = detailValues(picked.artwork);
+    setSpec((s) => ({ ...s, customerCode: picked.customerCode ?? "", afrfMaterial: cardMaterial(d.materials), afrfColor: cardColour(d.colourCount), labelHeightMm: d.labelHeightMm, labelWidthMm: d.labelWidthMm }));
+    const fill = (found: PickedMaterial[], words: string[]) => {
+      if (filledFrom.current !== picked.id) return;
+      const has = new Set(picked.components.map((c) => c.materialCode));
+      const lines = found.filter((m) => !has.has(m.code)).map((material) => ({ material, quantity: "", manualQpa: "", fromPartCode: true }));
+      setInWords(words);
+      setSons((x) => {
+        const all = [...lines, ...x.filter((l) => l.material && !l.fromPartCode && !lines.some((n) => n.material.id === l.material!.id))];
+        return all.length ? all : [{ material: null, quantity: "", manualQpa: "" }];
+      });
+      if (lines.length) setErrors(({ sons: _, ...e }) => e);
+    };
+    findMaterials(picked.artwork.materials).then((r) => fill(r.found, r.words), () => fill([], picked.artwork.materials));
+  }, [picked]);
+  /** The part's description follows the Part Code's label until somebody types there. */
+  const choose = (b: ParentPick) => {
+    setPart((x) => (!x.description.trim() || x.description === existing?.labelDescription ? { ...x, description: b.labelDescription } : x));
+    setExisting({ id: b.id, fatherCode: b.fatherCode, labelDescription: b.labelDescription });
+  };
+  const existingSons = existingDetail.data?.components ?? [];
   const newSons = sons.filter((s) => s.material);
   const routine = routines.data?.find((r) => r.id === routineId);
   const routeSteps = useMemo(() => routine?.steps.map((s) => ({ seq: s.seq, processId: s.process.id, process: s.process.name })) ?? [], [routine]);
@@ -129,13 +159,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
   const check = (s: StepId): Record<string, string> => {
     const e: Record<string, string> = {};
-    if (s === "artwork") {
-      if (artMode === "new") {
-        if (!upload) e.upload = "Upload the artwork";
-        if (!spec.customerCode) e["spec.customerCode"] = "Choose the customer";
-        if (!labelDescription.trim()) e.labelDescription = "Enter the label description";
-      } else if (!existing) e.existing = "Choose the Parent Code";
-    }
+    if (s === "artwork" && !existing) e.existing = "Choose the Part Code first";
     if (s === "sons" && !existingSons.length && !newSons.length) e.sons = "Add at least one component material";
     if (s === "part") {
       if (!part.description.trim()) e.description = "Enter the description";
@@ -163,9 +187,9 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   };
   const steps: JourneyStep<StepId>[] = (
     [
-      { id: "artwork", label: "Artwork", hint: "Parent Code" },
+      { id: "artwork", label: "Part Code", hint: "Choose it first" },
       { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
-      { id: "part", label: "Part code", hint: "Code and unit" },
+      { id: "part", label: "Part details", hint: "Unit and packing" },
       { id: "customer", label: "Header & AFRF-CS", hint: "Size, customer, spec" },
       { id: "process", label: "Material & process", hint: "Die, routine, machines" },
       { id: "review", label: "Review", hint: "Create & release" },
@@ -185,20 +209,14 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       setCreated([...made]);
     };
     try {
-      let bomId = existing?.id ?? "";
-      if (artMode === "new") {
-        setRunning("Creating the Parent Code…");
-        const b = await api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload!.file.id, labelDescription, customerCode: spec.customerCode });
-        bomId = b.id;
-        push({ label: "Parent Code", ref: b.fatherCode, to: `/bom/${b.id}` });
-        saved = { id: b.id, fatherCode: b.fatherCode, labelDescription };
-      } else saved = existing;
+      const bomId = existing!.id;
+      saved = existing;
       let newCodes: string[] = [];
       if (newSons.length) {
         setRunning("Adding the Component Codes…");
         const added = await api.post<{ sonCodes: string[] }>(`/boms/${bomId}/son-codes`, { lines: newSons.map((l) => ({ materialId: l.material!.id, ...(l.quantity ? { quantity: Number(l.quantity) } : {}) })), changeNote: "Product onboarding" });
         newCodes = added.sonCodes;
-        // Saved: if a later step stops, these are the Parent Code's own lines and aren't added twice.
+        // Saved: if a later step stops, these are the Part Code's own lines and aren't added twice.
         setExistingQpa((m) => ({ ...m, ...Object.fromEntries(newSons.flatMap((l, i) => (l.manualQpa && newCodes[i] ? [[newCodes[i]!, l.manualQpa]] : []))) }));
         setSons([{ material: null, quantity: "", manualQpa: "" }]);
       }
@@ -269,9 +287,9 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
     }
   };
 
-  const canCreate = can("bom.material.manage") && can("bom.product.manage") && (artMode === "existing" || can("bom.create")) && (!newSons.length || can("bom.son.add"));
+  const canCreate = can("bom.material.manage") && can("bom.product.manage") && (!newSons.length || can("bom.son.add"));
   const specField = (f: SpecField) => (
-    <CardField key={f.key} f={f} value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors[`spec.${f.key}`]} newLabel={artMode === "new"} />
+    <CardField key={f.key} f={f} value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors[`spec.${f.key}`]} newLabel={!!existingDetail.data?.customerCode} />
   );
   const fieldset = (title: string, label = title) => (
     <fieldset key={title} className="mb-5">
@@ -282,7 +300,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
   /** Back into the form with everything typed; what was saved is used, not made again. */
   const carryOn = (parentCode: ParentPick) => {
-    setArtMode("existing");
+    filledFrom.current = parentCode.id;
     setExisting(parentCode);
     setFailure(null);
     setResume(null);
@@ -292,45 +310,39 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
   return (
     <>
-      <PageHeader title="New Master Card" description="Set up a new label in 6 steps, from its artwork to a Master Card that orders can use. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
+      <PageHeader title="New Master Card" description="Choose the Part Code, then fill in the card in 6 steps. Nothing is created until the last step." crumbs={[{ label: "Master Card", to: "/bom" }, { label: "New Master Card" }]} />
       <Card className="mb-4">
         <Journey steps={steps} current={step} onSelect={step === "done" || running ? undefined : go} locked={(s) => s === "done"} />
       </Card>
 
       {step === "artwork" && (
-        <Card title="1. Artwork (Parent Code)">
-          <div className="mb-4 grid gap-2 sm:grid-cols-2">
-            {(
-              [
-                ["new", "New artwork", "Upload the artwork; a new Parent Code is created"],
-                ["existing", "Existing Parent Code", "A Parent Code that has no Master Card yet"],
-              ] as const
-            ).map(([id, label, hint]) => (
-              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${artMode === id ? "border-edge bg-primary-soft" : "border-line"}`}>
-                <input type="radio" name="art" checked={artMode === id} onChange={() => setArtMode(id)} className="mt-0.5" />
-                <span>
-                  <span className="block font-medium">{label}</span>
-                  <span className="text-xs text-muted">{hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          {artMode === "new" ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <ArtworkDropzone value={upload} onChange={setUpload} error={errors.upload} />
-              <div className="space-y-4">
-                <Field label="Customer" required error={errors["spec.customerCode"]} hint="The Art No and Part Code are the customer code with its next running number.">
-                  {(p) => <CustomerSelect {...p} value={spec.customerCode ?? ""} onChange={(v) => setSpec((s) => ({ ...s, customerCode: v }))} />}
-                </Field>
-                <Field label="Label description" required error={errors.labelDescription} hint="e.g. Mango Juice 1L – front label">
-                  {(p) => <Textarea {...p} rows={3} value={labelDescription} onChange={(e) => setLabelDescription(e.target.value)} />}
-                </Field>
-              </div>
-            </div>
-          ) : (
-            <FatherCodeChooser value={existing} onChange={setExisting} error={errors.existing} />
+        <Card
+          title="1. Part Code"
+          actions={
+            can("bom.create") && (
+              <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setNewCode(true)}>
+                New Part Code
+              </Button>
+            )
+          }
+        >
+          <PartCodeChooser free value={existing?.id} onChange={choose} error={errors.existing} />
+          {newCode && (
+            <NewFatherCodeDialog
+              onClose={() => setNewCode(false)}
+              onCreated={(b) => {
+                setNewCode(false);
+                choose(b);
+              }}
+            />
           )}
         </Card>
+      )}
+
+      {picked && ["sons", "part", "customer", "process"].includes(step) && (
+        <p className="mb-4 text-sm text-muted">
+          From Part Code <span className="font-medium text-text">{picked.fatherCode}</span>, already filled in: {[picked.customerCode && `customer ${picked.customerCode}`, picked.labelDescription, detailText(picked.artwork)].filter(Boolean).join(" · ")}
+        </p>
       )}
 
       {step === "sons" && (
@@ -350,10 +362,11 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
               ))}
             </ul>
           )}
+          {inWords.length > 0 && <p className="mb-3 text-sm text-warning">The Part Code has this only in words, choose the material it stands for: {inWords.join(", ")}</p>}
           <ul className="space-y-2">
             {sons.map((l, i) => (
               <li key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_8rem_8rem_auto]">
-                <Field label={`Material ${i + 1}`}>{() => <MaterialPicker value={l.material} onChange={(m) => setSons((x) => x.map((y, k) => (k === i ? { ...y, material: m } : y)))} />}</Field>
+                <Field label={`Material ${i + 1}`}>{() => <MaterialPicker value={l.material} onChange={(m) => setSons((x) => x.map((y, k) => (k === i ? { ...y, material: m, fromPartCode: false } : y)))} />}</Field>
                 <Field label={`BOM qty${l.material ? ` (${l.material.uom})` : ""}`}>{(p) => <Input {...p} inputMode="decimal" value={l.quantity} onChange={(e) => setSons((x) => x.map((y, k) => (k === i ? { ...y, quantity: e.target.value } : y)))} />}</Field>
                 <Field label="Manual QPA">{(p) => <Input {...p} inputMode="decimal" value={l.manualQpa} onChange={(e) => setSons((x) => x.map((y, k) => (k === i ? { ...y, manualQpa: e.target.value } : y)))} />}</Field>
                 <Button variant="ghost" icon={<Trash2 className="size-4" />} disabled={sons.length === 1} aria-label="Remove" onClick={() => setSons((x) => x.filter((_, k) => k !== i))} />
@@ -375,13 +388,13 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       )}
 
       {step === "part" && (
-        <Card title="3. Part code of the finished label">
+        <Card title="3. Part details of the finished label">
           <p className="mb-3 text-sm text-muted">The code orders use for this label. It is added to Part Master for you when you create the Master Card.</p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Part code" hint="Always the same as the Art No.">{(p) => <Input {...p} value={artNo} disabled />}</Field>
+            <Field label="Part Code">{(p) => <Input {...p} value={artNo} disabled />}</Field>
             <Field label="NMI No." hint="Shown and printed on the Master Card.">{(p) => <Input {...p} value={part.nmiNo} onChange={(e) => setPart((x) => ({ ...x, nmiNo: e.target.value }))} />}</Field>
             <Field label="Part description" required className="sm:col-span-2" error={errors.description}>
-              {(p) => <Input {...p} value={part.description} onChange={(e) => setPart((x) => ({ ...x, description: e.target.value }))} placeholder={labelDescription || existing?.labelDescription} />}
+              {(p) => <Input {...p} value={part.description} onChange={(e) => setPart((x) => ({ ...x, description: e.target.value }))} placeholder={existing?.labelDescription} />}
             </Field>
             <Field label="Part UOM">
               {(p) => (
@@ -486,8 +499,8 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       {step === "review" && (
         <Card title="6. Review and create">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr]">
-            <dt className="text-muted">Artwork</dt>
-            <dd>{artMode === "new" ? `${artNo} · ${labelDescription}` : `${existing?.fatherCode} · ${existing?.labelDescription}`}</dd>
+            <dt className="text-muted">Part Code</dt>
+            <dd>{artNo} · {existing?.labelDescription}</dd>
             <dt className="text-muted">Component Codes</dt>
             <dd>{[...existingSons.map((s) => s.materialCode), ...newSons.map((s) => `${s.material!.code}${s.quantity ? ` × ${s.quantity}` : ""}${s.manualQpa ? ` (QPA ${s.manualQpa})` : ""}`)].join(", ")}</dd>
             <dt className="text-muted">Part</dt>
@@ -513,7 +526,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
           </div>
-          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Parent Code, Component Codes, part code and Master Card).</p>}
+          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Component Codes, part and Master Card).</p>}
           {running && (
             <p className="mt-4 flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> {running}
@@ -601,30 +614,5 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
         </div>
       )}
     </>
-  );
-}
-
-/** Active Parent Codes without a Master Card. */
-function FatherCodeChooser({ value, onChange, error }: { value: ParentPick | null; onChange: (b: ParentPick) => void; error?: string }) {
-  const [q, setQ] = useState("");
-  const list = useQuery({ queryKey: ["boms", "no-part", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", product: "without", pageSize: 20 })}`) });
-  return (
-    <div>
-      <SearchInput value={q} onChange={setQ} placeholder="Parent Code or label description" />
-      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {list.data?.data.map((b) => (
-          <button key={b.id} type="button" onClick={() => onChange(b)} className={`flex items-center gap-3 rounded-lg border p-3 text-left text-sm transition ${value?.id === b.id ? "border-primary bg-primary-soft" : "border-line hover:border-primary/50"}`}>
-            <ArtworkThumb file={b.artworkFile} className="size-14" />
-            <span className="min-w-0">
-              <span className="block font-medium">{b.fatherCode}</span>
-              <span className="line-clamp-2 text-xs text-muted">{b.labelDescription}</span>
-              <span className="text-xs text-muted">{b.sonCount} Component Codes</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      {list.data && !list.data.data.length && <p className="mt-3 text-sm text-muted">No free Parent Code{q ? " matches" : ""}. Choose “New artwork”.</p>}
-    </div>
   );
 }

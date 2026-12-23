@@ -58,7 +58,7 @@ export const NAV_MODULES: NavModule[] = [
     label: "Master Card",
     icon: FileImage,
     pages: [
-      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Parent Code (artwork + label description) with its Component Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
+      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Part Code (artwork + label description) with its Component Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
       { id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." },
     ],
   },

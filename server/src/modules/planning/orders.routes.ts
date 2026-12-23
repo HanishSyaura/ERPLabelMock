@@ -22,6 +22,7 @@ import * as svc from "./orders.service";
 import { customerRequirements } from "./customer-requirements";
 import { jobReconciliation } from "./reconciliation";
 import { activeReasons } from "./reasons";
+import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
 const text = (max: number) =>
@@ -37,7 +38,7 @@ const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
 const reasonSchema = z.object({ reason: text(500) });
 
 const pjoSchema = z.object({
-  bomId: z.uuid({ message: "Choose a Parent Code" }),
+  bomId: z.uuid({ message: "Choose a Part Code" }),
   orderQty: qty,
   uom: uomCode,
   requiredDate: date,
@@ -103,7 +104,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
       processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, code: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
       pjo: {
         include: {
-          bom: { select: { id: true, fatherCode: true } },
+          bom: { select: { id: true, ...BOM_CODE } },
           artworkRevision: { include: { file: true } },
           componentRevision: { select: { revisionNo: true } },
           sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
@@ -140,7 +141,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
       sample: wo.pjo.sampleRound ? { requestId: wo.pjo.sampleRound.request.id, requestNo: wo.pjo.sampleRound.request.requestNo, roundNo: wo.pjo.sampleRound.roundNo } : null,
       status: wo.pjo.status,
       customerRef: wo.pjo.customerRef,
-      fatherCode: wo.pjo.bom.fatherCode,
+      fatherCode: partCodeOf(wo.pjo.bom),
       bomId: wo.pjo.bom.id,
       labelDescription: wo.pjo.artworkRevision.labelDescription,
       artworkRevision: wo.pjo.artworkRevision.revisionNo,
@@ -170,7 +171,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
   };
 }
 
-/** Master Card revision a PJO is frozen on (null for Parent Codes without a product). */
+/** Master Card revision a PJO is frozen on (null for Part Codes without a product). */
 const masterCardView = (p: { product: { productCode: string; currentCardRevNo: number } | null; masterCardRevision: { revisionNo: number } | null }) =>
   p.product && p.masterCardRevision
     ? { productCode: p.product.productCode, revisionNo: p.masterCardRevision.revisionNo, newerAvailable: p.product.currentCardRevNo > p.masterCardRevision.revisionNo }
@@ -187,7 +188,7 @@ export function orderRoutes(deps: Deps) {
     const pjoStatus = statusIn(f.status, PJO_STATUSES);
     const search: Prisma.ProductionJobOrderWhereInput = {
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
-      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { bom: { fatherCode: { contains: f.q } } }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
     const where: Prisma.ProductionJobOrderWhereInput = f.stage ? { AND: [search, PJO_STAGE[f.stage]] } : search;
     const [total, rows, planned, inProgress, completed] = await Promise.all([
@@ -198,7 +199,7 @@ export function orderRoutes(deps: Deps) {
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
         include: {
-          bom: { select: { fatherCode: true } },
+          bom: { select: BOM_CODE },
           artworkRevision: { select: { revisionNo: true, labelDescription: true, file: true } },
           componentRevision: { select: { revisionNo: true } },
           workOrders: { select: { quantity: true, status: true, _count: { select: { sessions: true } } } },
@@ -220,7 +221,7 @@ export function orderRoutes(deps: Deps) {
           sample: p.sampleRound ? { requestId: p.sampleRound.request.id, requestNo: p.sampleRound.request.requestNo, roundNo: p.sampleRound.roundNo } : null,
           status: p.status,
           stage: pjoStage(p),
-          fatherCode: p.bom.fatherCode,
+          fatherCode: partCodeOf(p.bom),
           labelDescription: p.artworkRevision.labelDescription,
           artworkRevision: p.artworkRevision.revisionNo,
           componentRevision: p.componentRevision?.revisionNo ?? null,
@@ -245,7 +246,7 @@ export function orderRoutes(deps: Deps) {
     const p = await db.productionJobOrder.findUnique({
       where: { id },
       include: {
-        bom: { select: { id: true, fatherCode: true, status: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
+        bom: { select: { id: true, ...BOM_CODE, status: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
         artworkRevision: { include: { file: true } },
         componentRevision: { include: { lines: { orderBy: { lineNo: "asc" }, include: { sonCode: { select: { sonCode: true } } } } } },
         workOrders: { orderBy: { woNo: "asc" } },
@@ -255,7 +256,7 @@ export function orderRoutes(deps: Deps) {
       },
     });
     if (!p) throw errors.notFound("Production Job Order");
-    // For a product's Parent Code, "newer" means a newer released Master Card.
+    // For a product's Part Code, "newer" means a newer released Master Card.
     const linkedProduct = p.product ?? (await db.product.findUnique({ where: { bomId: p.bom.id }, select: { id: true, productCode: true, name: true, currentCardRevNo: true } }));
     res.json(
       ok({
@@ -338,7 +339,7 @@ export function orderRoutes(deps: Deps) {
       ...(f.due ? { status: { in: (woStatus ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
       ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
       ...(f.pjoId ? { pjoId: f.pjoId } : {}),
-      ...(f.q ? { OR: [{ woNo: { contains: f.q } }, { pjo: { pjoNo: { contains: f.q } } }, { pjo: { bom: { fatherCode: { contains: f.q } } } }, { pjo: { artworkRevision: { labelDescription: { contains: f.q } } } }] } : {}),
+      ...(f.q ? { OR: [{ woNo: { contains: f.q } }, { pjo: { pjoNo: { contains: f.q } } }, { pjo: { bom: codeContains(f.q) } }, { pjo: { artworkRevision: { labelDescription: { contains: f.q } } } }] } : {}),
     };
     const [total, rows] = await Promise.all([
       db.workOrder.count({ where }),
@@ -348,7 +349,7 @@ export function orderRoutes(deps: Deps) {
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
         include: {
-          pjo: { select: { pjoNo: true, kind: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, file: true } } } },
+          pjo: { select: { pjoNo: true, kind: true, customerRef: true, requiredDate: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true, file: true } } } },
           processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } },
         },
       }),
@@ -364,7 +365,7 @@ export function orderRoutes(deps: Deps) {
             status: w.status,
             pjoNo: w.pjo.pjoNo,
             sample: w.pjo.kind === "SAMPLE",
-            fatherCode: w.pjo.bom.fatherCode,
+            fatherCode: partCodeOf(w.pjo.bom),
             labelDescription: w.pjo.artworkRevision.labelDescription,
             artworkFile: fileView(w.pjo.artworkRevision.file),
             quantity: q(w.quantity),

@@ -42,7 +42,7 @@ MySQL 8.4, utf8mb4, InnoDB, all timestamps `DATETIME(3)` in UTC. Prisma schema:
 | `stored_files` | File metadata (name, type, size, SHA-256, storage key, thumbnail key, preview kind, attached_at) |
 | `materials` | Material reference list for Component Codes (code immutable) |
 | `boms` | Parent Code: code, status, current label description (+ normalised key for duplicates), current artwork / component revision numbers, next Component Code sequence |
-| `bom_artwork_revisions` | Immutable: revision no., label description, file, change type, note, restored-from |
+| `bom_artwork_revisions` | Immutable: revision no., label description, material codes / specifications (one per line), number of colours, measurement H x W, file, change type, note, restored-from |
 | `bom_son_codes` | Component Code identity per Parent Code (`<father>-NN`, never reused), status ACTIVE / REMOVED |
 | `bom_component_revisions` | Immutable: revision no., change type, added / modified / removed diff (JSON), note |
 | `bom_component_lines` | Immutable snapshot of every line in a component revision (material code / description copied, quantity DECIMAL(18,4), unit, remarks) |

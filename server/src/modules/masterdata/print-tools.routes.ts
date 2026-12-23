@@ -12,6 +12,7 @@ import { diff, recordAudit } from "../audit/audit.service";
 import { idempotent } from "../shopfloor/session.service";
 import { checkLocationRef } from "./references.routes";
 import { code, dec, measure, statusSchema, text, wholeNumber } from "./fields";
+import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
 
 /**
  * Print Tooling Master (mounted at /print-tools): plates, cylinders and screens
@@ -42,7 +43,7 @@ const createSchema = z.object({ code: code(40, "tool no."), toolType: z.enum(TYP
 const updateSchema = z.object(shape).partial();
 
 const include = {
-  bom: { select: { id: true, fatherCode: true } },
+  bom: { select: { id: true, ...BOM_CODE } },
   artworkRevision: { select: { id: true, revisionNo: true, labelDescription: true } },
   colourRevision: { select: { id: true, revisionNo: true, standard: { select: { id: true, code: true, name: true } } } },
 } satisfies Prisma.PrintToolInclude;
@@ -61,7 +62,7 @@ export function printToolRoutes(deps: Deps) {
     code: t.code,
     toolType: t.toolType,
     description: t.description,
-    bom: t.bom,
+    bom: t.bom && { id: t.bom.id, fatherCode: partCodeOf(t.bom) },
     artworkRevision: t.artworkRevision,
     colourName: t.colourName,
     colour: t.colourRevision ? { ...t.colourRevision.standard, revisionNo: t.colourRevision.revisionNo } : null,
@@ -125,7 +126,7 @@ export function printToolRoutes(deps: Deps) {
     const where: Prisma.PrintToolWhereInput = {
       ...(f.type ? { toolType: f.type } : {}),
       ...(f.status ? { status: f.status } : {}),
-      ...(f.q ? { OR: [{ code: { contains: f.q } }, { description: { contains: f.q } }, { colourName: { contains: f.q } }, { location: { contains: f.q } }, { bom: { fatherCode: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ code: { contains: f.q } }, { description: { contains: f.q } }, { colourName: { contains: f.q } }, { location: { contains: f.q } }, { bom: codeContains(f.q) }] } : {}),
     };
     const [total, rows] = await Promise.all([db.printTool.count({ where }), db.printTool.findMany({ where, include, orderBy: { code: "asc" }, skip: (f.page - 1) * f.pageSize, take: f.pageSize })]);
     const names = await userNames(db, rows.map((t) => t.verifiedById));

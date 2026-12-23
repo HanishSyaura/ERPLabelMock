@@ -33,11 +33,11 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("system", "Audit", "system.audit.view", "View the audit trail"),
   p("system", "Documents", "system.documents.manage", "Design printed document templates (header, content, footer) and the company letterhead"),
 
-  // A. BOM (Parent Code -> Component Codes)
-  p("bom", "Parent Code", "bom.view", "View Parent Codes, artwork, Component Codes and revision history"),
-  p("bom", "Parent Code", "bom.create", "Create Parent Codes"),
-  p("bom", "Parent Code", "bom.edit", "Edit the label description (creates an artwork revision)"),
-  p("bom", "Parent Code", "bom.status", "Activate / deactivate Parent Codes"),
+  // A. BOM (Part Code -> Component Codes)
+  p("bom", "Part Code", "bom.view", "View Part Codes, artwork, Component Codes and revision history"),
+  p("bom", "Part Code", "bom.create", "Create Part Codes"),
+  p("bom", "Part Code", "bom.edit", "Edit the label description (creates an artwork revision)"),
+  p("bom", "Part Code", "bom.status", "Activate / deactivate Part Codes"),
   p("bom", "Artwork", "bom.artwork.upload", "Upload and replace artwork (creates an artwork revision)"),
   p("bom", "Artwork", "bom.artwork.revise", "Manage artwork revisions (restore a previous artwork revision)"),
   p("bom", "Component Code", "bom.son.add", "Add Component Codes"),

@@ -64,8 +64,11 @@ Run typecheck, test and build before declaring work done.
   Master Card revisions (code / name / unit / status follow the part via
   `syncProductFromPart`). The Master Card is its own BOM sub-module (BOM › Master Card,
   `/bom/master-card/:productId`); the BOM sub-module is named Bill of Material.
-  A finished label is created only by New Master Card (`/bom/new-product`, `?parent=` for a Parent Code
-  without a card), which adds its part (2026-12-22, user request): never send a user to Part Master to make a card.
+  A finished label is created only by New Master Card (`/bom/new-product`), which adds its part (2026-12-22, user
+  request): never send a user to Part Master to make a card. It starts from an existing Part Code without a card
+  (chosen, or `?parent=`); no Part Code, no Master Card (2026-12-23, user request). The Part Code window
+  (`PartCodeDialog`) also updates the artwork of an existing Part Code, chosen first with
+  separate filters; only the file and a change note are entered there.
   **NMI No. (2026-12-22, user request)** is shown, entered and printed on the Master Card only; it stays hidden in
   Part Master, lists and search.
   The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
@@ -96,6 +99,13 @@ Run typecheck, test and build before declaring work done.
   (`db:renumber-art-no`, dry run unless `--apply`) while released cards stay frozen, so card rows are
   matched by line number (`withCurrentSonCodes()`), never by the full Component Code.
   `server/tests/art-no.test.ts`.
+  **Artwork details (2026-12-23, user request):** materials (up to 10 codes or specifications in words, suggested from Part Master),
+  number of colours (form default 4) and measurement H x W belong to the artwork revision (`ArtworkDetails`,
+  `bom.service.ts`; optional, a change = a new revision); a label's first draft card starts with them (Mate, Color "4C",
+  Measurement), later changes never touch a card. New Master Card never asks again for what the Part Code has: `findMaterials()` also
+  makes its Part Master materials the first Component Code rows; a specification in words is named there, to be chosen. Form: `artwork-details.tsx`, shared with New Master Card.
+  The window that makes one is called **New Part Code** (user request 2026-12-23) and says to key it in before the quotation;
+  there is no quotation in this system, so nothing checks it. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –
@@ -173,6 +183,8 @@ Run typecheck, test and build before declaring work done.
   alert until returned). Order completion is blocked while an OQC lot of its
   Job Orders is in inspection or on hold; rework not reinspected is a warning.
   `server/tests/workflow-gaps.test.ts`.
+- **Choosing from a master (2026-12-23, user request):** one search box, `SearchSelect` (`components/search-select.tsx`;
+  `freeText` keeps typed words). Customer, end user, supplier and artwork material use it; a plain `Select` is for short fixed lists.
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
@@ -349,7 +361,7 @@ Run typecheck, test and build before declaring work done.
 - **Data:** master data deactivated, never deleted once referenced; transaction
   rows append-only (corrections = reversing rows); quantities `DECIMAL` with a
   unit per row; historical PJOs keep their exact BOM revision.
-- **BOM (Phase 2, `server/src/modules/bom`):** Parent Code → Component Codes. Screens, documents and messages say Parent Code / Component Code (user request 2026-12-15, formerly Father / Son Code); code and columns keep `father*` / `son*` names. All
+- **BOM (Phase 2, `server/src/modules/bom`):** Part Code → Component Codes. Screens, documents and messages say **Part Code** / Component Code, never Parent Code (user request 2026-12-23: they are one code; "Parent Code" in these notes = the `boms` row). Send the code with `partCodeOf()` and search with `codeContains()` (`bom/art-no.ts`): labels from before 2026-12-22 can still hold another `father_code`; code and columns keep `father*` / `son*` names. All
   writes go through `bom.service.ts` (lock row → expected revision → new
   immutable revision → audit). Artwork and component revisions are
   independent; never edit an old revision, never reuse a Component Code. Pure

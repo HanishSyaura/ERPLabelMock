@@ -19,16 +19,40 @@ export async function activeCustomer(tx: DbOrTx, code: string) {
   return c;
 }
 
+const isTaken = async (tx: DbOrTx, code: string) => {
+  const [bom, part] = await Promise.all([tx.bom.findUnique({ where: { fatherCode: code }, select: { id: true } }), tx.material.findUnique({ where: { code }, select: { id: true } })]);
+  return !!(bom || part);
+};
+
+/** The Art No `nextArtNo` would give now, without taking it. */
+export async function peekArtNo(db: DbOrTx, customerCode: string): Promise<string> {
+  const seq = await db.numberSequence.findUnique({ where: { key: sequenceKey(customerCode) } });
+  for (let value = seq?.nextValue ?? 1; ; value++) {
+    const code = `${seq?.prefix ?? customerCode}-${String(value).padStart(seq?.padding ?? PADDING, "0")}`;
+    if (!(await isTaken(db, code))) return code;
+  }
+}
+
 /** Next free Art No of a customer; a code somebody already typed on a part is skipped. */
 export async function nextArtNo(tx: Tx, customerCode: string, now: Date): Promise<string> {
   const key = sequenceKey(customerCode);
   await tx.$executeRaw`INSERT IGNORE INTO number_sequences (\`key\`, prefix, padding, next_value, yearly, updated_at) VALUES (${key}, ${customerCode}, ${PADDING}, 1, false, ${now})`;
   for (;;) {
     const code = await nextNumber(tx, key, now);
-    const [bom, part] = await Promise.all([tx.bom.findUnique({ where: { fatherCode: code }, select: { id: true } }), tx.material.findUnique({ where: { code }, select: { id: true } })]);
-    if (!bom && !part) return code;
+    if (!(await isTaken(tx, code))) return code;
   }
 }
+
+/**
+ * Screens, documents and messages know one code of a label: the Part Code
+ * (user request 2026-12-23). `boms.father_code` is the same code; only labels
+ * from before 2026-12-22 can have another one there (BOM-000008), and it is
+ * never shown once the label has its part. Select a bom with BOM_CODE and send
+ * partCodeOf(bom); search with codeContains().
+ */
+export const BOM_CODE = { fatherCode: true, product: { select: { productCode: true } } } as const;
+export const partCodeOf = (bom: { fatherCode: string; product?: { productCode: string } | null }) => bom.product?.productCode ?? bom.fatherCode;
+export const codeContains = (term: string) => ({ OR: [{ fatherCode: { contains: term } }, { product: { is: { productCode: { contains: term } } } }] }) satisfies Prisma.BomWhereInput;
 
 /** The customer code an Art No starts with; null for the older BOM-000001 codes. */
 export async function customerOfArtNo(tx: DbOrTx, artNo: string): Promise<string | null> {

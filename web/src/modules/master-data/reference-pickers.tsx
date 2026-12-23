@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { SearchSelect } from "@/components/search-select";
 import { Select } from "@/components/ui";
 import { useUoms } from "@/modules/bom/api";
 import { useCustomers, useEndUsers, useSuppliers, useWarehouses } from "./reference-api";
@@ -39,17 +40,15 @@ export function CustomerNameOptions() {
 }
 
 /** Customer from the Customer Master: the Art No and Part Code of a new label start with its code. */
-export function CustomerSelect({ value, onChange, ...props }: Omit<ComponentProps<typeof Select>, "value" | "onChange"> & { value: string; onChange: (v: string) => void }) {
+export function CustomerSelect(props: Omit<ComponentProps<typeof SearchSelect>, "options" | "loading">) {
   const customers = useCustomers({ status: "ACTIVE" });
   return (
-    <Select {...props} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{customers.isPending ? "Loading…" : customers.data?.length ? "Choose…" : "No customers yet, add them in Customer Master"}</option>
-      {customers.data?.map((c) => (
-        <option key={c.id} value={c.code}>
-          {c.code} · {c.name}
-        </option>
-      ))}
-    </Select>
+    <SearchSelect
+      {...props}
+      loading={customers.isPending}
+      options={customers.data?.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })) ?? []}
+      emptyText={customers.data?.length ? "No match." : "No customers yet, add them in Customer Master"}
+    />
   );
 }
 

@@ -21,6 +21,7 @@ import { activeReasons } from "../planning/reasons";
 import * as svc from "./session.service";
 import { BLOCKED_MACHINE, processQuantities, STANDING, WORKABLE_WO } from "./state";
 import { WASTE_TYPES, wasteLines } from "./waste";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
 const qtyIn = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v), "Enter 0 or a positive quantity (max 4 decimals)");
@@ -162,7 +163,7 @@ export function shopfloorRoutes(deps: Deps) {
     // The applied production schedule decides the queue on this machine;
     // Job Orders not planned here follow by priority and planned date.
     const plan = await machinePlan(db, id);
-    const include = { pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, revisionNo: true } } } } } as const;
+    const include = { pjo: { select: { pjoNo: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true, revisionNo: true } } } } } as const;
     const open = { status: { in: ["RELEASED" as const, "IN_PROGRESS" as const, "PARTIALLY_COMPLETED" as const] }, processes: { some: { status: { not: "COMPLETED" as const }, processId: { in: supported } } } };
     const planned = plan.size ? await db.workOrder.findMany({ where: { ...open, id: { in: [...plan.keys()] } }, include }) : [];
     const others = await db.workOrder.findMany({
@@ -184,7 +185,7 @@ export function shopfloorRoutes(deps: Deps) {
         priority: wo.priority,
         plannedDate: wo.plannedDate,
         pjoNo: wo.pjo.pjoNo,
-        fatherCode: wo.pjo.bom.fatherCode,
+        fatherCode: partCodeOf(wo.pjo.bom),
         labelDescription: wo.pjo.artworkRevision.labelDescription,
         process: e.processName,
         available: q(qty.available),

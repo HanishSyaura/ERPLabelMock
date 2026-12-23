@@ -14,6 +14,7 @@ import * as svc from "./product.service";
 import { uomCode } from "./uom";
 import { checkUoms } from "../masterdata/references.routes";
 import { compareCards } from "./card-compare";
+import { BOM_CODE, codeContains, partCodeOf } from "./art-no";
 
 const text = (max: number) =>
   z
@@ -62,7 +63,7 @@ export function productRoutes(deps: Deps) {
               { name: { contains: f.q } },
               { customerName: { contains: f.q } },
               { customerPartNo: { contains: f.q } },
-              { bom: { fatherCode: { contains: f.q } } },
+              { bom: codeContains(f.q) },
             ],
           }
         : {}),
@@ -75,7 +76,7 @@ export function productRoutes(deps: Deps) {
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
         include: {
-          bom: { select: { fatherCode: true, labelDescription: true, currentArtworkRevNo: true, artworkRevisions: { orderBy: { revisionNo: "desc" }, take: 1, select: { file: true } } } },
+          bom: { select: { ...BOM_CODE, labelDescription: true, currentArtworkRevNo: true, artworkRevisions: { orderBy: { revisionNo: "desc" }, take: 1, select: { file: true } } } },
           cards: { where: { status: { in: ["DRAFT", "SAMPLE", "RELEASED"] } }, select: { status: true, revisionNo: true, artworkRevisionId: true, releasedAt: true } },
           part: { select: { id: true } },
         },
@@ -93,7 +94,7 @@ export function productRoutes(deps: Deps) {
           status: p.status,
           bomId: p.bomId,
           partId: p.part.id,
-          fatherCode: p.bom.fatherCode,
+          fatherCode: partCodeOf(p.bom),
           labelDescription: p.bom.labelDescription,
           releasedAt: p.cards.find((c) => c.status === "RELEASED")?.releasedAt ?? null,
           artworkFile: p.bom.artworkRevisions[0] ? fileView(p.bom.artworkRevisions[0].file) : null,
@@ -105,7 +106,7 @@ export function productRoutes(deps: Deps) {
     );
   });
 
-  /** Active Parent Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
+  /** Active Part Codes not yet the Artwork No. of a finished-good part (Part Master picker). */
   r.get("/available-father-codes", requireAnyPermission("bom.product.manage", "bom.material.manage"), async (req, res) => {
     const f = query(req, z.object({ q: z.string().trim().max(60).optional() }));
     const rows = await db.bom.findMany({

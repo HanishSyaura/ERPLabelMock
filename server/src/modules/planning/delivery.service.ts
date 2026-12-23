@@ -6,6 +6,7 @@ import { BLOCKED_MACHINE } from "../shopfloor/state";
 import { lineBalances } from "./material.service";
 import { buildSchedule, delivery, type PlannedOp, type UnscheduledReason } from "./schedule.rules";
 import { expectedOutput, liveForecast, openDowntime, solve } from "./schedule.service";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Delivery check (Planning › Machine Schedule): will every open Job Order be
@@ -62,7 +63,7 @@ export async function deliveryCheck(db: DbOrTx, now: Date) {
       processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true, usesDie: true } }, changes: { where: { status: "PENDING" }, select: { id: true } } } },
       requisitions: { where: { status: { not: "CANCELLED" } }, include: { lines: { include: { material: { select: { requireIqc: true } } } } } },
       inspections: { where: { type: "OQC" }, select: { status: true, qty: true, reinspection: { select: { id: true } } } },
-      pjo: { select: { pjoNo: true, status: true, customerRef: true, requiredDate: true, componentRevisionId: true, bom: { select: { fatherCode: true } }, masterCardRevision: { select: { spec: true, productId: true } } } },
+      pjo: { select: { pjoNo: true, status: true, customerRef: true, requiredDate: true, componentRevisionId: true, bom: { select: BOM_CODE }, masterCardRevision: { select: { spec: true, productId: true } } } },
     },
   });
 
@@ -233,7 +234,7 @@ export async function deliveryCheck(db: DbOrTx, now: Date) {
       woNo: w.woNo,
       pjoNo: w.pjo.pjoNo,
       customerRef: w.pjo.customerRef,
-      fatherCode: w.pjo.bom.fatherCode,
+      fatherCode: partCodeOf(w.pjo.bom),
       status: w.status,
       priority: w.priority,
       requiredDate,

@@ -14,6 +14,7 @@ import { BLOCKED_MACHINE } from "../shopfloor/state";
 import { loadCalendar } from "./capacity.routes";
 import { workedSpans, workingSpans, workWindows } from "./calendar.rules";
 import { buildSchedule, compareJobs, machinesFor, type InterruptInput, type JobInput, type KeptOp, type MachineInput, type Priority, type ScheduleResult, type StepInput } from "./schedule.rules";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Production schedule: every calculation is stored as a run (DRAFT preview),
@@ -537,7 +538,7 @@ export async function runView(db: Db, id: string, board?: { range: { from: Date;
         : {}) },
     orderBy: [{ machineId: "asc" }, { seq: "asc" }],
     include: {
-      workOrder: { select: { woNo: true, priority: true, status: true, quantity: true, pjo: { select: { pjoNo: true, requiredDate: true, customerRef: true, bom: { select: { fatherCode: true } } } } } },
+      workOrder: { select: { woNo: true, priority: true, status: true, quantity: true, pjo: { select: { pjoNo: true, requiredDate: true, customerRef: true, bom: { select: BOM_CODE } } } } },
       woProcess: { select: { seq: true, status: true, goodQty: true, process: { select: { name: true } } } },
       machine: { select: { code: true } },
     },
@@ -585,7 +586,7 @@ export async function runView(db: Db, id: string, board?: { range: { from: Date;
       woStatus: o.workOrder.status,
       priority: o.workOrder.priority,
       pjoNo: o.workOrder.pjo.pjoNo,
-      fatherCode: o.workOrder.pjo.bom.fatherCode,
+      fatherCode: partCodeOf(o.workOrder.pjo.bom),
       customerRef: o.workOrder.pjo.customerRef,
       requiredDate: o.workOrder.pjo.requiredDate ? dateColumnKey(o.workOrder.pjo.requiredDate) : null,
       woProcessId: o.woProcessId,
@@ -651,7 +652,7 @@ export async function boardSessions(db: Db, now: Date, range: { from: Date; to: 
     where: { checkInAt: { lt: range.to }, OR: [{ checkOutAt: null }, { checkOutAt: { gt: range.from } }] },
     orderBy: { checkInAt: "asc" },
     include: {
-      workOrder: { select: { woNo: true, uom: true, pjo: { select: { customerRef: true, bom: { select: { fatherCode: true } } } } } },
+      workOrder: { select: { woNo: true, uom: true, pjo: { select: { customerRef: true, bom: { select: BOM_CODE } } } } },
       woProcess: { select: { seq: true, process: { select: { name: true } } } },
       interruptions: { where: { stoppedAt: { not: null } }, select: { urgentWoProcess: { select: { workOrder: { select: { woNo: true } } } } } },
     },
@@ -661,7 +662,7 @@ export async function boardSessions(db: Db, now: Date, range: { from: Date; to: 
     id: s.id,
     workOrderId: s.workOrderId,
     woNo: s.workOrder.woNo,
-    fatherCode: s.workOrder.pjo.bom.fatherCode,
+    fatherCode: partCodeOf(s.workOrder.pjo.bom),
     customerRef: s.workOrder.pjo.customerRef,
     woProcessId: s.woProcessId,
     stepSeq: s.woProcess.seq,

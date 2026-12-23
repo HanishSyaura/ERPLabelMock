@@ -14,6 +14,7 @@ import type { Actor } from "../planning/orders.service";
 import * as svc from "./inspection.service";
 import { LABEL_FIELDS, type ShippingField } from "./label-fields";
 import { checkUoms } from "../masterdata/references.routes";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * IQC / OQC Check In / Check Out and Shipping Labels (mounted at /qc).
@@ -48,7 +49,7 @@ export function qcRoutes(deps: Deps) {
 
   const INCLUDE = {
     material: { select: { id: true, code: true, description: true, category: { select: { name: true } } } },
-    workOrder: { select: { id: true, woNo: true, quantity: true, pjo: { select: { id: true, pjoNo: true, customerRef: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } } } },
+    workOrder: { select: { id: true, woNo: true, quantity: true, pjo: { select: { id: true, pjoNo: true, customerRef: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } } } } } },
     template: { select: { id: true, code: true, name: true } },
     reinspection: { select: { id: true, inspNo: true, status: true } },
     reinspectionOf: { select: { id: true, inspNo: true } },
@@ -72,7 +73,7 @@ export function qcRoutes(deps: Deps) {
     deliveryRef: i.deliveryRef,
     purchaseOrderRef: i.purchaseOrderRef,
     workOrder: i.workOrder
-      ? { id: i.workOrder.id, woNo: i.workOrder.woNo, pjoId: i.workOrder.pjo.id, pjoNo: i.workOrder.pjo.pjoNo, customerRef: i.workOrder.pjo.customerRef, fatherCode: i.workOrder.pjo.bom.fatherCode, labelDescription: i.workOrder.pjo.artworkRevision.labelDescription }
+      ? { id: i.workOrder.id, woNo: i.workOrder.woNo, pjoId: i.workOrder.pjo.id, pjoNo: i.workOrder.pjo.pjoNo, customerRef: i.workOrder.pjo.customerRef, fatherCode: partCodeOf(i.workOrder.pjo.bom), labelDescription: i.workOrder.pjo.artworkRevision.labelDescription }
       : null,
     template: i.template,
     reinspection: i.reinspection,
@@ -173,12 +174,12 @@ export function qcRoutes(deps: Deps) {
       where: { status: { in: ["IN_PROGRESS", "PARTIALLY_COMPLETED", "COMPLETED"] }, ...(f.q ? { OR: [{ woNo: { contains: f.q } }, { pjo: { pjoNo: { contains: f.q } } }] } : {}) },
       orderBy: { woNo: "desc" },
       take: 30,
-      include: { pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } } } } },
+      include: { pjo: { select: { pjoNo: true, bom: { select: BOM_CODE } } } },
     });
     const rows = await Promise.all(
       wos.map(async (w) => {
         const a = await svc.oqcAvailability(db, w.id);
-        return { id: w.id, woNo: w.woNo, status: w.status, pjoNo: w.pjo.pjoNo, fatherCode: w.pjo.bom.fatherCode, uom: w.uom, finishedQty: q(a.finalGood), offeredQty: q(a.offered), availableQty: q(a.available) };
+        return { id: w.id, woNo: w.woNo, status: w.status, pjoNo: w.pjo.pjoNo, fatherCode: partCodeOf(w.pjo.bom), uom: w.uom, finishedQty: q(a.finalGood), offeredQty: q(a.offered), availableQty: q(a.available) };
       }),
     );
     res.json(ok(rows.filter((x) => Number(x.availableQty) > 0)));
@@ -280,13 +281,13 @@ export function qcRoutes(deps: Deps) {
     const lots = await db.qcInspection.findMany({
       where: { id: { in: [...left.keys()] } },
       orderBy: { checkedOutAt: "desc" },
-      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } }, masterCardRevision: { select: { spec: true } } } } } } },
+      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: BOM_CODE }, masterCardRevision: { select: { spec: true } } } } } } },
     });
     res.json(
       ok(
         lots.map((i) => {
           const { labelled, remaining } = left.get(i.id)!;
-          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder?.pjo.bom.fatherCode ?? null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining), suggestedPerCarton: perCarton(i.workOrder?.pjo.masterCardRevision?.spec, i.uom) };
+          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder ? partCodeOf(i.workOrder.pjo.bom) : null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining), suggestedPerCarton: perCarton(i.workOrder?.pjo.masterCardRevision?.spec, i.uom) };
         }),
       ),
     );
@@ -314,7 +315,7 @@ export function qcRoutes(deps: Deps) {
         where: { id: input.inspectionId },
         include: {
           labels: { where: { status: "ACTIVE" }, select: { qty: true } },
-          workOrder: { include: { pjo: { include: { bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true, revisionNo: true } }, product: { select: { productCode: true, name: true, customerName: true, customerPartNo: true } }, masterCardRevision: { select: { spec: true } } } } } },
+          workOrder: { include: { pjo: { include: { bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true, revisionNo: true } }, product: { select: { productCode: true, name: true, customerName: true, customerPartNo: true } }, masterCardRevision: { select: { spec: true } } } } } },
         },
       });
       if (!insp || insp.type !== "OQC") throw errors.validation([{ path: "inspectionId", message: "Choose an OQC lot" }]);
@@ -341,7 +342,7 @@ export function qcRoutes(deps: Deps) {
         productName: pjo.product?.name ?? null,
         customerPartNo: pjo.product?.customerPartNo ?? spec.customerPartCode ?? null,
         customerRef: sample ? pjo.productRef : pjo.customerRef,
-        fatherCode: pjo.bom.fatherCode,
+        fatherCode: partCodeOf(pjo.bom),
         labelDescription: pjo.artworkRevision.labelDescription,
         artworkRevision: String(pjo.artworkRevision.revisionNo).padStart(2, "0"),
         endUser: spec.endUser ?? null,

@@ -35,6 +35,33 @@ describe("Art No = Part Code = customer code + running number", () => {
     expect((await newBom("B005", "Four")).status).toBe(422);
   });
 
+  it("shows the next Part Code without taking it", async () => {
+    const next = async (c: string) => (await admin.get(`/boms/next-part-code?customerCode=${c}`).expect(200)).body.data.partCode as string;
+    expect(await next("B005")).toBe("B005-00001");
+    expect(await next("B005")).toBe("B005-00001");
+    expect((await made("B005", "One")).fatherCode).toBe("B005-00001");
+    await admin.post("/materials", { code: "B005-00002", description: "Typed", uom: "PCS" }).expect(201);
+    expect(await next("B005")).toBe("B005-00003");
+    expect((await made("B005", "Two")).fatherCode).toBe("B005-00003");
+    await admin.get("/boms/next-part-code?customerCode=NOPE").expect(422);
+  });
+
+  it("filters the labels by customer, Part Code, description and Master Card", async () => {
+    await admin.post("/master-data/customers", { code: "A012-X", name: "Longer code" }).expect(201);
+    const one = await made("A012", "Mango front");
+    await made("A012", "Aloe tube");
+    await made("B005", "Mango back");
+    await made("A012-X", "Mango side");
+    await fg({ bomId: one.id }).expect(201);
+    const codes = async (q: string) => ((await admin.get(`/boms?${q}&sort=fatherCode:asc`).expect(200)).body.data as { fatherCode: string }[]).map((b) => b.fatherCode);
+    expect(await codes("customer=A012")).toEqual(["A012-00001", "A012-00002"]);
+    expect(await codes("customer=A012-X")).toEqual(["A012-X-00001"]);
+    expect(await codes("customer=A012&label=mango")).toEqual(["A012-00001"]);
+    expect(await codes("partCode=00002")).toEqual(["A012-00002"]);
+    expect(await codes("customer=A012&product=without")).toEqual(["A012-00002"]);
+    expect(await codes("customer=NOPE")).toEqual([]);
+  });
+
   it("skips a number somebody already typed as a part code", async () => {
     await admin.post("/materials", { code: "A012-00001", description: "Typed", uom: "PCS" }).expect(201);
     expect((await made("A012", "One")).fatherCode).toBe("A012-00002");

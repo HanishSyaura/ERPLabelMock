@@ -1,5 +1,6 @@
 import type { DbOrTx } from "../../lib/prisma";
 import { descriptionKey } from "./bom.rules";
+import { BOM_CODE, partCodeOf } from "./art-no";
 
 export interface DuplicateMatch {
   bomId: string;
@@ -18,7 +19,7 @@ export interface DuplicateWarning {
 /**
  * Possible duplicates - warnings only, never a block (legitimate repeats
  * exist). Checks the artwork file's checksum and name against every artwork
- * revision, and the label description against current Parent Codes.
+ * revision, and the label description against current Part Codes.
  */
 export async function duplicateWarnings(
   db: DbOrTx,
@@ -33,12 +34,12 @@ export async function duplicateWarnings(
       const prev = seen.get(r.bom.id);
       const current = r.revisionNo === r.bom.currentArtworkRevNo;
       if (!prev || (current && !prev.current)) {
-        seen.set(r.bom.id, { bomId: r.bom.id, fatherCode: r.bom.fatherCode, labelDescription: r.bom.labelDescription, artworkRevision: r.revisionNo, current });
+        seen.set(r.bom.id, { bomId: r.bom.id, fatherCode: partCodeOf(r.bom), labelDescription: r.bom.labelDescription, artworkRevision: r.revisionNo, current });
       }
     }
     return [...seen.values()];
   };
-  const revSelect = { revisionNo: true, bom: { select: { id: true, fatherCode: true, labelDescription: true, currentArtworkRevNo: true } } } as const;
+  const revSelect = { revisionNo: true, bom: { select: { id: true, ...BOM_CODE, labelDescription: true, currentArtworkRevNo: true } } } as const;
 
   if (input.fileId) {
     const file = await db.storedFile.findUnique({ where: { id: input.fileId } });
@@ -72,8 +73,8 @@ export async function duplicateWarnings(
     if (same.length) {
       warnings.push({
         type: "DESCRIPTION",
-        message: "A Parent Code with the same label description already exists.",
-        matches: same.map((b) => ({ bomId: b.id, fatherCode: b.fatherCode, labelDescription: b.labelDescription, artworkRevision: b.currentArtworkRevNo, current: true })),
+        message: "A Part Code with the same label description already exists.",
+        matches: same.map((b) => ({ bomId: b.id, fatherCode: partCodeOf(b), labelDescription: b.labelDescription, artworkRevision: b.currentArtworkRevNo, current: true })),
       });
     }
   }

@@ -6,7 +6,7 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import type { CardSpec } from "../bom/product.service";
-import { activeCustomer } from "../bom/art-no";
+import { activeCustomer, partCodeOf } from "../bom/art-no";
 import { createFatherCode } from "../bom/bom.service";
 import { createDraft, createProduct, freezeForSample, updateDraft } from "../bom/product.service";
 import { createSamplePjo, createWorkOrder, releaseWorkOrder, type Actor } from "../planning/orders.service";
@@ -85,7 +85,7 @@ async function checkRequest(tx: Tx, input: Partial<RequestInput>, source: Reques
   if (source === "CUSTOMER" && input.customerName !== undefined && !input.customerName) throw errors.validation([{ path: "customerName", message: "Enter the customer" }]);
   if (input.productId) {
     const p = await tx.product.findUnique({ where: { id: input.productId } });
-    if (!p || p.status !== "ACTIVE") throw errors.validation([{ path: "productId", message: "Choose an active label (finished-good part with a Parent Code)" }]);
+    if (!p || p.status !== "ACTIVE") throw errors.validation([{ path: "productId", message: "Choose an active label (finished-good part with a Part Code)" }]);
   }
 }
 const requestData = (input: Partial<RequestInput>) => ({
@@ -397,7 +397,7 @@ export async function addFile(tx: Tx, a: Actor, requestId: string, input: FileIn
 }
 
 // ---------------------------------------------------------------------------
-// A new label from the request (customer's artwork → Parent Code → part → card)
+// A new label from the request (customer's artwork → Part Code → part → card)
 // ---------------------------------------------------------------------------
 
 export interface SetupInput {
@@ -407,7 +407,7 @@ export interface SetupInput {
 }
 
 /**
- * For a new product: the artwork we will print becomes a Parent Code, the
+ * For a new product: the artwork we will print becomes a Part Code, the
  * finished-good part gets it as Artwork No. (which creates the Master Card
  * holder), a first draft is opened with the customer code when the customer
  * is in the Customer Master, and the request points at the new label.
@@ -421,15 +421,15 @@ export async function setupLabel(tx: Tx, a: Actor, requestId: string, input: Set
   const description = input.labelDescription.trim();
   const bom = await createFatherCode(tx, a, { fileId: input.fileId, labelDescription: description, customerCode: customer.code, changeNote: `Sample ${r.requestNo}` }, now);
   // Part Code = Art No.
-  const code = bom.fatherCode;
+  const code = partCodeOf(bom);
   const part = await tx.material.create({ data: { code, description, uom: r.uom, partType: "FINISHED_GOOD", bomId: bom.id, source: "Manufactured", createdById: a.user.id, updatedById: a.user.id } });
-  await recordAudit(tx, a.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: part.id, recordRef: code, next: { code, description, uom: r.uom, partType: "FINISHED_GOOD", fatherCode: bom.fatherCode, fromSample: r.requestNo } });
+  await recordAudit(tx, a.ctx, { module: "masterdata", action: "PART_CREATED", entityType: "material", entityId: part.id, recordRef: code, next: { code, description, uom: r.uom, partType: "FINISHED_GOOD", fatherCode: partCodeOf(bom), fromSample: r.requestNo } });
   const product = await createProduct(tx, a, { productCode: code, name: description, uom: r.uom, bomId: bom.id, partId: part.id });
   const card = await createDraft(tx, a, product.id);
   await updateDraft(tx, a, product.id, card.id, { spec: { customerCode: customer.code } as CardSpec, changeNote: `From sample request ${r.requestNo}` });
   await tx.sampleRequest.update({ where: { id: r.id }, data: { productId: product.id, updatedById: a.user.id } });
-  await audit(tx, a, r, "SAMPLE_LABEL_SET_UP", { next: { partCode: code, fatherCode: bom.fatherCode, cardRevision: card.revisionNo, customerCode: customer.code } });
-  return { productId: product.id, partCode: code, fatherCode: bom.fatherCode, cardId: card.id };
+  await audit(tx, a, r, "SAMPLE_LABEL_SET_UP", { next: { partCode: code, fatherCode: partCodeOf(bom), cardRevision: card.revisionNo, customerCode: customer.code } });
+  return { productId: product.id, partCode: code, fatherCode: partCodeOf(bom), cardId: card.id };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Field, Input, Select, Textarea } from "@/components/ui";
+import { SearchSelect } from "@/components/search-select";
+import { Field, Input, Textarea } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { CustomerCodeOptions, CustomerSelect, NotInMaster } from "@/modules/master-data/reference-pickers";
 import { useEndUsers, useSuppliers } from "@/modules/master-data/reference-api";
@@ -15,28 +16,20 @@ export const CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-4";
 export const spanClass = (span: SpecField["span"]) => (span === 4 ? "sm:col-span-2 lg:col-span-4" : span === 1 ? undefined : "sm:col-span-2");
 export const cardFields = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!.fields;
 
-/** Drop-down of a master; a value typed before that is not in it stays until it is changed. */
-function MasterSelect({ value, onChange, options, loading, master, ...props }: Omit<ComponentProps<typeof Select>, "value" | "onChange"> & { value: string; onChange: (v: string) => void; options: { id: string; value: string; label: string }[] | undefined; loading: boolean; master: string }) {
-  return (
-    <Select {...props} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{loading ? "Loading…" : options?.length ? "Please select…" : `None yet, add them in ${master}`}</option>
-      {value && !options?.some((o) => o.value === value) && <option value={value}>{loading ? value : `${value} (not in ${master})`}</option>}
-      {options?.map((o) => (
-        <option key={o.id} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </Select>
-  );
+type PickProps = Omit<ComponentProps<typeof SearchSelect>, "options" | "loading">;
+/** Search box of a master; a value typed before that is not in it stays until it is changed. */
+function MasterSelect({ options = [], master, ...props }: PickProps & { options: { value: string; label: string }[] | undefined; loading: boolean; master: string }) {
+  const { value, loading } = props;
+  const all = value && !loading && !options.some((o) => o.value === value) ? [{ value, label: `${value} (not in ${master})` }, ...options] : options;
+  return <SearchSelect {...props} options={all} emptyText={options.length ? "No match." : `None yet, add them in ${master}`} />;
 }
-type PickProps = Omit<ComponentProps<typeof Select>, "value" | "onChange"> & { value: string; onChange: (v: string) => void };
 function EndUserSelect(props: PickProps) {
   const list = useEndUsers({ status: "ACTIVE" });
-  return <MasterSelect {...props} loading={list.isPending} master="End User Master" options={list.data?.map((e) => ({ id: e.id, value: e.name, label: `${e.code} · ${e.name}` }))} />;
+  return <MasterSelect {...props} loading={list.isPending} master="End User Master" options={list.data?.map((e) => ({ value: e.name, label: `${e.code} · ${e.name}` }))} />;
 }
 function SupplierCodeSelect(props: PickProps) {
   const list = useSuppliers({ status: "ACTIVE" });
-  return <MasterSelect {...props} loading={list.isPending} master="Supplier Master" options={list.data?.map((s) => ({ id: s.id, value: s.code, label: `${s.code} · ${s.name}` }))} />;
+  return <MasterSelect {...props} loading={list.isPending} master="Supplier Master" options={list.data?.map((s) => ({ value: s.code, label: `${s.code} · ${s.name}` }))} />;
 }
 
 /** One entry of the card. `newLabel`: the customer is chosen from the master, because the Art No starts with its code. */

@@ -334,7 +334,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
       <form id="mrs-form" onSubmit={submit} className="space-y-4" noValidate>
         {!wo ? (
           <div className="space-y-2">
-            <Input placeholder="Search Job Order, PJO, Parent Code" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
+            <Input placeholder="Search Job Order, PJO, Part Code" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
             <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-1">
               {jobs.data?.data.map((j) => (
                 <button key={j.id} type="button" disabled={!pickable(j.status)} onClick={() => setWo(j)} className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-surface-2 disabled:opacity-50">

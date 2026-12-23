@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { formatDateTime, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { fileUrl, rev, useArtworkRevisions, useBom, useBomHistory, useComponentRevisions, type BomDetail, type ComponentLine, type ComponentRevision, type LineChange } from "./api";
+import { detailText } from "./artwork-details";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { AddSonCodesDialog, EditArtworkDialog, EditSonCodeDialog, NoteConfirmDialog } from "./bom-dialogs";
 
@@ -67,7 +68,7 @@ function Detail({ bom }: { bom: BomDetail }) {
 
       {!active && (
         <div className="mb-4 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
-          This Parent Code is inactive: it can't be used for new Production Job Orders. History is kept.
+          This Part Code is inactive: it can't be used for new Production Job Orders. History is kept.
         </div>
       )}
 
@@ -76,10 +77,13 @@ function Detail({ bom }: { bom: BomDetail }) {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <ArtworkPreview file={bom.artwork.file} />
           <dl className="grid content-start gap-x-4 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]">
-            <Info label="Parent Code">
+            <Info label="Part Code">
               <span className="font-semibold">{bom.fatherCode}</span>
             </Info>
             <Info label="Label Description">{bom.labelDescription}</Info>
+            <Info label="Material Code / Specification">{bom.artwork.materials.length ? bom.artwork.materials.map((m, i) => <span key={i} className="block">{m}</span>) : "—"}</Info>
+            <Info label="Color (quantity)">{bom.artwork.colourCount ?? "—"}</Info>
+            <Info label="Measurement (H x W)">{bom.artwork.labelHeightMm !== null ? `${bom.artwork.labelHeightMm} mm x ${bom.artwork.labelWidthMm} mm` : "—"}</Info>
             <Info label="Artwork File">{bom.artwork.file.originalName}</Info>
             <Info label="Current Revision">
               <span className="flex flex-wrap gap-1.5">
@@ -119,7 +123,7 @@ function Detail({ bom }: { bom: BomDetail }) {
         {bom.components.length === 0 ? (
           <EmptyState
             title="No Component Codes yet"
-            description={can("bom.son.add") ? "Add the components used for this artwork. Description and unit come from the material list." : "No components have been added to this Parent Code."}
+            description={can("bom.son.add") ? "Add the components used for this artwork. Description and unit come from the material list." : "No components have been added to this Part Code."}
           />
         ) : (
           <ComponentTable
@@ -168,7 +172,7 @@ function Detail({ bom }: { bom: BomDetail }) {
         ) : (
           <Card>
             <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-muted">This Parent Code has no Master Card yet. {active ? "Create it from here: the artwork and Component Codes above are used as they are." : "Activate the Parent Code first."}</p>
+              <p className="text-sm text-muted">This Part Code has no Master Card yet. {active ? "Create it from here: the artwork and Component Codes above are used as they are." : "Activate the Part Code first."}</p>
               {canCreateCard && (
                 <LinkButton variant="primary" to={newCard}>
                   Create Master Card
@@ -294,6 +298,7 @@ const CHANGE_LABEL: Record<string, string> = {
   CREATED: "Created",
   ARTWORK_REPLACED: "Artwork replaced",
   DESCRIPTION_CHANGED: "Description changed",
+  DETAILS_CHANGED: "Material, color or measurement changed",
   ARTWORK_AND_DESCRIPTION: "Artwork and description changed",
   RESTORED: "Restored",
   ADDED: "Component Codes added",
@@ -323,6 +328,7 @@ function ArtworkRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n: n
                 </span>
               </p>
               <p className="truncate text-sm">{r.labelDescription}</p>
+              {detailText(r) && <p className="text-xs">{detailText(r)}</p>}
               <p className="text-xs text-muted">
                 {r.file.originalName} · {formatDateTime(r.createdAt)} · {r.createdBy}
                 {r.changeNote ? ` · “${r.changeNote}”` : ""}
@@ -439,12 +445,12 @@ function RevisionLines({ bomId, revisionNo }: { bomId: string; revisionNo: numbe
   );
 }
 
-/** Orders belong to the Master Card of the part that owns this Parent Code. */
+/** Orders belong to the Master Card of the part that owns this Part Code. */
 function ProductionUsage({ bom }: { bom: BomDetail }) {
   return (
     <Card>
       <EmptyState
-        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Parent Code yet"}
+        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Part Code yet"}
         description={bom.finishedPart ? "Each order keeps the exact artwork and BOM revisions it was created with." : "It needs a finished-good part with a released Master Card first."}
         action={bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}?mc=orders`}>See orders</LinkButton>}
       />

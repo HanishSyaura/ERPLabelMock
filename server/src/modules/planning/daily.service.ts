@@ -2,6 +2,7 @@ import type { Prisma } from "../../generated/prisma/client";
 import { addDays, dayRange } from "../../lib/day";
 import type { DbOrTx } from "../../lib/prisma";
 import { D, q, ZERO } from "../../lib/qty";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Daily Job Information, pulled straight from the Job Orders of released
@@ -17,7 +18,7 @@ export type DailyStage = "PLANNED" | "IN_PROGRESS" | "COMPLETED";
 
 const INCLUDE = {
   processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } },
-  pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } },
+  pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } } } },
   _count: { select: { sessions: true } },
 } satisfies Prisma.WorkOrderInclude;
 
@@ -105,7 +106,7 @@ export async function dailyView(db: DbOrTx, day: string, _now: Date) {
       priority: w.priority,
       completedAt: w.completedAt,
       pjo: { id: w.pjo.id, pjoNo: w.pjo.pjoNo, customerRef: w.pjo.customerRef, requiredDate: w.pjo.requiredDate },
-      fatherCode: w.pjo.bom.fatherCode,
+      fatherCode: partCodeOf(w.pjo.bom),
       labelDescription: w.pjo.artworkRevision.labelDescription,
       steps: { done, total: steps.length },
       current: current ? { seq: current.seq, name: current.process.name, status: current.status, goodQty: q(current.goodQty), rejectQty: q(current.rejectQty) } : null,

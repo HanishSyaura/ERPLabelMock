@@ -16,7 +16,7 @@ import type { MrsTemplate } from "./ops-api";
 
 /**
  * New Production Job Order as one journey, start to end:
- *   1 Product      finished-good part with a released Master Card (or a Parent Code without a part)
+ *   1 Product      finished-good part with a released Master Card (or a Part Code without a part)
  *   2 Order        quantity, customer PO, required date, priority
  *   3 Job Orders   split the order for the shopfloor (route from the Master Card)
  *   4 Material     MRS per Job Order: QPA × quantity + waste allowance, calculated by the server from the Master Card
@@ -100,7 +100,7 @@ export function NewPjoJourneyPage() {
         if (!(Number(j.quantity) > 0)) e[`job.${i}`] = "Enter a quantity";
       });
       if (jobTotal > orderQty) e.jobs = `Job Orders total ${jobTotal.toLocaleString()} but the order is ${orderQty.toLocaleString()}`;
-      if (pick && !pick.productId && !routineId) e.routine = "Choose the routine (this Parent Code has no Master Card)";
+      if (pick && !pick.productId && !routineId) e.routine = "Choose the routine (this Part Code has no Master Card)";
       if (pick?.productId && card && !card.routine && !routineId) e.routine = "The Master Card has no routine; choose one";
     }
     return e;
@@ -281,7 +281,7 @@ export function NewPjoJourneyPage() {
               </p>
             ) : null}
             {(!card?.routine || routineId) && (
-              <Field label="Routine" error={errors.routine} hint={pick.productId ? "Overrides the Master Card routine for these Job Orders." : "This Parent Code has no Master Card, so choose the route."}>
+              <Field label="Routine" error={errors.routine} hint={pick.productId ? "Overrides the Master Card routine for these Job Orders." : "This Part Code has no Master Card, so choose the route."}>
                 {(p) => (
                   <Select {...p} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
                     <option value="">{card?.routine ? "Use the Master Card routine" : "Choose…"}</option>
@@ -368,7 +368,7 @@ export function NewPjoJourneyPage() {
             <dt className="text-muted">Product</dt>
             <dd>
               {pick.code} · {pick.name}
-              {pick.cardRev ? ` · Master Card ${rev(pick.cardRev)}` : " · no Master Card (Parent Code revisions)"}
+              {pick.cardRev ? ` · Master Card ${rev(pick.cardRev)}` : " · no Master Card (Part Code revisions)"}
             </dd>
             <dt className="text-muted">Order</dt>
             <dd>
@@ -459,7 +459,7 @@ export function NewPjoJourneyPage() {
   );
 }
 
-/** Step 1: finished-good parts with a released Master Card, or a Parent Code without a part. */
+/** Step 1: finished-good parts with a released Master Card, or a Part Code without a part. */
 function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: Pick) => void; error?: string }) {
   const [mode, setMode] = useState<"card" | "father">("card");
   const [q, setQ] = useState("");
@@ -485,20 +485,20 @@ function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: P
     <Card title="What do you want to produce?">
       <div className="mb-3 flex flex-wrap gap-2">
         <Button variant={mode === "card" ? "primary" : "secondary"} size="sm" onClick={() => setMode("card")}>
-          Finished-good parts (Master Card)
+          With a Master Card
         </Button>
         <Button variant={mode === "father" ? "primary" : "secondary"} size="sm" onClick={() => setMode("father")}>
-          Parent Code without a part
+          Without a Master Card
         </Button>
       </div>
-      <SearchInput value={q} onChange={setQ} placeholder={mode === "card" ? "Part code, name, customer" : "Parent Code or label description"} />
+      <SearchInput value={q} onChange={setQ} placeholder={mode === "card" ? "Part code, name, customer" : "Part Code or label description"} />
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {mode === "card"
           ? cards.data?.data.map((p) =>
               tile(
                 { bomId: p.bomId, productId: p.id, code: p.productCode, name: p.name, artworkFile: p.artworkFile, cardRev: p.currentCardRevNo },
-                `${p.fatherCode}${p.customerName ? ` · ${p.customerName}` : ""}`,
+                p.customerName ?? "",
                 <Badge tone="success">Card {rev(p.currentCardRevNo)}</Badge>,
               ),
             )

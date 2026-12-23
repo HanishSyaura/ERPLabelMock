@@ -12,7 +12,7 @@ import { fileUrl, type FileInfo } from "@/modules/bom/api";
 /**
  * Sample › customer files, label set-up and colour variants. Rules live on the
  * server (sample.service.ts): files are kept once and never changed, the label
- * set-up makes the Parent Code, part and first Master Card draft, a chosen
+ * set-up makes the Part Code, part and first Master Card draft, a chosen
  * variant's colours become the colour standard targets.
  */
 
@@ -141,7 +141,7 @@ export function AddFileDialog({ requestId, roundId, onClose }: { requestId: stri
   );
 }
 
-/** New product: our artwork → Parent Code → finished-good part → first Master Card draft, linked to the request. */
+/** New product: our artwork → Part Code → finished-good part → first Master Card draft, linked to the request. */
 export function SetupLabelDialog({ requestId, description, customerName, onClose }: { requestId: string; description: string; customerName: string | null; onClose: () => void }) {
   const [file, setFile] = useState<FileInfo | null>(null);
   const [form, setForm] = useState({ labelDescription: description, customerCode: "" });
@@ -150,7 +150,7 @@ export function SetupLabelDialog({ requestId, description, customerName, onClose
   return (
     <FormDialog<{ partCode: string; fatherCode: string }>
       title="Set up the label"
-      description="Makes the Parent Code from the artwork we will print, the finished-good part with the same code, and its first Master Card draft. Complete the draft before the sample is made."
+      description="Makes the Part Code from the artwork we will print and its first Master Card draft. Complete the draft before the sample is made."
       size="lg"
       confirmLabel="Set up label"
       done={(x) => `${x.partCode} set up.`}
@@ -161,7 +161,7 @@ export function SetupLabelDialog({ requestId, description, customerName, onClose
       {(field) => (
         <>
           <UploadPick label="Artwork we will print" required value={file} onChange={setFile} error={field("fileId")} hint="Our redrawn artwork, not the customer's draft (keep that as a file of the request)." />
-          <Field label="Customer" required error={field("customerCode")} hint="The Art No and Part Code are its code with the next running number.">
+          <Field label="Customer" required error={field("customerCode")} hint="The Part Code is its code with the next running number.">
             {(p) => <CustomerSelect {...p} value={customerCode} onChange={(v) => setForm((f) => ({ ...f, customerCode: v }))} />}
           </Field>
           <Field label="Label description" required error={field("labelDescription")} className="sm:col-span-2">

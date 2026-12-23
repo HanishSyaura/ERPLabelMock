@@ -1,6 +1,7 @@
 import type { Db } from "../../lib/prisma";
 import { q } from "../../lib/qty";
 import { userNames } from "../../lib/users";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Traceability both ways: a material lot, ink batch or shipping label leads to
@@ -35,7 +36,7 @@ async function jobTrace(db: Db, id: string) {
   const w = await db.workOrder.findUniqueOrThrow({
     where: { id },
     include: {
-      pjo: { select: { id: true, pjoNo: true, customerRef: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { revisionNo: true, labelDescription: true } }, product: { select: { customerName: true } }, masterCardRevision: { select: { revisionNo: true } } } },
+      pjo: { select: { id: true, pjoNo: true, customerRef: true, bom: { select: BOM_CODE }, artworkRevision: { select: { revisionNo: true, labelDescription: true } }, product: { select: { customerName: true } }, masterCardRevision: { select: { revisionNo: true } } } },
       sessions: { orderBy: { checkInAt: "asc" }, include: { machine: { select: { code: true } }, woProcess: { select: { process: { select: { name: true } } } } } },
       inkUsages: { orderBy: { id: "asc" }, include: { batch: { select: { batchNo: true, name: true, uom: true, components: { select: { materialCode: true, lotRef: true }, orderBy: { lineNo: "asc" } } } } } },
       processInspections: { orderBy: { inspectedAt: "asc" }, select: { id: true, inspNo: true, kind: true, result: true, inspectedAt: true } },
@@ -71,7 +72,7 @@ async function jobTrace(db: Db, id: string) {
     pjo: { id: w.pjo.id, pjoNo: w.pjo.pjoNo },
     customer: w.pjo.product?.customerName ?? null,
     customerRef: w.pjo.customerRef,
-    fatherCode: w.pjo.bom.fatherCode,
+    fatherCode: partCodeOf(w.pjo.bom),
     labelDescription: w.pjo.artworkRevision.labelDescription,
     artworkRevision: w.pjo.artworkRevision.revisionNo,
     masterCardRevision: w.pjo.masterCardRevision?.revisionNo ?? null,

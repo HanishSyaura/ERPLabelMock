@@ -11,6 +11,7 @@ import { lineBalances } from "../planning/material.service";
 import { rejectHold, rejectView } from "../shopfloor/reject-limit";
 import { isStanding, processQuantities } from "../shopfloor/state";
 import { notifications } from "./notifications.service";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Manufacturing dashboard (mounted at /dashboard). Every figure is counted
@@ -112,7 +113,7 @@ export function dashboardBuilder(deps: Deps) {
       const open = await db.workOrder.findMany({
         where: { status: { in: [...OPEN_WO] } },
         include: {
-          pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } },
+          pjo: { select: { id: true, pjoNo: true, customerRef: true, requiredDate: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } } } },
           processes: { orderBy: { seq: "asc" }, include: { process: { select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } } } },
           _count: { select: { scheduleEntries: true } },
         },
@@ -138,7 +139,7 @@ export function dashboardBuilder(deps: Deps) {
         const current = w.processes.find((p) => p.status !== "COMPLETED") ?? null;
         return {
           id: w.id, woNo: w.woNo, status: w.status, priority: w.priority, pjoId: w.pjo.id, pjoNo: w.pjo.pjoNo, customerRef: w.pjo.customerRef,
-          fatherCode: w.pjo.bom.fatherCode, labelDescription: w.pjo.artworkRevision.labelDescription, uom: w.uom,
+          fatherCode: partCodeOf(w.pjo.bom), labelDescription: w.pjo.artworkRevision.labelDescription, uom: w.uom,
           planned: q(w.quantity), output: q(output), remaining: q(maxQ(D(w.quantity).minus(output), ZERO)),
           requiredDate: req ? dateColumnKey(req) : null, plannedDate: w.plannedDate ? dateColumnKey(w.plannedDate) : null, due,
           scheduled: !!w.plannedDate || planEnds.has(w.id) || w._count.scheduleEntries > 0,
@@ -225,7 +226,7 @@ export function dashboardBuilder(deps: Deps) {
           if (p.status === "COMPLETED" || (f.processId && p.processId !== f.processId)) continue;
           const qty = processQuantities(w, w.processes, p);
           const prev = qty.previous;
-          const base = { woId: w.id, woNo: w.woNo, fatherCode: w.pjo.bom.fatherCode, process: `${p.seq}. ${p.process.name}`, previous: prev ? w.processes.find((x) => x.id === prev.id)?.process.name ?? null : null, uom: w.uom };
+          const base = { woId: w.id, woNo: w.woNo, fatherCode: partCodeOf(w.pjo.bom), process: `${p.seq}. ${p.process.name}`, previous: prev ? w.processes.find((x) => x.id === prev.id)?.process.name ?? null : null, uom: w.uom };
           const rs = runningBy.get(p.id);
           if (rs) wip.push({ ...base, kind: "running", machine: rs.machine.code, qty: q(qty.available), lastMovement: lastMove.get(p.id) ?? rs.checkInAt });
           else if (p.status === "PAUSED") wip.push({ ...base, kind: "paused", machine: p.assignedMachineId ? (machines.get(p.assignedMachineId) ?? null) : null, qty: q(qty.outstanding), lastMovement: lastMove.get(p.id) ?? null });
@@ -477,7 +478,7 @@ export function dashboardRoutes(deps: Deps) {
     res.json(ok({ shown: true }));
   });
 
-  /** Quick find across the records the user may see: PJO, Job Order, Parent Code, product, part, MRS, inspection. */
+  /** Quick find across the records the user may see: PJO, Job Order, Part Code, product, part, MRS, inspection. */
   r.get("/find", requireAuth, async (req, res) => {
     const user = requireUser(req);
     const can = (k: string) => hasPermission(user, k);
@@ -488,8 +489,8 @@ export function dashboardRoutes(deps: Deps) {
     if (can("planning.pjo.view"))
       jobs.push(
         db.productionJobOrder
-          .findMany({ where: { OR: [{ pjoNo: { contains: term } }, { customerRef: { contains: term } }] }, take, orderBy: { pjoNo: "desc" }, include: { bom: { select: { fatherCode: true } } } })
-          .then((rows) => void hits.push(...rows.map((p) => ({ type: "Production Job Order", label: p.pjoNo, detail: `${p.bom.fatherCode}${p.customerRef ? ` · ${p.customerRef}` : ""} · ${p.status.toLowerCase()}`, path: `/planning/production-job-order/${p.id}` })))),
+          .findMany({ where: { OR: [{ pjoNo: { contains: term } }, { customerRef: { contains: term } }] }, take, orderBy: { pjoNo: "desc" }, include: { bom: { select: BOM_CODE } } })
+          .then((rows) => void hits.push(...rows.map((p) => ({ type: "Production Job Order", label: p.pjoNo, detail: `${partCodeOf(p.bom)}${p.customerRef ? ` · ${p.customerRef}` : ""} · ${p.status.toLowerCase()}`, path: `/planning/production-job-order/${p.id}` })))),
       );
     if (can("planning.jo.view"))
       jobs.push(
@@ -500,8 +501,8 @@ export function dashboardRoutes(deps: Deps) {
     if (can("bom.view")) {
       jobs.push(
         db.bom
-          .findMany({ where: { OR: [{ fatherCode: { contains: term } }, { labelDescription: { contains: term } }] }, take, orderBy: { fatherCode: "asc" } })
-          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Parent Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
+          .findMany({ where: { product: null, OR: [{ fatherCode: { contains: term } }, { labelDescription: { contains: term } }] }, take, orderBy: { fatherCode: "asc" } })
+          .then((rows) => void hits.push(...rows.map((b) => ({ type: "Part Code", label: b.fatherCode, detail: b.labelDescription, path: `/bom/${b.id}` })))),
         db.product
           .findMany({ where: { OR: [{ productCode: { contains: term } }, { name: { contains: term } }] }, take, orderBy: { productCode: "asc" } })
           .then((rows) => void hits.push(...rows.map((p) => ({ type: "Master Card", label: p.productCode, detail: p.name, path: `/bom/master-card/${p.id}` })))),

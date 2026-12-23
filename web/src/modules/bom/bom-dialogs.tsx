@@ -1,14 +1,17 @@
 import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
+import { Tabs } from "@/components/common";
 import { Button, Checkbox, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { useUoms, type BomDetail, type ComponentLine, type DuplicateWarning } from "./api";
+import { useBom, useNextPartCode, useUoms, type BomDetail, type ComponentLine, type DuplicateWarning } from "./api";
+import { ArtworkDetailFields, detailBody, detailText, detailValues, NEW_ARTWORK_DETAILS } from "./artwork-details";
 import { ArtworkDropzone, ArtworkPreview, DuplicateWarnings, type UploadResult } from "./artwork";
+import { PartCodeChooser } from "./part-code-chooser";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { ReasonCodeSelect, type ReasonOption } from "@/modules/planning/reason-select";
 
@@ -53,22 +56,61 @@ const NoteField = ({ value, onChange, label = "Change note", hint, required, err
 
 // ---------------------------------------------------------------------------
 
-export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
+/**
+ * The Part Code window: a new label, or new artwork for an existing Part Code
+ * (chosen first). `onCreated`: used inside New Master Card, which needs a new
+ * code only and carries on with it.
+ */
+export function PartCodeDialog({ onClose }: { onClose: () => void }) {
+  const { can } = useAuth();
+  const canUpdate = can("bom.artwork.upload");
+  const [mode, setMode] = useState<"new" | "update">(can("bom.create") ? "new" : "update");
+  const [bomId, setBomId] = useState("");
+  const bom = useBom(bomId, !!bomId);
+  const tabs =
+    can("bom.create") && canUpdate ? (
+      <Tabs<"new" | "update">
+        value={mode}
+        onChange={(m) => {
+          setMode(m);
+          setBomId("");
+        }}
+        tabs={[
+          { id: "new", label: "New Part Code" },
+          { id: "update", label: "Update artwork" },
+        ]}
+      />
+    ) : null;
+  if (mode === "new") return <NewFatherCodeDialog onClose={onClose} top={tabs} />;
+  if (bomId && bom.data) return <UpdateArtworkDialog bom={bom.data} onClose={onClose} onBack={() => setBomId("")} />;
+  return (
+    <Dialog open onClose={onClose} size="lg" title="Update artwork" description="Choose the Part Code first." footer={<Button onClick={onClose}>Cancel</Button>}>
+      {tabs}
+      {bom.error && <p className="mb-2 text-sm text-danger">{bom.error.message}</p>}
+      <PartCodeChooser value={bomId} onChange={(b) => setBomId(b.id)} />
+    </Dialog>
+  );
+}
+
+export function NewFatherCodeDialog({ onClose, onCreated, top }: { onClose: () => void; onCreated?: (b: { id: string; fatherCode: string; labelDescription: string }) => void; top?: ReactNode }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [description, setDescription] = useState("");
   const [customerCode, setCustomerCode] = useState("");
+  const [details, setDetails] = useState(NEW_ARTWORK_DETAILS);
+  const next = useNextPartCode(customerCode);
   const { error, handle } = useErrorRouting();
   const descWarnings = useDebouncedDuplicateCheck(description);
-  const create = useBomMutation(() => api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload?.file.id, labelDescription: description, customerCode }));
+  const create = useBomMutation(() => api.post<{ id: string; fatherCode: string }>("/boms", { fileId: upload?.file.id, labelDescription: description, customerCode, ...detailBody(details) }));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     create.mutate(undefined, {
       onSuccess: (bom) => {
-        toast.success(`Parent Code ${bom.fatherCode} created. Add its Component Codes next.`);
-        navigate(`/bom/${bom.id}`);
+        toast.success(`Part Code ${bom.fatherCode} created.`);
+        if (onCreated) onCreated({ ...bom, labelDescription: description.trim() });
+        else navigate(`/bom/${bom.id}`);
       },
       onError: handle,
     });
@@ -79,17 +121,18 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       size="lg"
-      title="New Parent Code"
-      description="Upload the artwork and enter the label description. The Parent Code (Art No) is the customer code with the customer's next running number, e.g. A012-00172."
+      title="New Part Code"
+      description="Key in before creating the quotation."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="new-father" loading={create.isPending} disabled={!upload}>
-            Create Parent Code
+            Create Part Code
           </Button>
         </>
       }
     >
+      {top}
       <form id="new-father" onSubmit={submit} className="space-y-4" noValidate>
         <div>
           <p className="mb-1.5 text-sm font-medium">
@@ -97,13 +140,78 @@ export function NewFatherCodeDialog({ onClose }: { onClose: () => void }) {
           </p>
           <ArtworkDropzone value={upload} onChange={setUpload} error={error?.field("fileId")} />
         </div>
-        <Field label="Customer" required error={error?.field("customerCode")}>
-          {(p) => <CustomerSelect {...p} value={customerCode} onChange={setCustomerCode} />}
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Customer" required error={error?.field("customerCode")}>
+            {(p) => <CustomerSelect {...p} value={customerCode} onChange={setCustomerCode} />}
+          </Field>
+          <Field label="Part Code">{(p) => <Input {...p} readOnly tabIndex={-1} className="font-semibold" value={customerCode ? (next.data?.partCode ?? "") : ""} placeholder="Choose the customer first" />}</Field>
+        </div>
         <Field label="Label description" required error={error?.field("labelDescription")}>
           {(p) => <Textarea {...p} value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Mango Juice 500ml – Front Label" />}
         </Field>
+        <ArtworkDetailFields value={details} onChange={setDetails} field={(path) => error?.field(path)} />
         <DuplicateWarnings warnings={descWarnings} />
+      </form>
+    </Dialog>
+  );
+}
+
+/** New artwork file for an existing Part Code: only the file and a note; everything else stays as it is (user request 2026-12-23). */
+function UpdateArtworkDialog({ bom, onClose, onBack }: { bom: BomDetail; onClose: () => void; onBack: () => void }) {
+  const toast = useToast();
+  const [upload, setUpload] = useState<UploadResult | null>(null);
+  const [note, setNote] = useState("");
+  const { error, handle } = useErrorRouting();
+  const save = useBomMutation(() =>
+    api.patch<{ changed: boolean; artworkRevision: number }>(`/boms/${bom.id}/artwork`, { fileId: upload?.file.id, changeNote: note || null, expectedArtworkRevNo: bom.artwork.revisionNo }),
+  );
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate(undefined, {
+      onSuccess: (r) => {
+        toast.success(r.changed ? `${bom.fatherCode}: artwork revision ${r.artworkRevision} saved.` : "This is the same file as the current artwork. Nothing was changed.");
+        if (r.changed) onClose();
+      },
+      onError: handle,
+    });
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="lg"
+      title={`Update artwork – ${bom.fatherCode}`}
+      description={bom.finishedPart ? "The Master Card uses the new artwork from its next revision." : undefined}
+      footer={
+        <>
+          <Button variant="ghost" className="mr-auto" onClick={onBack}>
+            Choose another Part Code
+          </Button>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="update-artwork" loading={save.isPending} disabled={!upload}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form id="update-artwork" onSubmit={submit} className="space-y-4" noValidate>
+        <div className="text-sm">
+          <p className="font-medium">{bom.labelDescription}</p>
+          {detailText(bom.artwork) && <p className="text-muted">{detailText(bom.artwork)}</p>}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="min-w-0">
+            <p className="mb-1.5 text-sm font-medium">Current artwork</p>
+            <ArtworkPreview file={bom.artwork.file} height="h-44" />
+          </div>
+          <div className="min-w-0">
+            <p className="mb-1.5 text-sm font-medium">
+              New artwork<span className="ml-0.5 text-danger">*</span>
+            </p>
+            <ArtworkDropzone value={upload} onChange={setUpload} error={error?.field("fileId")} />
+          </div>
+        </div>
+        <NoteField value={note} onChange={setNote} />
       </form>
     </Dialog>
   );
@@ -116,13 +224,14 @@ export function EditArtworkDialog({ bom, onClose }: { bom: BomDetail; onClose: (
   const canDesc = can("bom.edit");
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [description, setDescription] = useState(bom.labelDescription);
+  const [details, setDetails] = useState(() => detailValues(bom.artwork));
   const [note, setNote] = useState("");
   const { error, handle } = useErrorRouting();
   const descWarnings = useDebouncedDuplicateCheck(description === bom.labelDescription ? "" : description, bom.id);
   const save = useBomMutation(() =>
     api.patch<{ changed: boolean; artworkRevision: number }>(`/boms/${bom.id}/artwork`, {
       ...(upload ? { fileId: upload.file.id } : {}),
-      ...(canDesc ? { labelDescription: description } : {}),
+      ...(canDesc ? { labelDescription: description, ...detailBody(details) } : {}),
       changeNote: note || null,
       expectedArtworkRevNo: bom.artwork.revisionNo,
     }),
@@ -143,7 +252,7 @@ export function EditArtworkDialog({ bom, onClose }: { bom: BomDetail; onClose: (
       onClose={onClose}
       size="lg"
       title={`Edit artwork – ${bom.fatherCode}`}
-      description="Saving a new file or a changed description creates a new artwork revision. Previous revisions stay available."
+      description={bom.finishedPart ? "Saved as a new artwork revision. The Master Card uses it from its next revision." : "Saved as a new artwork revision."}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -178,8 +287,9 @@ export function EditArtworkDialog({ bom, onClose }: { bom: BomDetail; onClose: (
         <Field label="Label description" required error={error?.field("labelDescription")} hint={canDesc ? undefined : "You don't have permission to change the description."}>
           {(p) => <Textarea {...p} value={description} disabled={!canDesc} maxLength={500} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
+        <ArtworkDetailFields value={details} onChange={setDetails} field={(path) => error?.field(path)} disabled={!canDesc} />
         <DuplicateWarnings warnings={descWarnings} />
-        <NoteField value={note} onChange={setNote} hint="Optional. Why the artwork or description changed." />
+        <NoteField value={note} onChange={setNote} hint="Optional. Why the artwork or its details changed." />
       </form>
     </Dialog>
   );

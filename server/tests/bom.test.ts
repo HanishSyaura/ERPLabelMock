@@ -80,8 +80,8 @@ describe("artwork upload", () => {
   });
 });
 
-describe("Parent Code and artwork revisions", () => {
-  it("creates a Parent Code at artwork revision 1 with a generated code and audit", async () => {
+describe("Part Code and artwork revisions", () => {
+  it("creates a Part Code at artwork revision 1 with a generated code and audit", async () => {
     const bom = await createFather(admin);
     expect(bom.fatherCode).toBe("A012-00001");
     const detail = await admin.get(`/boms/${bom.id}`).expect(200);
@@ -176,7 +176,7 @@ describe("Parent Code and artwork revisions", () => {
     await artist.patch(`/boms/${bom.id}/artwork`, { fileId: up.file.id }).expect(200);
   });
 
-  it("deactivated Parent Codes can't feed new production; historical rows can't be deleted", async () => {
+  it("deactivated Part Codes can't feed new production; historical rows can't be deleted", async () => {
     const bom = await createFather(admin, "Sambal 200g");
     await admin.get(`/boms/${bom.id}/production-snapshot`).expect(200);
     await admin.put(`/boms/${bom.id}/status`, { status: "INACTIVE", reason: "Product discontinued" }).expect(200);
@@ -360,5 +360,51 @@ describe("pure rules", () => {
     expect(d.added.map((x) => x.sonCode)).toEqual(["S-3"]);
     expect(d.removed.map((x) => x.sonCode)).toEqual(["S-2"]);
     expect(d.modified).toEqual([{ sonCode: "S-1", before: { quantity: "1" }, after: { quantity: "2" } }]);
+  });
+});
+
+describe("artwork details", () => {
+  const DETAILS = { materials: ["PPWG80-330 PP white gloss", "BOPP gloss laminate"], colourCount: 4, labelHeightMm: 120.5, labelWidthMm: 80 };
+  const newBom = async (body: object = DETAILS) => {
+    const up = await upload(admin, "a.png", await png("#a50"));
+    return admin.post("/boms", { customerCode: "A012", fileId: up.file.id, labelDescription: "Mango front", ...body });
+  };
+
+  it("keeps material, colours and measurement with the revision and starts the first Master Card with them", async () => {
+    const bom = (await newBom().then((r) => (expect(r.status).toBe(201), r))).body.data as { id: string };
+    expect((await admin.get(`/boms/${bom.id}`).expect(200)).body.data.artwork).toMatchObject({ revisionNo: 1, ...DETAILS });
+    const part = (await admin.post("/materials", { description: "Mango front", uom: "PCS", partType: "FINISHED_GOOD", bomId: bom.id }).expect(201)).body.data;
+    await admin.post(`/products/${part.product.id}/cards`).expect(201);
+    expect((await admin.get(`/products/${part.product.id}`).expect(200)).body.data.draft.spec).toMatchObject({
+      customerCode: "A012", afrfMaterial: "PPWG80-330 PP white gloss + BOPP gloss laminate", afrfColor: "4C", labelHeightMm: 120.5, labelWidthMm: 80,
+    });
+  });
+
+  it("makes a new revision when they change, keeps what was not sent, and restores the old ones", async () => {
+    const { id } = (await newBom()).body.data as { id: string };
+    expect((await admin.patch(`/boms/${id}/artwork`, { ...DETAILS }).expect(200)).body.data).toMatchObject({ changed: false, artworkRevision: 1 });
+    await admin.patch(`/boms/${id}/artwork`, { colourCount: 6, materials: ["Paper", "  "] }).expect(200);
+    const revs = () => admin.get(`/boms/${id}/artwork-revisions`).expect(200).then((r) => r.body.data as object[]);
+    expect(await revs()).toMatchObject([
+      { revisionNo: 2, changeType: "DETAILS_CHANGED", ...DETAILS, colourCount: 6, materials: ["Paper"] },
+      { revisionNo: 1, ...DETAILS },
+    ]);
+    await admin.post(`/boms/${id}/artwork-revisions/restore`, { revisionNo: 1 }).expect(200);
+    expect((await revs())[0]).toMatchObject({ revisionNo: 3, changeType: "RESTORED", ...DETAILS });
+  });
+
+  it("may be left out, but a measurement needs both sides and colours a whole number", async () => {
+    const none = (await newBom({}).then((r) => (expect(r.status).toBe(201), r))).body.data as { id: string };
+    expect((await admin.get(`/boms/${none.id}`)).body.data.artwork).toMatchObject({ materials: [], colourCount: null, labelHeightMm: null, labelWidthMm: null });
+    const path = async (body: object) => (await newBom(body).then((r) => (expect(r.status).toBe(422), r))).body.issues[0].path;
+    expect(await path({ labelHeightMm: 50 })).toBe("labelWidthMm");
+    expect(await path({ colourCount: 2.5 })).toBe("colourCount");
+    expect(await path({ colourCount: 21 })).toBe("colourCount");
+  });
+
+  it("needs bom.edit to change them", async () => {
+    const { id } = (await newBom()).body.data as { id: string };
+    await t.createUser("viewer", ["MANAGEMENT"]);
+    await (await t.login("viewer")).patch(`/boms/${id}/artwork`, { colourCount: 1 }).expect(403);
   });
 });

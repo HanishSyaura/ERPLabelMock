@@ -1,4 +1,4 @@
-import type { Bom } from "../../generated/prisma/client";
+import type { Bom, BomArtworkRevision } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import type { AuthUser, RequestContext } from "../../middleware/context";
@@ -7,8 +7,8 @@ import { activeCustomer, nextArtNo, sonCodeOf } from "./art-no";
 import { cleanDescription, descriptionKey, diffLines, hasChanges, normQty, type ComponentChanges, type LineState } from "./bom.rules";
 
 /**
- * Parent Code / Component Code rules. Every write:
- *   lock the Parent Code row -> check the caller's expected revision ->
+ * Part Code / Component Code rules. Every write:
+ *   lock the Part Code row -> check the caller's expected revision ->
  *   validate -> write a NEW immutable revision (never edit an old one) ->
  *   audit in the same transaction.
  * Artwork revisions and component revisions are independent: one never
@@ -23,11 +23,11 @@ export interface Actor {
 const audit = (tx: Tx, a: Actor, bom: { id: string; fatherCode: string }, action: string, extra: { previous?: unknown; next?: unknown; remarks?: string | null } = {}) =>
   recordAudit(tx, a.ctx, { module: "bom", action, entityType: "bom", entityId: bom.id, recordRef: bom.fatherCode, ...extra });
 
-/** Lock the Parent Code row for the rest of the transaction. */
+/** Lock the Part Code row for the rest of the transaction. */
 async function lockBom(tx: Tx, bomId: string): Promise<Bom> {
   await tx.$queryRaw`SELECT id FROM boms WHERE id = ${bomId} FOR UPDATE`;
   const bom = await tx.bom.findUnique({ where: { id: bomId } });
-  if (!bom) throw errors.notFound("Parent Code");
+  if (!bom) throw errors.notFound("Part Code");
   return bom;
 }
 
@@ -51,11 +51,47 @@ async function claimUpload(tx: Tx, a: Actor, fileId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Parent Code + artwork revisions
+// Part Code + artwork revisions
 // ---------------------------------------------------------------------------
 
-export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string; labelDescription: string; customerCode: string; changeNote?: string | null }, now: Date) {
+/** What the artwork says about the label, kept with its revision. null = not known. */
+export interface ArtworkDetails {
+  /** Material codes or specifications, in order. */
+  materials: string[];
+  colourCount: number | null;
+  labelHeightMm: number | null;
+  labelWidthMm: number | null;
+}
+type DetailRow = Pick<BomArtworkRevision, "materialSpec" | "colourCount" | "labelHeightMm" | "labelWidthMm">;
+
+export const artworkDetails = (r: DetailRow): ArtworkDetails => ({
+  materials: r.materialSpec?.split("\n") ?? [],
+  colourCount: r.colourCount,
+  labelHeightMm: r.labelHeightMm === null ? null : Number(r.labelHeightMm),
+  labelWidthMm: r.labelWidthMm === null ? null : Number(r.labelWidthMm),
+});
+
+/** The columns of an artwork revision row. */
+const detailColumns = ({ materials, ...rest }: ArtworkDetails) => ({ ...rest, materialSpec: materials.join("\n") || null });
+
+const NO_DETAILS: ArtworkDetails = { materials: [], colourCount: null, labelHeightMm: null, labelWidthMm: null };
+const DETAIL_KEYS = Object.keys(NO_DETAILS) as (keyof ArtworkDetails)[];
+
+/** The current details with what was sent (a field not sent stays, null clears it). A measurement needs both sides. */
+function mergeDetails(current: ArtworkDetails, input: Partial<ArtworkDetails>): ArtworkDetails {
+  const next = { ...current, ...Object.fromEntries(DETAIL_KEYS.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])) } as ArtworkDetails;
+  if ((next.labelHeightMm === null) !== (next.labelWidthMm === null)) {
+    const missing = next.labelHeightMm === null ? "labelHeightMm" : "labelWidthMm";
+    throw errors.validation([{ path: missing, message: `Enter the ${missing === "labelHeightMm" ? "height" : "width"} too` }]);
+  }
+  return next;
+}
+const changedDetails = (a: ArtworkDetails, b: ArtworkDetails) => DETAIL_KEYS.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const pickDetails = (d: ArtworkDetails, keys: (keyof ArtworkDetails)[]) => Object.fromEntries(keys.map((k) => [k, d[k]]));
+
+export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string; labelDescription: string; customerCode: string; changeNote?: string | null } & Partial<ArtworkDetails>, now: Date) {
   const labelDescription = cleanDescription(input.labelDescription);
+  const details = mergeDetails(NO_DETAILS, input);
   const file = await claimUpload(tx, a, input.fileId);
   const fatherCode = await nextArtNo(tx, (await activeCustomer(tx, input.customerCode)).code, now);
   const bom = await tx.bom.create({
@@ -69,11 +105,11 @@ export async function createFatherCode(tx: Tx, a: Actor, input: { fileId: string
     },
   });
   await tx.bomArtworkRevision.create({
-    data: { bomId: bom.id, revisionNo: 1, labelDescription, fileId: file.id, changeType: "CREATED", changeNote: input.changeNote ?? null, createdById: a.user.id },
+    data: { bomId: bom.id, revisionNo: 1, labelDescription, ...detailColumns(details), fileId: file.id, changeType: "CREATED", changeNote: input.changeNote ?? null, createdById: a.user.id },
   });
   await tx.storedFile.update({ where: { id: file.id }, data: { attachedAt: now } });
   await audit(tx, a, bom, "FATHER_CODE_CREATED", {
-    next: { fatherCode, labelDescription, artworkRevision: 1, artworkFile: file.originalName, sha256: file.sha256 },
+    next: { fatherCode, labelDescription, ...pickDetails(details, changedDetails(NO_DETAILS, details)), artworkRevision: 1, artworkFile: file.originalName, sha256: file.sha256 },
   });
   return bom;
 }
@@ -82,7 +118,7 @@ export async function reviseArtwork(
   tx: Tx,
   a: Actor,
   bomId: string,
-  input: { fileId?: string; labelDescription?: string; changeNote?: string | null; expectedArtworkRevNo?: number },
+  input: { fileId?: string; labelDescription?: string; changeNote?: string | null; expectedArtworkRevNo?: number } & Partial<ArtworkDetails>,
   now: Date,
 ) {
   const bom = await lockBom(tx, bomId);
@@ -100,18 +136,23 @@ export async function reviseArtwork(
   }
   const newDescription = input.labelDescription !== undefined ? cleanDescription(input.labelDescription) : current.labelDescription;
   const descChanged = newDescription !== current.labelDescription;
-  if (!newFile && !descChanged) return { bom, changed: false as const };
+  const oldDetails = artworkDetails(current);
+  const details = mergeDetails(oldDetails, input);
+  const detailKeys = changedDetails(oldDetails, details);
+  if (!newFile && !descChanged && !detailKeys.length) return { bom, changed: false as const };
 
   if (newFile) requirePerm(a, "bom.artwork.upload", "You don't have permission to replace artwork.");
   if (descChanged) requirePerm(a, "bom.edit", "You don't have permission to change the label description.");
+  if (detailKeys.length) requirePerm(a, "bom.edit", "You don't have permission to change the material, colours or measurement.");
 
   const revisionNo = bom.currentArtworkRevNo + 1;
-  const changeType = newFile && descChanged ? "ARTWORK_AND_DESCRIPTION" : newFile ? "ARTWORK_REPLACED" : "DESCRIPTION_CHANGED";
+  const changeType = newFile && descChanged ? "ARTWORK_AND_DESCRIPTION" : newFile ? "ARTWORK_REPLACED" : descChanged ? "DESCRIPTION_CHANGED" : "DETAILS_CHANGED";
   await tx.bomArtworkRevision.create({
     data: {
       bomId,
       revisionNo,
       labelDescription: newDescription,
+      ...detailColumns(details),
       fileId: newFile?.id ?? current.fileId,
       changeType,
       changeNote: input.changeNote ?? null,
@@ -123,9 +164,9 @@ export async function reviseArtwork(
     where: { id: bomId },
     data: { currentArtworkRevNo: revisionNo, labelDescription: newDescription, descriptionKey: descriptionKey(newDescription), updatedById: a.user.id },
   });
-  await audit(tx, a, bom, changeType === "DESCRIPTION_CHANGED" ? "LABEL_DESCRIPTION_CHANGED" : "ARTWORK_REPLACED", {
-    previous: { artworkRevision: current.revisionNo, ...(newFile ? { artworkFile: current.file.originalName } : {}), ...(descChanged ? { labelDescription: current.labelDescription } : {}) },
-    next: { artworkRevision: revisionNo, ...(newFile ? { artworkFile: newFile.originalName, sha256: newFile.sha256 } : {}), ...(descChanged ? { labelDescription: newDescription } : {}) },
+  await audit(tx, a, bom, changeType === "DESCRIPTION_CHANGED" ? "LABEL_DESCRIPTION_CHANGED" : changeType === "DETAILS_CHANGED" ? "ARTWORK_DETAILS_CHANGED" : "ARTWORK_REPLACED", {
+    previous: { artworkRevision: current.revisionNo, ...(newFile ? { artworkFile: current.file.originalName } : {}), ...(descChanged ? { labelDescription: current.labelDescription } : {}), ...pickDetails(oldDetails, detailKeys) },
+    next: { artworkRevision: revisionNo, ...(newFile ? { artworkFile: newFile.originalName, sha256: newFile.sha256 } : {}), ...(descChanged ? { labelDescription: newDescription } : {}), ...pickDetails(details, detailKeys) },
     remarks: input.changeNote ?? null,
   });
   return { bom: updated, changed: true as const };
@@ -140,8 +181,10 @@ export async function restoreArtwork(tx: Tx, a: Actor, bomId: string, input: { r
     tx.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } }, include: { file: true } }),
   ]);
   if (!source) throw errors.notFound(`Artwork revision ${input.revisionNo}`);
-  if (source.file.sha256 === current.file.sha256 && source.labelDescription === current.labelDescription) {
-    throw errors.rule("NO_CHANGE", `Revision ${input.revisionNo} has the same artwork and description as the current revision.`);
+  const details = artworkDetails(source);
+  const detailKeys = changedDetails(artworkDetails(current), details);
+  if (source.file.sha256 === current.file.sha256 && source.labelDescription === current.labelDescription && !detailKeys.length) {
+    throw errors.rule("NO_CHANGE", `Revision ${input.revisionNo} has the same artwork, description and details as the current revision.`);
   }
   const revisionNo = bom.currentArtworkRevNo + 1;
   await tx.bomArtworkRevision.create({
@@ -149,6 +192,7 @@ export async function restoreArtwork(tx: Tx, a: Actor, bomId: string, input: { r
       bomId,
       revisionNo,
       labelDescription: source.labelDescription,
+      ...detailColumns(details),
       fileId: source.fileId,
       changeType: "RESTORED",
       restoredFromRevisionNo: source.revisionNo,
@@ -161,8 +205,8 @@ export async function restoreArtwork(tx: Tx, a: Actor, bomId: string, input: { r
     data: { currentArtworkRevNo: revisionNo, labelDescription: source.labelDescription, descriptionKey: descriptionKey(source.labelDescription), updatedById: a.user.id },
   });
   await audit(tx, a, bom, "ARTWORK_REVISION_RESTORED", {
-    previous: { artworkRevision: current.revisionNo, artworkFile: current.file.originalName, labelDescription: current.labelDescription },
-    next: { artworkRevision: revisionNo, restoredFrom: source.revisionNo, artworkFile: source.file.originalName, labelDescription: source.labelDescription },
+    previous: { artworkRevision: current.revisionNo, artworkFile: current.file.originalName, labelDescription: current.labelDescription, ...pickDetails(artworkDetails(current), detailKeys) },
+    next: { artworkRevision: revisionNo, restoredFrom: source.revisionNo, artworkFile: source.file.originalName, labelDescription: source.labelDescription, ...pickDetails(details, detailKeys) },
     remarks: input.changeNote ?? null,
   });
   return updated;
@@ -435,8 +479,8 @@ export async function restoreComponentRevision(
  */
 export async function productionSnapshot(db: DbOrTx, bomId: string) {
   const bom = await db.bom.findUnique({ where: { id: bomId } });
-  if (!bom) throw errors.notFound("Parent Code");
-  if (bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${bom.fatherCode} is inactive and can't be used for new production.`);
+  if (!bom) throw errors.notFound("Part Code");
+  if (bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Part Code ${bom.fatherCode} is inactive and can't be used for new production.`);
   const artwork = await db.bomArtworkRevision.findUniqueOrThrow({
     where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } },
     include: { file: { select: { id: true, originalName: true, previewKind: true, thumbnailKey: true } } },

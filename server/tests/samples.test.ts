@@ -223,7 +223,7 @@ describe("customer files, label set-up, who confirmed and colour variants", () =
     expect((await detail(id)).files).toEqual([expect.objectContaining({ kind: "CUSTOMER_ARTWORK", name: "customer-draft.png", note: "From their designer" })]);
     // Kept with the request, so others who see samples may open it.
     await qc.get(`/bom-files/${draftArt}/content`).expect(200);
-    // Our artwork becomes the Parent Code, the part, its Master Card draft (customer code from the Customer Master).
+    // Our artwork becomes the Part Code, the part, its Master Card draft (customer code from the Customer Master).
     const art = (await planner.upload("lemon.png", await png("#0f0")).expect(201)).body.data.file.id;
     await qc.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml" }).expect(403);
     const out = (await planner.post(`/samples/${id}/setup-label`, { fileId: art, labelDescription: "Lemon 500 ml" }).expect(201)).body.data;

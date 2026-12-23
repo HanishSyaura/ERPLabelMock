@@ -82,7 +82,7 @@ export function PjoListPage() {
     },
     {
       key: "fc",
-      header: "Parent Code / Label",
+      header: "Part Code / Label",
       cell: (p) => (
         <div className="min-w-0">
           <p className="font-medium">{p.fatherCode}</p>
@@ -126,7 +126,7 @@ export function PjoListPage() {
         onRowClick={(p) => navigate(`/planning/production-job-order/${p.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Parent Code" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Part Code" />
             {PJO_STAGES.find((s) => s.id === stage)!.statuses.length > 0 && (
               <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-40" aria-label="Status">
                 <option value="">All statuses</option>
@@ -226,12 +226,12 @@ export function PjoDetailPage() {
                   ? p.bom.newerRevisionAvailable
                     ? p.product
                       ? "A newer Master Card is released; releasing this order will use it."
-                      : "The Parent Code has newer revisions; releasing will use them."
+                      : "The Part Code has newer revisions; releasing will use them."
                     : "These revisions are frozen when the order is released."
                   : "Frozen at release. Later BOM changes don't affect this order."}
               </p>
               <Link to={`/bom/${p.bom.id}`} className="text-xs text-primary hover:underline">
-                Open Parent Code
+                Open Part Code
               </Link>
             </div>
           </div>
@@ -362,7 +362,7 @@ function JobOrderList() {
     },
     {
       key: "fc",
-      header: "Parent Code / Label",
+      header: "Part Code / Label",
       cell: (w) => (
         <div className="min-w-0">
           <p className="font-medium">{w.fatherCode}</p>
@@ -407,7 +407,7 @@ function JobOrderList() {
         onRowClick={(w) => navigate(`/planning/job-order/${w.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, Parent Code, label" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, Part Code, label" />
             <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-48" aria-label="Status">
               <option value="">All statuses</option>
               <option value="RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED,ON_HOLD">Open (released to production)</option>

@@ -12,7 +12,7 @@ import { recomputeMachine, resumedStatus } from "../shopfloor/state";
 import { checkReasonId } from "./reasons";
 
 /**
- * Production Job Order (customer order for one Parent Code) -> Job Orders
+ * Production Job Order (customer order for one Part Code) -> Job Orders
  * (Work Orders) with their own quantity and process route.
  */
 export interface Actor {
@@ -37,9 +37,9 @@ async function lockWo(tx: Tx, id: string) {
 }
 
 /**
- * What a Production Job Order freezes. A Parent Code that belongs to a product
+ * What a Production Job Order freezes. A Part Code that belongs to a product
  * runs from the product's released Master Card (refused without one); a
- * Parent Code without a product uses its current revisions (earlier rule).
+ * Part Code without a product uses its current revisions (earlier rule).
  */
 async function freezeFor(tx: Tx, bomId: string, sampleCardId?: string | null) {
   const snap = await productionSnapshot(tx, bomId);
@@ -123,7 +123,7 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   if (input.bomId && input.bomId !== pjo.bomId) {
     if (pjo.kind === "SAMPLE") throw errors.rule("SAMPLE_PJO", "A sample's order keeps the Master Card revision of its sample round.");
     if (await tx.workOrder.count({ where: { pjoId: id, status: { not: "CANCELLED" } } })) {
-      throw errors.rule("PJO_HAS_JOB_ORDERS", "Cancel its Job Orders before changing the Parent Code.");
+      throw errors.rule("PJO_HAS_JOB_ORDERS", "Cancel its Job Orders before changing the Part Code.");
     }
     const frozen = await freezeFor(tx, input.bomId);
     Object.assign(data, { bomId: input.bomId, ...frozen.data });
@@ -143,7 +143,7 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   return updated;
 }
 
-/** Release freezes the exact Parent Code revisions current at this moment. */
+/** Release freezes the exact Part Code revisions current at this moment. */
 export async function releasePjo(tx: Tx, a: Actor, id: string, now: Date) {
   const pjo = await lockPjo(tx, id);
   if (pjo.status !== "DRAFT") throw errors.rule("PJO_NOT_DRAFT", "Only draft Production Job Orders can be released.");

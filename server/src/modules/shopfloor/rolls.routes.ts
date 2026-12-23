@@ -14,6 +14,7 @@ import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import { checkLocationRef } from "../masterdata/references.routes";
 import { idempotent, SHOPFLOOR_TX, type Actor } from "./session.service";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Roll tracking (mounted at /rolls): which roll came from which, and where it
@@ -26,13 +27,13 @@ import { idempotent, SHOPFLOOR_TX, type Actor } from "./session.service";
  */
 const positive = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
 const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
-const include = { workOrder: { select: { id: true, woNo: true, pjo: { select: { bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } } } } } }, woProcess: { select: { seq: true, process: { select: { name: true } } } } } satisfies Prisma.ProductionRollInclude;
+const include = { workOrder: { select: { id: true, woNo: true, pjo: { select: { bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } } } } } }, woProcess: { select: { seq: true, process: { select: { name: true } } } } } satisfies Prisma.ProductionRollInclude;
 type Row = Prisma.ProductionRollGetPayload<{ include: typeof include }>;
 const view = (x: Row) => ({
   id: x.id,
   rollNo: x.rollNo,
   workOrder: { id: x.workOrder.id, woNo: x.workOrder.woNo },
-  fatherCode: x.workOrder.pjo.bom.fatherCode,
+  fatherCode: partCodeOf(x.workOrder.pjo.bom),
   labelDescription: x.workOrder.pjo.artworkRevision.labelDescription,
   process: x.woProcess.process.name,
   qty: q(x.qty),

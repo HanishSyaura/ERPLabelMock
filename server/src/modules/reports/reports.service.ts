@@ -7,6 +7,7 @@ import { workedTime } from "../planning/schedule.service";
 import { dieSpec } from "../bom/qpa";
 import type { CardSpec } from "../bom/product.service";
 import { processQuantities } from "../shopfloor/state";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Reports: counted from the transactions when opened, nothing stored. A report
@@ -70,10 +71,10 @@ async function jobOrders(db: Db, f: Range, now: Date): Promise<Report> {
   const rows = await db.workOrder.findMany({
     where: { status: { not: "CANCELLED" }, OR: [{ completedAt: between(r) }, { sessions: { some: { checkInAt: { lt: r.end }, OR: [{ checkOutAt: null }, { checkOutAt: { gte: r.start } }] } } }] },
     orderBy: { woNo: "asc" },
-    include: { processes: { orderBy: { seq: "asc" } }, pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, product: { select: { customerName: true } }, bom: { select: { fatherCode: true } } } } },
+    include: { processes: { orderBy: { seq: "asc" } }, pjo: { select: { pjoNo: true, customerRef: true, requiredDate: true, product: { select: { customerName: true } }, bom: { select: BOM_CODE } } } },
   });
   return {
-    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Parent Code"), col("customer", "Customer"), col("customerRef", "Customer ref"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
+    columns: [col("woNo", "Job Order"), col("pjoNo", "Order"), col("fatherCode", "Part Code"), col("customer", "Customer"), col("customerRef", "Customer ref"), col("ordered", "Ordered", "qty"), col("finished", "Finished good", "qty"), col("reject", "Reject (all steps)", "qty"), col("uom", "Unit"), col("achievedPct", "Achieved %", "pct"), col("requiredDate", "Required", "day"), col("completed", "Completed", "day"), col("onTime", "On time")],
     rows: rows.map((w) => {
       const finished = D(w.processes.at(-1)?.goodQty);
       const required = w.pjo.requiredDate ? dateColumnKey(w.pjo.requiredDate) : null;
@@ -81,7 +82,7 @@ async function jobOrders(db: Db, f: Range, now: Date): Promise<Report> {
       return {
         woNo: w.woNo,
         pjoNo: w.pjo.pjoNo,
-        fatherCode: w.pjo.bom.fatherCode,
+        fatherCode: partCodeOf(w.pjo.bom),
         // The customer ref. is the customer's PO or reference, never their name.
         customer: w.pjo.product?.customerName ?? null,
         customerRef: w.pjo.customerRef,

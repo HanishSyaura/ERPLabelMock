@@ -30,7 +30,7 @@ export interface BomRow {
   artworkFile: FileInfo | null;
   updatedAt: string;
   updatedBy: string | null;
-  /** The product that owns this Parent Code (one per product), if any. */
+  /** The product that owns this Part Code (one per product), if any. */
   product: { id: string; productCode: string; name: string; customerName: string | null; status: "ACTIVE" | "INACTIVE"; currentCardRevNo: number; draftRevNo: number | null } | null;
 }
 
@@ -47,10 +47,21 @@ export interface ComponentLine {
   materialActive: boolean;
 }
 
+/** What an artwork revision says about the label; null = not known. */
+export interface ArtworkDetails {
+  /** Material codes or specifications, in order. */
+  materials: string[];
+  colourCount: number | null;
+  labelHeightMm: number | null;
+  labelWidthMm: number | null;
+}
+
 export interface BomDetail {
   id: string;
   fatherCode: string;
-  /** The finished-good part whose Master Card this Parent Code carries. */
+  /** The customer the code was made for; null for the older BOM-000001 codes. */
+  customerCode: string | null;
+  /** The finished-good part whose Master Card this Part Code carries. */
   finishedPart: { productId: string; partId: string; code: string; currentCardRevNo: number } | null;
   status: "ACTIVE" | "INACTIVE";
   labelDescription: string;
@@ -58,13 +69,13 @@ export interface BomDetail {
   createdBy: string | null;
   updatedAt: string;
   updatedBy: string | null;
-  artwork: { revisionNo: number; changeType: string; createdAt: string; createdBy: string | null; file: FileInfo };
+  artwork: ArtworkDetails & { revisionNo: number; changeType: string; createdAt: string; createdBy: string | null; file: FileInfo };
   componentRevision: { revisionNo: number; createdAt: string; createdBy: string | null } | null;
   components: ComponentLine[];
   removedSonCount: number;
 }
 
-export interface ArtworkRevision {
+export interface ArtworkRevision extends ArtworkDetails {
   revisionNo: number;
   labelDescription: string;
   changeType: string;
@@ -115,7 +126,7 @@ export const thumbUrl = (id: string) => `${API_BASE}/bom-files/${id}/thumbnail`;
 
 export const useBoms = (p: { page: number; q?: string; status?: string; product?: string; sort?: string }) =>
   useQuery({ queryKey: ["boms", p], queryFn: () => api.list<BomRow>(`/boms${qs(p)}`), placeholderData: (prev) => prev });
-export const useBom = (id: string) => useQuery({ queryKey: ["boms", "detail", id], queryFn: () => api.get<BomDetail>(`/boms/${id}`) });
+export const useBom = (id: string, enabled = true) => useQuery({ queryKey: ["boms", "detail", id], queryFn: () => api.get<BomDetail>(`/boms/${id}`), enabled });
 export const useArtworkRevisions = (id: string) =>
   useQuery({ queryKey: ["boms", "detail", id, "artwork"], queryFn: () => api.get<ArtworkRevision[]>(`/boms/${id}/artwork-revisions`) });
 export const useComponentRevisions = (id: string) =>
@@ -125,6 +136,9 @@ export const useBomHistory = (id: string) =>
     queryKey: ["boms", "detail", id, "history"],
     queryFn: () => api.get<{ id: string; occurredAt: string; userName: string | null; action: string; previous: unknown; next: unknown; remarks: string | null }[]>(`/boms/${id}/history`),
   });
+/** The Part Code a new label of this customer would get now. The number is taken when it is saved. */
+export const useNextPartCode = (customerCode: string) =>
+  useQuery({ queryKey: ["boms", "next-part-code", customerCode], queryFn: () => api.get<{ partCode: string }>(`/boms/next-part-code${qs({ customerCode })}`), enabled: !!customerCode });
 export const useUoms = () => useQuery({ queryKey: ["uoms"], queryFn: () => api.get<Uom[]>("/materials/uoms"), staleTime: Infinity });
 export const useMaterials = (p: { page: number; q?: string; status?: string; sort?: string }) =>
   useQuery({ queryKey: ["materials", p], queryFn: () => api.list<Material>(`/materials${qs(p)}`), placeholderData: (prev) => prev });

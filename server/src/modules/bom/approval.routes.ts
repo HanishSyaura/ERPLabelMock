@@ -12,6 +12,7 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
+import { BOM_CODE, partCodeOf } from "./art-no";
 
 /** Customer approvals (mounted at /approvals). Rules: approval.service.ts. */
 const KINDS = ["DIGITAL_PROOF", "PHYSICAL_PROOF", "COLOUR"] as const;
@@ -23,7 +24,7 @@ export function approvalRoutes(deps: Deps) {
   const MANAGE = requirePermission("bom.approval.manage");
   const include = {
     product: { select: { id: true, productCode: true, name: true } },
-    artworkRevision: { select: { revisionNo: true, bom: { select: { fatherCode: true } } } },
+    artworkRevision: { select: { revisionNo: true, bom: { select: BOM_CODE } } },
     colourRevision: { select: { revisionNo: true, standard: { select: { id: true, code: true, name: true } } } },
   } satisfies Prisma.CustomerApprovalInclude;
   type Row = Prisma.CustomerApprovalGetPayload<{ include: typeof include }>;
@@ -33,7 +34,7 @@ export function approvalRoutes(deps: Deps) {
     kind: x.kind,
     status: x.status,
     product: x.product,
-    artwork: x.artworkRevision ? { fatherCode: x.artworkRevision.bom.fatherCode, revisionNo: x.artworkRevision.revisionNo } : null,
+    artwork: x.artworkRevision ? { fatherCode: partCodeOf(x.artworkRevision.bom), revisionNo: x.artworkRevision.revisionNo } : null,
     colour: x.colourRevision ? { ...x.colourRevision.standard, revisionNo: x.colourRevision.revisionNo } : null,
     customerName: x.customerName,
     sentAt: x.sentAt,
@@ -52,7 +53,7 @@ export function approvalRoutes(deps: Deps) {
     if (x.status !== "WAITING") throw errors.rule("APPROVAL_DECIDED", `${x.approvalNo} is already ${x.status.toLowerCase()}. Send a new one if the answer changed.`);
     return x;
   };
-  const subject = (x: Row) => (x.artworkRevision ? `${x.artworkRevision.bom.fatherCode} artwork Rev ${x.artworkRevision.revisionNo}` : `${x.colourRevision?.standard.code} Rev ${x.colourRevision?.revisionNo}`);
+  const subject = (x: Row) => (x.artworkRevision ? `${partCodeOf(x.artworkRevision.bom)} artwork Rev ${x.artworkRevision.revisionNo}` : `${x.colourRevision?.standard.code} Rev ${x.colourRevision?.revisionNo}`);
 
   r.get("/", requirePermission("bom.view"), async (req, res) => {
     const f = query(req, z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(25), q: z.string().trim().max(60).optional(), status: z.enum(["WAITING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), kind: z.enum(KINDS).optional(), productId: z.uuid().optional() }));

@@ -4,6 +4,7 @@ import { D, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import { lineBalances } from "./material.service";
 import type { Actor } from "./orders.service";
+import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
  * Production Order Complete Utility: closes a Production Job Order once its
@@ -31,7 +32,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
   const pjo = await db.productionJobOrder.findUnique({
     where: { id: pjoId },
     include: {
-      bom: { select: { fatherCode: true } },
+      bom: { select: BOM_CODE },
       artworkRevision: { select: { labelDescription: true } },
       workOrders: { orderBy: { woNo: "asc" }, include: { processes: { orderBy: { seq: "asc" } } } },
     },
@@ -79,7 +80,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
       orderQty: q(pjo.orderQty),
       uom: pjo.uom,
       customerRef: pjo.customerRef,
-      fatherCode: pjo.bom.fatherCode,
+      fatherCode: partCodeOf(pjo.bom),
       labelDescription: pjo.artworkRevision.labelDescription,
     },
     blockers,

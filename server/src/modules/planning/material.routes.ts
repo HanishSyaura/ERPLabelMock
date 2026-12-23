@@ -13,6 +13,7 @@ import { completePjo, completionCheck } from "./completion.service";
 import * as mat from "./material.service";
 import type { Actor } from "./orders.service";
 import { dailyView } from "./daily.service";
+import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
 const text = (max: number) =>
@@ -48,7 +49,7 @@ export function planningOpsRoutes(deps: Deps) {
     );
     const where: Prisma.ProductionJobOrderWhereInput = {
       status: f.view === "open" ? "RELEASED" : "CLOSED",
-      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { bom: { fatherCode: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { bom: codeContains(f.q) }] } : {}),
     };
     const [total, rows] = await Promise.all([
       db.productionJobOrder.count({ where }),
@@ -57,7 +58,7 @@ export function planningOpsRoutes(deps: Deps) {
         orderBy: f.view === "open" ? [{ requiredDate: "asc" }, { pjoNo: "asc" }] : [{ closedAt: "desc" }],
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
-        include: { bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } }, workOrders: { select: { status: true } } },
+        include: { bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } }, workOrders: { select: { status: true } } },
       }),
     ]);
     res.json(
@@ -69,7 +70,7 @@ export function planningOpsRoutes(deps: Deps) {
             id: p.id,
             pjoNo: p.pjoNo,
             status: p.status,
-            fatherCode: p.bom.fatherCode,
+            fatherCode: partCodeOf(p.bom),
             labelDescription: p.artworkRevision.labelDescription,
             customerRef: p.customerRef,
             orderQty: q(p.orderQty),
@@ -153,7 +154,7 @@ export function materialMovementRoutes(deps: Deps) {
         orderBy: { createdAt: "desc" },
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
-        include: { lines: true, workOrder: { select: { id: true, woNo: true, status: true, pjo: { select: { pjoNo: true, bom: { select: { fatherCode: true } } } } } } },
+        include: { lines: true, workOrder: { select: { id: true, woNo: true, status: true, pjo: { select: { pjoNo: true, bom: { select: BOM_CODE } } } } } },
       }),
     ]);
     res.json(
@@ -164,7 +165,7 @@ export function materialMovementRoutes(deps: Deps) {
           status: m.status,
           workOrder: { id: m.workOrder.id, woNo: m.workOrder.woNo, status: m.workOrder.status },
           pjoNo: m.workOrder.pjo.pjoNo,
-          fatherCode: m.workOrder.pjo.bom.fatherCode,
+          fatherCode: partCodeOf(m.workOrder.pjo.bom),
           lineCount: m.lines.length,
           linesFullyIssued: m.lines.filter((l) => mat.lineBalances(l).remainingToIssue.isZero()).length,
           linesWithOnHand: m.lines.filter((l) => !mat.lineBalances(l).onHand.isZero()).length,
@@ -181,7 +182,7 @@ export function materialMovementRoutes(deps: Deps) {
       where: { id },
       include: {
         lines: { orderBy: { lineNo: "asc" }, include: { sonCode: { select: { sonCode: true } } } },
-        workOrder: { include: { pjo: { select: { id: true, pjoNo: true, status: true, bom: { select: { fatherCode: true } }, artworkRevision: { select: { labelDescription: true } }, componentRevision: { select: { revisionNo: true } } } }, processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } } } },
+        workOrder: { include: { pjo: { select: { id: true, pjoNo: true, status: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } }, componentRevision: { select: { revisionNo: true } } } }, processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } } } },
         transactions: { orderBy: { id: "desc" }, include: { reasonCode: { select: { code: true, description: true } } } },
       },
     });
@@ -214,7 +215,7 @@ export function materialMovementRoutes(deps: Deps) {
           uom: m.workOrder.uom,
           processes: m.workOrder.processes.map((p) => ({ id: p.id, seq: p.seq, name: p.process.name })),
         },
-        pjo: { id: m.workOrder.pjo.id, pjoNo: m.workOrder.pjo.pjoNo, status: m.workOrder.pjo.status, fatherCode: m.workOrder.pjo.bom.fatherCode, labelDescription: m.workOrder.pjo.artworkRevision.labelDescription, componentRevision: m.workOrder.pjo.componentRevision?.revisionNo ?? null },
+        pjo: { id: m.workOrder.pjo.id, pjoNo: m.workOrder.pjo.pjoNo, status: m.workOrder.pjo.status, fatherCode: partCodeOf(m.workOrder.pjo.bom), labelDescription: m.workOrder.pjo.artworkRevision.labelDescription, componentRevision: m.workOrder.pjo.componentRevision?.revisionNo ?? null },
         lines: m.lines.map(mat.lineView),
         transactions: m.transactions.map((t) => ({
           id: String(t.id),

@@ -49,7 +49,7 @@ import { CompareRevisions } from "./card-compare";
 
 type Tab = "card" | "bom" | "process" | "orders" | "history";
 
-/** Old product URL: the Master Card now lives on its Parent Code page. */
+/** Old product URL: the Master Card now lives on its Part Code page. */
 export function ProductDetailPage() {
   const { id = "" } = useParams();
   const product = useProduct(id);
@@ -312,7 +312,7 @@ function sectionOfPath(path: string): SectionId | null {
   return group ? (SECTIONS.find((x) => x.groups.includes(group))?.id ?? null) : null;
 }
 
-/** The tab that fixes a release problem ("header" = above the tabs); null = the Parent Code's Component Codes. */
+/** The tab that fixes a release problem ("header" = above the tabs); null = the Part Code's Component Codes. */
 function sectionOfProblem(text: string): SectionId | "header" | null {
   if (text.startsWith("QPA")) return "material";
   if (text.startsWith("Customer approval")) return "release";
@@ -419,7 +419,7 @@ function DraftEditor({
       return false;
     }
   };
-  /** A material picked on the card becomes a Component Code of the Parent Code, and the draft takes that list. */
+  /** A material picked on the card becomes a Component Code of the Part Code, and the draft takes that list. */
   const upToDate = draft.artwork.current && (!draft.component || draft.component.current);
   const [adding, setAdding] = useState(false);
   const addMaterial = async (materialId: string, manualQpa: number | null) => {
@@ -466,7 +466,7 @@ function DraftEditor({
     <Card>
       {(!draft.artwork.current || (draft.component && !draft.component.current)) && (
         <div className="edge mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-warning-soft p-3 text-sm text-warning">
-          <span>The Parent Code has newer artwork or Component Codes than this draft.</span>
+          <span>The Part Code has newer artwork or Component Codes than this draft.</span>
           {manage && (
             <Button size="sm" icon={<RefreshCw className="size-4" />} loading={save.isPending} onClick={() => void saveDraft("Draft now uses the latest artwork and Component Codes.", { refreshRevisions: true })}>
               Use the latest
@@ -591,7 +591,7 @@ function DraftEditor({
                             </button>
                           ) : (
                             <Link to={`/bom/${p.fatherCode.id}`} className="font-semibold underline underline-offset-2">
-                              Open the Parent Code
+                              Open the Part Code
                             </Link>
                           )}
                         </li>
@@ -1007,7 +1007,7 @@ function BomDetailEditor({ draft, s, field, disabled, onAdd, upToDate, busy }: E
           );
         }}
       />
-      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes, pcs per roll and rolls per pack come from Part Master. Remove a material on the Parent Code page.</p>
+      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes, pcs per roll and rolls per pack come from Part Master. Remove a material on the Part Code page.</p>
     </fieldset>
   );
 }

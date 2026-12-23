@@ -7,7 +7,7 @@ import { recordAudit } from "../audit/audit.service";
 import { screenPreview } from "../masterdata/colour";
 import { approvalProblems, approvalStates } from "./approval.service";
 import { customerOfArtNo, withCurrentSonCodes } from "./art-no";
-import type { Actor } from "./bom.service";
+import { artworkDetails, type Actor, type ArtworkDetails } from "./bom.service";
 import { fileView } from "./files.routes";
 import { convertQuantity, CONVERT_UNITS, type ConvertUnit } from "./conversion";
 import { dieSpec, qpaLines } from "./qpa";
@@ -17,7 +17,7 @@ import { allowanceProblems, allowanceSteps, materialNeed, type RequirementLine }
  * Master Card (owner record "product" = the finished-good part's card holder).
  *
  * The finished-good part lives in Part Master; its Artwork No. is exactly one
- * Parent Code (confirmed rule). This record is created with that part and
+ * Part Code (confirmed rule). This record is created with that part and
  * keeps the Master Card revisions; its code / name / unit follow the part. A Master Card revision is the approved bundle that
  * production runs from: one specification + one artwork revision + one BOM
  * (component) revision + routing + tooling references. Drafts are edited;
@@ -64,7 +64,7 @@ export const specSchema = z
     customerPartCode: str(80),
     endUser: str(120),
     // AFRF-CS
-    afrfMaterial: str(200),
+    afrfMaterial: str(2100), // several materials of an artwork, joined
     afrfColor: str(200),
     afrfDetail: str(500),
     packingInstruction: str(500),
@@ -79,7 +79,7 @@ export const specSchema = z
     sampleCount: z.number().int().min(0).max(100_000),
     feedUps: int,
     actualUps: int,
-    // Material Spec: per Component Code dimensions and Manual QPA (BOM lines come from the Parent Code revision).
+    // Material Spec: per Component Code dimensions and Manual QPA (BOM lines come from the Part Code revision).
     bomDetail: z
       .array(
         z.object({
@@ -364,7 +364,7 @@ export async function cardConversion(db: DbOrTx, cardId: string, input: { qty: s
 /** Why a card can't be released (empty = releasable). */
 export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">) {
   const problems = REQUIRED.filter((r) => spec[r.key] === undefined).map((r) => `${r.label} is required`);
-  if (!card.componentRevisionId) problems.push("The Parent Code has no component list (Component Codes) yet");
+  if (!card.componentRevisionId) problems.push("The Part Code has no component list (Component Codes) yet");
   return problems;
 }
 const qpaProblems = (lines: { sonCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.sonCode} (enter a Manual QPA)`);
@@ -429,14 +429,14 @@ async function draftOf(tx: Tx, product: Product, cardId: string) {
   return card;
 }
 
-/** Current artwork and component revisions of a Parent Code. */
+/** Current artwork and component revisions of a Part Code. */
 async function currentRevisions(tx: DbOrTx, bomId: string) {
   const bom = await tx.bom.findUniqueOrThrow({ where: { id: bomId } });
   const artwork = await tx.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId, revisionNo: bom.currentArtworkRevNo } } });
   const component = bom.currentComponentRevNo
     ? await tx.bomComponentRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId, revisionNo: bom.currentComponentRevNo } } })
     : null;
-  return { bom, artworkRevisionId: artwork.id, componentRevisionId: component?.id ?? null };
+  return { bom, artwork, artworkRevisionId: artwork.id, componentRevisionId: component?.id ?? null };
 }
 
 // ---------------------------------------------------------------------------
@@ -451,15 +451,15 @@ export interface ProductInput {
   partId: string;
 }
 
-/** Called when a finished-good part gets its Artwork No. (Parent Code). */
+/** Called when a finished-good part gets its Part Code. */
 export async function createProduct(tx: Tx, a: Actor, input: ProductInput) {
   const productCode = input.productCode.trim().toUpperCase();
   if (await tx.product.findUnique({ where: { productCode } })) throw errors.validation([{ path: "code", message: `${productCode} already has a Master Card record` }]);
   await tx.$queryRaw`SELECT id FROM boms WHERE id = ${input.bomId} FOR UPDATE`;
   const bom = await tx.bom.findUnique({ where: { id: input.bomId }, include: { product: true } });
-  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
+  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Part Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
-  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Parent Code belongs to one finished-good part.` }]);
+  if (bom.product) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.product.productCode}. One Part Code belongs to one finished-good part.` }]);
   const product = await tx.product.create({
     data: {
       productCode,
@@ -486,7 +486,10 @@ export async function syncProductFromPart(tx: Tx, partId: string, part: { descri
 // Master Card revisions
 // ---------------------------------------------------------------------------
 
-/** New draft: spec and routine from the latest released card, current Parent Code revisions. */
+/** The artwork's details as entries of the card: Mate, Color ("4C") and Measurement. */
+const artworkSpec = (d: ArtworkDetails) => ({ afrfMaterial: d.materials.join(" + ") || null, afrfColor: d.colourCount ? `${d.colourCount}C` : null, labelHeightMm: d.labelHeightMm, labelWidthMm: d.labelWidthMm });
+
+/** New draft: spec and routine from the latest released card, current Part Code revisions. */
 export async function createDraft(tx: Tx, a: Actor, productId: string) {
   const p = await lockProduct(tx, productId);
   if (p.status !== "ACTIVE") throw errors.rule("PRODUCT_INACTIVE", `${p.productCode} is inactive.`);
@@ -498,10 +501,10 @@ export async function createDraft(tx: Tx, a: Actor, productId: string) {
     tx.masterCardRevision.aggregate({ where: { productId }, _max: { revisionNo: true } }),
     currentRevisions(tx, p.bomId),
   ]);
-  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Parent Code ${revs.bom.fatherCode} is inactive.`);
+  if (revs.bom.status !== "ACTIVE") throw errors.rule("BOM_INACTIVE", `Part Code ${revs.bom.fatherCode} is inactive.`);
   const revisionNo = (max._max.revisionNo ?? 0) + 1;
-  // The first card starts with the customer its Art No was made for.
-  const customerCode = released ? null : await customerOfArtNo(tx, revs.bom.fatherCode);
+  // The first card starts with the customer its Art No was made for, and with what its artwork says.
+  const first = released ? {} : { customerCode: await customerOfArtNo(tx, revs.bom.fatherCode), ...artworkSpec(artworkDetails(revs.artwork)) };
   const card = await tx.masterCardRevision.create({
     data: {
       productId,
@@ -509,7 +512,7 @@ export async function createDraft(tx: Tx, a: Actor, productId: string) {
       artworkRevisionId: revs.artworkRevisionId,
       componentRevisionId: revs.componentRevisionId,
       routineId: released?.routineId ?? null,
-      spec: formatSpec((released?.spec ?? (customerCode ? { customerCode } : {})) as CardSpec) as Prisma.InputJsonValue,
+      spec: formatSpec((released?.spec ?? first) as CardSpec) as Prisma.InputJsonValue,
       createdById: a.user.id,
     },
   });
@@ -655,9 +658,9 @@ export async function discardDraft(tx: Tx, a: Actor, productId: string, cardId: 
 // ---------------------------------------------------------------------------
 
 /**
- * For a Parent Code that belongs to a product: the product's released Master
- * Card (refuses when there is none). For a Parent Code without a product:
- * null, and the caller uses the Parent Code's current revisions.
+ * For a Part Code that belongs to a product: the product's released Master
+ * Card (refuses when there is none). For a Part Code without a product:
+ * null, and the caller uses the Part Code's current revisions.
  */
 export async function cardSnapshot(db: DbOrTx, bomId: string) {
   const product = await db.product.findUnique({ where: { bomId } });
@@ -789,7 +792,7 @@ export async function productDetail(db: DbOrTx, id: string) {
     requireSample: p.requireSample,
     currentCardRevNo: p.currentCardRevNo,
     createdAt: p.createdAt,
-    fatherCode: { ...p.bom, newerThanReleased: !!released && (!released.artwork.current || (released.component ? !released.component.current : p.bom.currentComponentRevNo > 0)) },
+    fatherCode: { ...p.bom, fatherCode: p.productCode, newerThanReleased: !!released && (!released.artwork.current || (released.component ? !released.component.current : p.bom.currentComponentRevNo > 0)) },
     artworkFile: thumb,
     released,
     draft,

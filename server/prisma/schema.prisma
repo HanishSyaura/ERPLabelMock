@@ -558,7 +558,12 @@ model BomArtworkRevision {
   revisionNo             Int                  @map("revision_no")
   labelDescription       String               @map("label_description") @db.VarChar(500)
   fileId                 String               @map("file_id") @db.Char(36)
-  /// CREATED | ARTWORK_REPLACED | DESCRIPTION_CHANGED | ARTWORK_AND_DESCRIPTION | RESTORED
+  /// Material codes or specifications the artwork is for, one per line (a first Master Card starts with them).
+  materialSpec           String?              @map("material_spec") @db.VarChar(2100)
+  colourCount            Int?                 @map("colour_count")
+  labelHeightMm          Decimal?             @map("label_height_mm") @db.Decimal(10, 3)
+  labelWidthMm           Decimal?             @map("label_width_mm") @db.Decimal(10, 3)
+  /// CREATED | ARTWORK_REPLACED | DESCRIPTION_CHANGED | DETAILS_CHANGED | ARTWORK_AND_DESCRIPTION | RESTORED
   changeType             String               @map("change_type") @db.VarChar(30)
   changeNote             String?              @map("change_note") @db.VarChar(500)
   restoredFromRevisionNo Int?                 @map("restored_from_revision_no")

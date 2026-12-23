@@ -309,14 +309,14 @@ export function RequestDialog({ request, onClose, onDone }: { request?: RequestD
           ) : (
             <LookupField
               label="Label"
-              placeholder="Part code, name or Parent Code"
+              placeholder="Part Code or name"
               hint="The finished-good part whose Master Card the sample is made from. For a new product, create the part first or choose it later."
               className="sm:col-span-2"
               value={label}
               onChange={pickLabel}
               error={field("productId")}
               queryKey="product"
-              search={async (q) => (await api.list<{ id: string; productCode: string; name: string; fatherCode: string }>(`/products${qs({ page: 1, pageSize: 10, q, status: "ACTIVE" })}`)).data.map((x) => ({ id: x.id, label: x.productCode, hint: `${x.name}, ${x.fatherCode}` }))}
+              search={async (q) => (await api.list<{ id: string; productCode: string; name: string }>(`/products${qs({ page: 1, pageSize: 10, q, status: "ACTIVE" })}`)).data.map((x) => ({ id: x.id, label: x.productCode, hint: x.name }))}
             />
           )}
           <Field label="What is wanted" required error={field("description")} className="sm:col-span-2">

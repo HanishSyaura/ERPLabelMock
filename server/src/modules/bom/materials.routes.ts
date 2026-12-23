@@ -18,7 +18,7 @@ import { checkUoms } from "../masterdata/references.routes";
 /**
  * Part Master (table "materials", mounted at /materials): every item code –
  * raw materials, packaging, and finished labels. A finished-good part's
- * Artwork No. is its Parent Code (one each); giving it one creates the record
+ * Artwork No. is its Part Code (one each); giving it one creates the record
  * that holds its Master Card revisions. Sections follow TBS: General,
  * Engineering, Shipping, UOM Conversion, Others.
  *
@@ -81,7 +81,7 @@ const baseShape = {
   description: z.string().trim().min(1, "Enter the description").max(255),
   uom: uomCode,
   partType: z.enum(PART_TYPES).optional(),
-  bomId: z.uuid({ message: "Choose the Artwork No. (Parent Code)" }).nullable().optional(),
+  bomId: z.uuid({ message: "Choose the Part Code" }).nullable().optional(),
   nmiNo: text(40),
   specification: text(1000),
   source: text(40),
@@ -93,7 +93,7 @@ const baseShape = {
   ...engineeringShape,
   ...shippingShape,
 };
-/** A finished-good part with an Art No (Parent Code) has the same code, so none is entered. */
+/** A finished-good part with an Art No has the same code, so none is entered. */
 const createSchema = z.object({ code: code(40, "part code").optional(), ...baseShape });
 const updateSchema = z.object(baseShape).partial();
 const listSchema = z.object({
@@ -158,13 +158,13 @@ async function checkUnique(tx: Tx, id: string | null, nmiNo: string | null | und
   if (other && other.id !== id) throw errors.validation([{ path: "nmiNo", message: `NMI No. ${nmiNo} is already used by ${other.code}` }]);
 }
 
-/** One Parent Code is the Artwork No. of one finished-good part. */
+/** One Part Code is the Artwork No. of one finished-good part. */
 async function checkArtwork(tx: Tx, id: string | null, bomId: string | null | undefined) {
   if (!bomId) return;
   const bom = await tx.bom.findUnique({ where: { id: bomId }, include: { finishedPart: { select: { id: true, code: true } } } });
-  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Parent Code" }]);
+  if (!bom) throw errors.validation([{ path: "bomId", message: "Choose a Part Code" }]);
   if (bom.status !== "ACTIVE") throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} is inactive` }]);
-  if (bom.finishedPart && bom.finishedPart.id !== id) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.finishedPart.code}. One Parent Code belongs to one finished-good part.` }]);
+  if (bom.finishedPart && bom.finishedPart.id !== id) throw errors.validation([{ path: "bomId", message: `${bom.fatherCode} already belongs to part ${bom.finishedPart.code}. One Part Code belongs to one finished-good part.` }]);
 }
 
 /** The Part Code: the Art No when the part has one, else the code entered. */

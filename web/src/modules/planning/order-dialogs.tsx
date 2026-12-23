@@ -22,13 +22,13 @@ const footer = (form: string, busy: boolean, onClose: () => void, label: string)
   </>
 );
 
-/** Search active Parent Codes. */
+/** Search active Part Codes. */
 function FatherCodePicker({ value, onChange, invalid }: { value: BomRow | null; onChange: (b: BomRow) => void; invalid?: boolean }) {
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["boms", "pick", q], queryFn: () => api.list<BomRow>(`/boms${qs({ q, status: "ACTIVE", pageSize: 8 })}`) });
   return (
     <div className="space-y-2">
-      <Input placeholder="Search Parent Code or label description" value={q} onChange={(e) => setQ(e.target.value)} aria-invalid={invalid} />
+      <Input placeholder="Search Part Code or label description" value={q} onChange={(e) => setQ(e.target.value)} aria-invalid={invalid} />
       <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-line p-1">
         {list.data?.data.map((b) => (
           <button
@@ -46,7 +46,7 @@ function FatherCodePicker({ value, onChange, invalid }: { value: BomRow | null; 
             </span>
           </button>
         ))}
-        {list.data?.data.length === 0 && <p className="p-2 text-sm text-muted">No active Parent Code matches.</p>}
+        {list.data?.data.length === 0 && <p className="p-2 text-sm text-muted">No active Part Code matches.</p>}
       </div>
     </div>
   );
@@ -72,11 +72,11 @@ export function NewPjoDialog({ onClose }: { onClose: () => void }) {
     });
   };
   return (
-    <Dialog open onClose={onClose} size="lg" title="New Production Job Order" description="Choose the Parent Code; its current artwork and BOM revisions are frozen when the order is released." footer={footer("pjo-form", save.isPending, onClose, "Create")}>
+    <Dialog open onClose={onClose} size="lg" title="New Production Job Order" description="Choose the Part Code; its current artwork and BOM revisions are frozen when the order is released." footer={footer("pjo-form", save.isPending, onClose, "Create")}>
       <form id="pjo-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
         <div className="sm:col-span-2">
           <p className="mb-1.5 text-sm font-medium">
-            Parent Code<span className="ml-0.5 text-danger">*</span>
+            Part Code<span className="ml-0.5 text-danger">*</span>
           </p>
           <FatherCodePicker value={bom} onChange={setBom} invalid={!!field("bomId")} />
           {field("bomId") && <p className="mt-1 text-xs text-danger">{field("bomId")}</p>}

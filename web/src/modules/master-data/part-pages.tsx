@@ -337,7 +337,6 @@ export function PartMasterPage() {
       cell: (m) => (
         <div className="text-sm">
           <p className="whitespace-nowrap">{PART_TYPE_LABEL[m.partType]}</p>
-          {m.bom && <p className="text-xs text-muted">Artwork {m.bom.fatherCode}</p>}
         </div>
       ),
     },
@@ -383,7 +382,7 @@ export function PartMasterPage() {
         onRowClick={(m) => navigate(`/master-data/part-master/${m.id}`)}
         toolbar={
           <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, Parent Code, supplier" />
+            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Code, description, Part Code, supplier" />
             <Select value={partType} onChange={(e) => set({ partType: e.target.value })} className="sm:w-40" aria-label="Part type">
               <option value="">All types</option>
               {Object.entries(PART_TYPE_LABEL).map(([k, l]) => (
@@ -535,7 +534,7 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
     >
       <form id="part-form" onSubmit={submit} className="space-y-5" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Part code" required error={field("code")} hint={fg && !part.product ? "The same as the Art No once one is chosen." : "Codes can't be changed."}>
+          <Field label="Part code" required error={field("code")} hint={fg && !part.product ? "Comes with the artwork chosen below." : "Codes can't be changed."}>
             {(p) => <Input {...p} value={fg && !part.product && form.bomId && artNo ? artNo : form.code} disabled />}
           </Field>
           <Field label="Part type" required error={field("partType")} hint={part.product ? "Has a Master Card: stays a finished good." : undefined}>
@@ -551,13 +550,13 @@ function PartDialog({ part, categories, onClose }: { part: Part; categories: Par
           </Field>
           <Field label="Part description" required className="sm:col-span-2" error={field("description")}>{(p) => <Input {...p} value={form.description} onChange={set("description")} />}</Field>
           {fg && (
-            <Field label="Artwork No. (Parent Code)" error={field("bomId")} className="sm:col-span-2" hint={part.product ? "Fixed once the Master Card exists." : "Parent Codes not yet used by another finished-good part. You can add it later."}>
+            <Field label="Artwork" error={field("bomId")} className="sm:col-span-2" hint={part.product ? "Fixed once the Master Card exists." : "Part Codes not yet used by another finished-good part. You can add it later."}>
               {(p) =>
                 part.product ? (
-                  <Input {...p} value={part.bom ? `${part.bom.fatherCode} – ${part.bom.labelDescription}` : "—"} disabled />
+                  <Input {...p} value={part.bom?.labelDescription ?? "—"} disabled />
                 ) : (
                   <div className="space-y-2">
-                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Parent Code or label description" aria-label="Search Parent Code" />
+                    <Input value={artSearch} onChange={(e) => setArtSearch(e.target.value)} placeholder="Search Part Code or label description" aria-label="Search Part Code" />
                     <Select {...p} value={form.bomId} onChange={(e) => (set("bomId")(e), setArtNo(fathers.data?.find((b) => b.id === e.target.value)?.fatherCode ?? (e.target.value ? (part?.bom?.fatherCode ?? "") : "")))}>
                       <option value="">Not linked yet</option>
                       {part.bom && <option value={part.bom.id}>{part.bom.fatherCode} – {part.bom.labelDescription}</option>}
@@ -767,7 +766,7 @@ export function PartDetailPage() {
         <Card title="General">
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[11rem_1fr_11rem_1fr]">
             <Row label="Part code">{p.code}</Row>
-            <Row label="Artwork No.">{p.bom ? <Link to={`/bom/${p.bom.id}`} className="text-primary hover:underline">{p.bom.fatherCode}</Link> : "—"}</Row>
+            <Row label="Artwork">{p.bom ? <Link to={`/bom/${p.bom.id}`} className="text-primary hover:underline">{p.bom.labelDescription}</Link> : "—"}</Row>
             <Row label="Part description">{p.description}</Row>
             <Row label="Part category">{p.category?.name}</Row>
             <Row label="Part group">{p.group?.name}</Row>

@@ -162,7 +162,7 @@ export function SendDialog({ product, start, onClose }: { product?: Picked; star
           <LookupField
             label="Label"
             required
-            placeholder="Part code, name or Parent Code"
+            placeholder="Part Code or name"
             className="sm:col-span-2"
             value={label}
             onChange={(v) => {
@@ -172,7 +172,7 @@ export function SendDialog({ product, start, onClose }: { product?: Picked; star
             }}
             error={field("productId")}
             queryKey="product"
-            search={async (q) => (await api.list<{ id: string; productCode: string; name: string; fatherCode: string }>(`/products${qs({ page: 1, pageSize: 10, q, status: "ACTIVE" })}`)).data.map((x) => ({ id: x.id, label: x.productCode, hint: `${x.name}, ${x.fatherCode}` }))}
+            search={async (q) => (await api.list<{ id: string; productCode: string; name: string }>(`/products${qs({ page: 1, pageSize: 10, q, status: "ACTIVE" })}`)).data.map((x) => ({ id: x.id, label: x.productCode, hint: x.name }))}
           />
           <Field label="What was sent" required error={field("kind")}>
             {(p) => (

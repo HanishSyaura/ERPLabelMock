@@ -7,6 +7,7 @@ import { body, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { normQty } from "./bom.rules";
+import { activeCustomer, codeContains, customerOfArtNo, partCodeOf, peekArtNo } from "./art-no";
 import * as svc from "./bom.service";
 import { duplicateWarnings } from "./duplicates";
 import { fileView } from "./files.routes";
@@ -28,10 +29,23 @@ const quantity = z
 const uom = uomCode.optional().nullable();
 const remarks = z.string().trim().max(500).optional().nullable();
 
-const createSchema = z.object({ fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, customerCode: z.string({ message: "Choose the customer" }).trim().min(1, "Choose the customer").max(20), changeNote: note });
+/** What the artwork says about the label; null = not known. */
+const sizeMm = z.number().positive("Enter a size greater than 0").max(100_000).refine((v) => Number(v.toFixed(3)) === v, "At most 3 decimals").nullable().optional();
+const details = {
+  materials: z
+    .array(z.string().transform((v) => v.replace(/\s+/g, " ").trim()).pipe(z.string().max(200, "At most 200 characters")))
+    .max(10, "At most 10 materials")
+    .transform((list) => list.filter(Boolean))
+    .optional(),
+  colourCount: z.number().int("Enter a whole number").min(0, "Enter 0 to 20").max(20, "Enter 0 to 20").nullable().optional(),
+  labelHeightMm: sizeMm,
+  labelWidthMm: sizeMm,
+};
+
+const createSchema = z.object({ ...details, fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, customerCode: z.string({ message: "Choose the customer" }).trim().min(1, "Choose the customer").max(20), changeNote: note });
 const artworkSchema = z
-  .object({ fileId: z.uuid().optional(), labelDescription: description.optional(), changeNote: note, expectedArtworkRevNo: z.number().int().min(1).optional() })
-  .refine((v) => v.fileId || v.labelDescription !== undefined, "Nothing to change");
+  .object({ ...details, fileId: z.uuid().optional(), labelDescription: description.optional(), changeNote: note, expectedArtworkRevNo: z.number().int().min(1).optional() })
+  .refine((v) => v.fileId || v.labelDescription !== undefined || Object.keys(details).some((k) => v[k as keyof typeof details] !== undefined), "Nothing to change");
 const restoreSchema = z.object({ revisionNo: z.number().int().min(1), changeNote: note, expectedRevNo: z.number().int().min(0).optional() });
 const statusSchema = z.object({ status: z.enum(["ACTIVE", "INACTIVE"]), reason: note });
 const lineSchema = z.object({ materialId: z.uuid({ message: "Choose a material" }), quantity, uom, remarks });
@@ -60,6 +74,10 @@ const listSchema = z.object({
   status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
   /** with = linked to a product, without = no product yet. */
   product: z.enum(["with", "without"]).optional(),
+  /** Customer code of the Customer Master. */
+  customer: z.string().trim().max(20).optional(),
+  partCode: z.string().trim().max(40).optional(),
+  label: z.string().trim().max(100).optional(),
   sort: z
     .enum(["fatherCode:asc", "fatherCode:desc", "labelDescription:asc", "labelDescription:desc", "updatedAt:asc", "updatedAt:desc"])
     .default("updatedAt:desc"),
@@ -77,11 +95,28 @@ export function bomRoutes(deps: Deps) {
     return new Map(users.map((u) => [u.id, u.fullName]));
   }
 
+  /** Labels of a customer: the Art No starts with its code; an older code belongs to it by the name on its card. */
+  async function ofCustomer(code: string): Promise<Prisma.BomWhereInput> {
+    const c = await db.customer.findUnique({ where: { code: code.toUpperCase() } });
+    if (!c) return { id: { in: [] } };
+    // "A" must not find the labels of customer "A-B".
+    const longer = await db.customer.findMany({ where: { code: { startsWith: `${c.code}-` } }, select: { code: true } });
+    return {
+      OR: [{ fatherCode: { startsWith: `${c.code}-` } }, { product: { is: { customerName: c.name } } }],
+      NOT: longer.map((l) => ({ fatherCode: { startsWith: `${l.code}-` } })),
+    };
+  }
+
   // ----- list ---------------------------------------------------------------
   r.get("/", requirePermission("bom.view"), async (req, res) => {
     const q = query(req, listSchema);
     const [field, dir] = q.sort.split(":") as ["fatherCode" | "labelDescription" | "updatedAt", "asc" | "desc"];
     const where: Prisma.BomWhereInput = {
+      AND: [
+        ...(q.customer ? [await ofCustomer(q.customer)] : []),
+        ...(q.partCode ? [codeContains(q.partCode)] : []),
+        ...(q.label ? [{ labelDescription: { contains: q.label } }] : []),
+      ],
       ...(q.status ? { status: q.status } : {}),
       ...(q.product === "with" ? { product: { isNot: null } } : q.product === "without" ? { product: { is: null } } : {}),
       ...(q.q
@@ -124,7 +159,7 @@ export function bomRoutes(deps: Deps) {
           const art = artworkOf.get(b.id);
           return {
             id: b.id,
-            fatherCode: b.fatherCode,
+            fatherCode: partCodeOf(b),
             labelDescription: b.labelDescription,
             status: b.status,
             artworkRevision: b.currentArtworkRevNo,
@@ -156,11 +191,17 @@ export function bomRoutes(deps: Deps) {
     res.json(ok(await duplicateWarnings(db, input)));
   });
 
+  /** The Part Code a new label of this customer would get now (shown in the form; the number is taken on save). */
+  r.get("/next-part-code", requirePermission("bom.create"), async (req, res) => {
+    const { customerCode } = query(req, z.object({ customerCode: z.string().trim().min(1).max(20) }));
+    res.json(ok({ partCode: await peekArtNo(db, (await activeCustomer(db, customerCode)).code) }));
+  });
+
   // ----- detail ---------------------------------------------------------------
   r.get("/:id", requirePermission("bom.view"), async (req, res) => {
     const { id } = params(req, bomParam);
     const bom = await db.bom.findUnique({ where: { id }, include: { product: { select: { id: true, productCode: true, partId: true, currentCardRevNo: true } } } });
-    if (!bom) throw errors.notFound("Parent Code");
+    if (!bom) throw errors.notFound("Part Code");
     const [artwork, lines, sonCodes, componentRev] = await Promise.all([
       db.bomArtworkRevision.findUniqueOrThrow({ where: { bomId_revisionNo: { bomId: id, revisionNo: bom.currentArtworkRevNo } }, include: { file: true } }),
       svc.currentLines(db, bom),
@@ -174,7 +215,9 @@ export function bomRoutes(deps: Deps) {
     res.json(
       ok({
         id: bom.id,
-        fatherCode: bom.fatherCode,
+        fatherCode: partCodeOf(bom),
+        /** The customer the code was made for; null for the older BOM-000001 codes. */
+        customerCode: await customerOfArtNo(db, bom.fatherCode),
         status: bom.status,
         labelDescription: bom.labelDescription,
         createdAt: bom.createdAt,
@@ -183,6 +226,7 @@ export function bomRoutes(deps: Deps) {
         updatedBy: names.get(bom.updatedById) ?? null,
         artwork: {
           revisionNo: artwork.revisionNo,
+          ...svc.artworkDetails(artwork),
           changeType: artwork.changeType,
           createdAt: artwork.createdAt,
           createdBy: names.get(artwork.createdById) ?? null,
@@ -196,7 +240,7 @@ export function bomRoutes(deps: Deps) {
           return { ...l, status: son?.status ?? "ACTIVE", materialActive: son?.material.status === "ACTIVE" };
         }),
         removedSonCount: sonCodes.filter((s) => s.status === "REMOVED").length,
-        /** The finished-good part whose Master Card this Parent Code carries. */
+        /** The finished-good part whose Master Card this Part Code carries. */
         finishedPart: bom.product ? { productId: bom.product.id, partId: bom.product.partId, code: bom.product.productCode, currentCardRevNo: bom.product.currentCardRevNo } : null,
       }),
     );
@@ -212,6 +256,7 @@ export function bomRoutes(deps: Deps) {
           id: r.id,
           revisionNo: r.revisionNo,
           labelDescription: r.labelDescription,
+          ...svc.artworkDetails(r),
           changeType: r.changeType,
           changeNote: r.changeNote,
           restoredFromRevisionNo: r.restoredFromRevisionNo,
