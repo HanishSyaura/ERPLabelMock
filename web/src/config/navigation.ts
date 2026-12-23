@@ -6,6 +6,7 @@ import {
   Factory,
   FileImage,
   FlaskConical,
+  House,
   LayoutDashboard,
   PackageOpen,
   Route,
@@ -49,6 +50,8 @@ export interface NavPage {
   /** Sidebar item this page shares with its siblings, and its name on that item's tabs. */
   group?: string;
   tab?: string;
+  /** Only this path, not the paths below it (a home page above other pages). */
+  exact?: boolean;
 }
 
 export interface NavModule {
@@ -61,6 +64,13 @@ export interface NavModule {
   /** One page only: the sidebar shows a plain link instead of a group. */
   single?: boolean;
 }
+
+/** First page of Core: open to everybody who may view at least one master. */
+export const CORE_HOME: NavPage = {
+  id: "core-home", label: "Core home", path: "/master-data", exact: true, permission: "bom.view", phase: 2, built: true,
+  anyPermission: ["bom.view", "planning.master.view", "shopfloor.routine.view", "qc.defect.view", "qc.iqc.view", "planning.mrs.view", "qc.colour.view"],
+  summary: "How much master data there is, what is missing and what changed last.",
+};
 
 export const NAV_MODULES: NavModule[] = [
   {
@@ -140,6 +150,7 @@ export const NAV_MODULES: NavModule[] = [
     icon: Database,
     supporting: true,
     pages: [
+      CORE_HOME,
       { id: "product-master", label: "Product Master", group: "Product Master", tab: "Products", path: "/master-data/product-master", permission: "bom.view", phase: 2, built: true, summary: "Material Codes tracked in the WMS: raw material (label stock, film, ink, core…) and finished goods. Component Codes pick their material from here." },
       { id: "part-group-master", label: "Product Group Master", group: "Product Master", tab: "Groups", path: "/master-data/part-group-master", permission: "bom.view", phase: 2, built: true, summary: "Groups inside a product category, e.g. PP white gloss under Label stock." },
       { id: "part-category-master", label: "Product Category Master", group: "Product Master", tab: "Categories", path: "/master-data/part-category-master", permission: "bom.view", phase: 2, built: true, summary: "Product categories and their kind, which decides the specification fields." },
@@ -197,6 +208,7 @@ export interface Area {
 }
 export const AREAS: Area[] = [
   { id: "core", label: "Core", summary: "Products, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
+    { id: "home", label: "Core home", icon: House, pages: ["core-home"] },
     { id: "parts", label: "Products & Units", icon: Package, pages: ["product-master", "part-group-master", "part-category-master", "unit-of-measure"] },
     { id: "tooling", label: "Print Tooling", icon: Stamp, pages: ["print-tool-master"] },
     { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
@@ -244,7 +256,7 @@ export function locateNav(pathname: string) {
   let best: { module: NavModule; page: NavPage } | null = null;
   for (const module of NAV_MODULES) {
     for (const page of module.pages) {
-      if (pathname === page.path || pathname.startsWith(page.path + "/")) {
+      if (pathname === page.path || (!page.exact && pathname.startsWith(page.path + "/"))) {
         if (!best || page.path.length > best.page.path.length) best = { module, page };
       }
     }

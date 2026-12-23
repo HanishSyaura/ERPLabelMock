@@ -220,6 +220,10 @@ Run typecheck, test and build before declaring work done.
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
   (System), and Purchase, Sales, WMS shown as "Coming soon" only – don't build them. The sidebar lists the menu
   of the area on screen. `/` stays the Production Whiteboard, in the MES colour like every page with the MES menu. New menu module = add its id to an area.
+- **Core home (2026-12-23, user request):** `/master-data` (`pages/core-home.tsx`, first page of Core): records per master, needs
+  action, latest changes, all from `GET /master-data/overview` (`masterdata/overview.routes.ts`), only for masters the user may
+  view. Needs action lists only what an existing rule stops or limits (rule named in the code), never an empty optional entry. Latest
+  changes come from the audit trail without old / new values. New master page = add it to `MASTERS` there too. `server/tests/core-overview.test.ts`.
 - **Zora UI concepts (2026-12-23, user request):** header: `ModuleSwitcher` ("Go to"), date and time, notifications as a
   dropdown (All / Unread, Mark all read; a row stays unread until opened), `HelpButton` (the user journeys; they are not in the sidebar, user request). Sidebar
   (`components/sidebar.tsx`): search, order, list / compact / grid, collapse, all kept per browser; Core and Configuration
