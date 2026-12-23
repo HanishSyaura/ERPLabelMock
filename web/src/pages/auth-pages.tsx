@@ -1,5 +1,5 @@
-import { KeyRound, LogIn } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { CircleAlert, ClipboardCheck, Eye, EyeOff, Factory, FileText, FlaskConical, KeyRound, LogIn, Network } from "lucide-react";
+import { useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { PageHeader } from "@/components/common";
 import { Button, Card, Field, Input } from "@/components/ui";
@@ -7,12 +7,61 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 
+const AREAS_OF_WORK = [
+  { label: "Master Card", icon: FileText },
+  { label: "Planning", icon: Network },
+  { label: "Shopfloor", icon: Factory },
+  { label: "QC", icon: ClipboardCheck },
+  { label: "Sample", icon: FlaskConical },
+];
+
+/** Pages before the app opens: a panel in the MES colour beside the form (the form alone on small screens). */
+function AuthLayout({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  // Before the first paint too: the focused field would otherwise start the button in the default colour.
+  useState(() => (document.documentElement.dataset.module = "mes"));
+  useLayoutEffect(() => {
+    document.documentElement.dataset.module = "mes";
+    return () => void delete document.documentElement.dataset.module;
+  }, []);
+  return (
+    <div className="shell flex min-h-full gap-2 p-2">
+      <aside className="mesh side hidden w-1/2 flex-col justify-between gap-10 p-10 lg:flex xl:p-14">
+        <p className="flex items-center gap-3 font-display text-lg font-semibold tracking-tight">
+          <span className="grid size-10 place-items-center rounded-full bg-white/20">L</span> Label MES
+        </p>
+        <div>
+          <p className="max-w-lg text-balance font-display text-4xl leading-tight font-semibold tracking-[-0.03em] xl:text-5xl">Label production, from Master&nbsp;Card to shipping</p>
+          <ul className="mt-8 flex flex-wrap gap-2">
+            {AREAS_OF_WORK.map((a) => (
+              <li key={a.label} className="side-chip px-3.5">
+                <a.icon className="size-4" /> {a.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <span />
+      </aside>
+      <main className="shell-page grid min-w-0 flex-1 place-items-center px-5 py-10">
+        <div className="w-full max-w-sm">
+          <p className="mb-10 flex items-center gap-3 font-display text-lg font-semibold tracking-tight lg:hidden">
+            <span className="grid size-10 place-items-center rounded-full bg-action text-on-fill">L</span> Label MES
+          </p>
+          <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.03em]">{title}</h1>
+          <p className="mt-1.5 mb-8 text-sm text-muted">{description}</p>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}
+
 export function LoginPage() {
   const { session, signIn } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const from = (location.state as { from?: string } | null)?.from ?? "/";
@@ -34,35 +83,32 @@ export function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-full place-items-center bg-bg px-4 py-10">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-md edge bg-action text-lg font-bold text-on-fill">L</span>
-          <div>
-            <h1 className="text-2xl font-bold">Label MES</h1>
-            <p className="text-sm text-muted">Label production, from Master Card to shipping</p>
-          </div>
-        </div>
-        <form onSubmit={submit} className="space-y-4 rounded-md edge lift bg-surface p-6" noValidate>
-          <h2 className="text-base font-semibold">Sign in</h2>
-          {error && error.issues.length === 0 && (
-            <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
-              {error.message}
-            </p>
+    <AuthLayout title="Sign in" description="Use the username your administrator gave you.">
+      <form onSubmit={submit} className="space-y-5" noValidate>
+        {error && error.issues.length === 0 && (
+          <p role="alert" className="flex items-start gap-2 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" /> {error.message}
+          </p>
+        )}
+        <Field label="Username" error={error?.field("username")}>
+          {(p) => <Input {...p} className="h-11" autoComplete="username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />}
+        </Field>
+        <Field label="Password" error={error?.field("password")}>
+          {(p) => (
+            <div className="relative">
+              <Input {...p} className="h-11 pr-11" type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"} className="btn btn-ghost btn-circle btn-sm absolute top-1.5 right-1.5 z-10 text-muted">
+                {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
           )}
-          <Field label="Username" error={error?.field("username")}>
-            {(p) => <Input {...p} autoComplete="username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />}
-          </Field>
-          <Field label="Password" error={error?.field("password")}>
-            {(p) => <Input {...p} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
-          </Field>
-          <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} icon={<LogIn className="size-4" />}>
-            Sign in
-          </Button>
-          <p className="text-xs text-muted">Forgot your password? Ask a system administrator to reset it.</p>
-        </form>
-      </div>
-    </div>
+        </Field>
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} icon={<LogIn className="size-4" />}>
+          Sign in
+        </Button>
+        <p className="text-sm text-balance text-muted">Forgot your password? Ask a system administrator to reset it.</p>
+      </form>
+    </AuthLayout>
   );
 }
 
@@ -121,13 +167,9 @@ export function ChangePasswordPage() {
 
   if (forced) {
     return (
-      <div className="grid min-h-full place-items-center px-4 py-10">
-        <div className="w-full max-w-md rounded-md edge lift bg-surface p-6">
-          <h1 className="text-lg font-semibold">Choose a new password</h1>
-          <p className="mt-1 mb-5 text-sm text-muted">Your password was set by an administrator. Choose your own before continuing.</p>
-          {form}
-        </div>
-      </div>
+      <AuthLayout title="Choose a new password" description="Your password was set by an administrator. Choose your own before continuing.">
+        {form}
+      </AuthLayout>
     );
   }
   return (

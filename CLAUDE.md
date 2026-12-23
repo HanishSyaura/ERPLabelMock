@@ -207,7 +207,7 @@ Run typecheck, test and build before declaring work done.
   rounded page panel, pill tabs / search, dotted status badges, grid-lined tables. Each area has one
   colour: `AppShell` sets `html[data-module]`, `index.css` gives `--brand*` for the sidebar, main
   buttons, active choices (`bg-action`) and focus only. A status never uses it: `primary`, `success`,
-  `warning`, `info`, `error` mean the same on every page. Handheld and sign-in have no area (blue).
+  `warning`, `info`, `error` mean the same on every page. Handheld has no area (blue); sign-in is in the MES colour (`AuthLayout`).
   Printed labels keep DM Sans.
 - **Modules page (2026-12-23, user request):** `/modules` (grid button in the header) offers the areas in `AREAS`
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
