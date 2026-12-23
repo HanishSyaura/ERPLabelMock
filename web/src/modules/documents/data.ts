@@ -17,7 +17,7 @@ import type { DocType } from "./config";
 export type Block =
   | { kind: "fields"; items: { label: string; value: string; image?: string }[] }
   | { kind: "table"; caption?: string; rows: Record<string, string>[] }
-  | { kind: "revision"; nmiNo: string; revisionNo: number | null; preparedBy: string; approvedBy: string }
+  | { kind: "revision"; revisionNo: number | null; preparedBy: string; approvedBy: string }
   | { kind: "text"; text: string }
   | { kind: "image"; src: string | null; caption: string };
 export interface DocData {
@@ -234,7 +234,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Roll / Pcs per pack", qty(p.part.packQty, piece ? ` ${piece === "ROLL" ? "ROLL" : p.uom} / PACK` : " / PACK")],
             ["Carton per Pallet", qty(p.part.cartonsPerPallet)],
           ]),
-          revision: { kind: "revision", nmiNo: p.part.nmiNo ?? "", revisionNo: c?.revisionNo ?? null, preparedBy: c?.createdBy ?? "", approvedBy: c?.releasedBy ?? "" },
+          revision: { kind: "revision", revisionNo: c?.revisionNo ?? null, preparedBy: c?.createdBy ?? "", approvedBy: c?.releasedBy ?? "" },
         },
       };
     }
@@ -319,7 +319,7 @@ export function sampleDocument(type: DocType): DocData {
           die: f(["Die Cut Code", "Sample Count", "Feed Length", "Feed UPS", "Actual UPS"]),
           process: { kind: "table", caption: "Routine Code : SAMPLE", rows: rows(3, (i) => ({ seq: String(i + 1), process: ["Printing", "Die cutting", "Slitting"][i]!, category: "FLEXO", machine: `M-0${i + 1}`, setup: "30", output: "6", prints: "4", speed: "60", speedUom: "M / min" })) },
           packing: f(["Packing Type", "Pcs per roll / sheet", "Roll / Pcs per pack", "Carton per Pallet"]),
-          revision: { kind: "revision", nmiNo: "SAMPLE", revisionNo: 1, preparedBy: "Sample name", approvedBy: "Sample name" },
+          revision: { kind: "revision", revisionNo: 1, preparedBy: "Sample name", approvedBy: "Sample name" },
         },
       };
     default:
