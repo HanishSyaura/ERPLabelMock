@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowLeft, CheckCircle2, ClipboardCheck, ClipboardList, Disc3, Droplet, Gauge, LogOut, Pause, Play, Square, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
+import { APP_NAME, LogoIcon } from "@/components/logo";
 import { checkoutLabel, CHECKOUT_TYPES, StatusBadge, statusLabel } from "@/components/status";
 import { Badge, Button, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -91,7 +92,7 @@ export function HandheldShell() {
   const { session, loading, signOut } = useAuth();
   useEffect(() => {
     ensureDeviceId();
-    document.title = "Label MES – Handheld";
+    document.title = `${APP_NAME} – Handheld`;
   }, []);
   if (loading) return <Centered><Spinner className="size-8" /></Centered>;
   if (!session) return <HandheldLogin />;
@@ -147,9 +148,9 @@ function HandheldLogin() {
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-6 p-6">
       <div className="flex items-center gap-3">
-        <span className="grid size-12 place-items-center rounded-md edge bg-action text-xl font-bold text-on-fill">L</span>
+        <LogoIcon className="size-12" />
         <div>
-          <h1 className="text-2xl font-bold">Label MES Handheld</h1>
+          <h1 className="text-2xl font-bold">{APP_NAME} Handheld</h1>
           <p className="text-sm text-muted">Machine work and material moves</p>
         </div>
       </div>

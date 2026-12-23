@@ -1,6 +1,7 @@
 import { CircleAlert, ClipboardCheck, Eye, EyeOff, Factory, FileText, FlaskConical, KeyRound, LogIn, Network } from "lucide-react";
 import { useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
+import { Logo } from "@/components/logo";
 import { PageHeader } from "@/components/common";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -26,9 +27,7 @@ function AuthLayout({ title, description, children }: { title: string; descripti
   return (
     <div className="shell flex min-h-full gap-2 p-2">
       <aside className="mesh side hidden w-1/2 flex-col justify-between gap-10 p-10 lg:flex xl:p-14">
-        <p className="flex items-center gap-3 font-display text-lg font-semibold tracking-tight">
-          <span className="grid size-10 place-items-center rounded-full bg-white/20">L</span> Label MES
-        </p>
+        <Logo onColour className="h-12 self-start" />
         <div>
           <p className="max-w-lg text-balance font-display text-4xl leading-tight font-semibold tracking-[-0.03em] xl:text-5xl">Label production, from Master&nbsp;Card to shipping</p>
           <ul className="mt-8 flex flex-wrap gap-2">
@@ -43,9 +42,7 @@ function AuthLayout({ title, description, children }: { title: string; descripti
       </aside>
       <main className="shell-page grid min-w-0 flex-1 place-items-center px-5 py-10">
         <div className="w-full max-w-sm">
-          <p className="mb-10 flex items-center gap-3 font-display text-lg font-semibold tracking-tight lg:hidden">
-            <span className="grid size-10 place-items-center rounded-full bg-action text-on-fill">L</span> Label MES
-          </p>
+          <div className="mb-10 lg:hidden"><Logo className="h-10" /></div>
           <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.03em]">{title}</h1>
           <p className="mt-1.5 mb-8 text-sm text-muted">{description}</p>
           {children}

@@ -336,6 +336,12 @@ html[data-module] {
 [data-theme="dark"] .shell { background: var(--color-base-300); }
 .shell-page { border: 1px solid var(--c-line); border-radius: 0.75rem; background: var(--color-base-200); }
 
+/* Logo with dark or light lettering (components/logo.tsx). */
+.logo-dark { display: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-light { display: none; } :root:not([data-theme="light"]) .logo-dark { display: block; } }
+[data-theme="dark"] .logo-light { display: none; }
+[data-theme="dark"] .logo-dark { display: block; }
+
 /* Sidebar and area cards: the area colour as a soft blurred gradient, white text on top. */
 .mesh {
   position: relative;

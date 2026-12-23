@@ -1,6 +1,7 @@
 import { ChevronDown, KeyRound, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router";
+import { Logo, LogoIcon } from "@/components/logo";
 import { areaOfPath, locateNav, MODULES_PATH } from "@/config/navigation";
 import { recordRecentPage } from "@/lib/recent-pages";
 import { cn } from "@/lib/utils";
@@ -130,8 +131,8 @@ export function AppShell() {
           <Menu className="size-5" />
         </button>
         <Link to="/" className="hidden shrink-0 items-center gap-2.5 sm:flex lg:w-64">
-          <span className="grid size-9 place-items-center rounded-full bg-action text-sm font-bold text-on-fill">L</span>
-          <span className="font-display text-lg leading-tight font-semibold tracking-tight max-md:hidden">Label MES</span>
+          <LogoIcon className="size-9 md:hidden" />
+          <span className="max-md:hidden"><Logo className="h-9" /></span>
         </Link>
         <div className="mx-auto flex max-w-xl min-w-0 flex-1 items-center gap-2">
           <ModuleSwitcher />
