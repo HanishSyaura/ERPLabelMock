@@ -7,14 +7,15 @@ import { Journey, NextJourney, type JourneyStep } from "@/components/journey";
 import { Badge, Button, Card, Checkbox, Field, Input, Select } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/master-data/api";
+import { usePartCategories, usePartGroups } from "@/modules/master-data/api";
 import { useRoutines } from "@/modules/planning/api";
-import { useBom, useUoms, type BomDetail, type BomRow } from "./api";
+import { useBom, type BomDetail, type BomRow } from "./api";
 import { cardColour, cardMaterial, detailValues, findMaterials } from "./artwork-details";
 import { NewFatherCodeDialog } from "./bom-dialogs";
 import { PartCodeChooser } from "./part-code-chooser";
 import { buildProcess, EMPTY_STEP, MACHINE_NOTE, ProcessStepsTable, type StepValues } from "./card-process";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
+import { packingErrors, PartClassAndPacking, PartUom } from "./part-details";
 import { OnboardingReview } from "./onboarding-review";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
 import { CardField, ColourQuantity, DieCutEntries, HeaderEntries, SpecificationEntries } from "./card-fields";
@@ -85,7 +86,6 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const { can } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const uoms = useUoms();
   const routines = useRoutines();
   const partCats = usePartCategories("ACTIVE");
   const [step, setStep] = useState<StepId>(parent ? "sons" : "artwork");
@@ -173,7 +173,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
     if (s === "sons" && !existingSons.length && !newSons.length) e.sons = "Add at least one component material";
     if (s === "part") {
       if (!part.description.trim()) e.description = "Enter the description";
-      for (const k of ["pcsPerRoll", "packQty"] as const) if (part[k].trim() && !(Number.isInteger(Number(part[k])) && Number(part[k]) > 0)) e[k] = "Enter a whole number above 0";
+      Object.assign(e, packingErrors(part));
     }
     if (s === "customer") {
       if (!spec.winding) e["spec.winding"] = "Choose the printing direction";
@@ -406,46 +406,11 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
           <p className="mb-3 text-sm text-muted">The code orders use for this label. It is added to Part Master for you when you create the Master Card.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Part Code">{(p) => <Input {...p} value={artNo} disabled />}</Field>
-            <Field label="Part UOM">
-              {(p) => (
-                <Select {...p} value={part.uom} onChange={(e) => setPart((x) => ({ ...x, uom: e.target.value }))}>
-                  {uoms.data?.map((u) => (
-                    <option key={u.code} value={u.code}>
-                      {u.code} – {u.label}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
+            <PartUom value={part} onChange={(v) => setPart((x) => ({ ...x, ...v }))} />
             <Field label="Part description" required className="sm:col-span-2" error={errors.description}>
               {(p) => <Input {...p} value={part.description} disabled={lockedDescription} onChange={(e) => setPart((x) => ({ ...x, description: e.target.value }))} placeholder={existing?.labelDescription} />}
             </Field>
-            <Field label="Part category">
-              {(p) => (
-                <Select {...p} value={part.categoryId} onChange={(e) => setPart((x) => ({ ...x, categoryId: e.target.value, groupId: "" }))}>
-                  <option value="">Not classified</option>
-                  {partCats.data?.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({PART_KIND_LABEL[c.kind]})
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Part group">
-              {(p) => (
-                <Select {...p} value={part.groupId} disabled={!part.categoryId} onChange={(e) => setPart((x) => ({ ...x, groupId: e.target.value }))}>
-                  <option value="">{part.categoryId ? "No group" : "Choose a category first"}</option>
-                  {partGroups.data?.filter((g) => g.status === "ACTIVE").map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Pcs per roll" error={errors.pcsPerRoll} hint="Shares a core over the labels on a roll.">{(p) => <Input {...p} type="number" min={1} step={1} inputMode="numeric" value={part.pcsPerRoll} onChange={(e) => setPart((x) => ({ ...x, pcsPerRoll: e.target.value }))} />}</Field>
-            <Field label="Rolls per pack" error={errors.packQty}>{(p) => <Input {...p} type="number" min={1} step={1} inputMode="numeric" value={part.packQty} onChange={(e) => setPart((x) => ({ ...x, packQty: e.target.value }))} />}</Field>
+            <PartClassAndPacking value={part} onChange={(v) => setPart((x) => ({ ...x, ...v }))} error={(k) => errors[k]} />
           </div>
           <p className="mt-3 text-xs text-muted">Label H × W is copied from the Master Card header in the next step.</p>
         </Card>

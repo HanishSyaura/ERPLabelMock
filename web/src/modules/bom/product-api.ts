@@ -298,6 +298,7 @@ export function useProductMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
         qc.invalidateQueries({ queryKey: ["products"] }),
         qc.invalidateQueries({ queryKey: ["boms"] }),
         qc.invalidateQueries({ queryKey: ["planning"] }),
+        qc.invalidateQueries({ queryKey: ["materials"] }),
       ]),
   });
 }
