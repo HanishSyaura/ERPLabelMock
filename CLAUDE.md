@@ -68,12 +68,13 @@ Run typecheck, test and build before declaring work done.
   without a card), which adds its part (2026-12-22, user request): never send a user to Part Master to make a card.
   **NMI No. (2026-12-22, user request)** is shown, entered and printed on the Master Card only; it stays hidden in
   Part Master, lists and search.
-  The draft form is split into steps (Header, AFRF-CS, Material Spec,
-  Process Detail, Review & release – `SECTIONS`).
+  The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
+  Process Detail - Engineering, Review & release – `SECTIONS`), entries in the same places as the customer's
+  screens (2026-12-23, user request; `card-fields.tsx`, shared with New Master Card).
   **Card format (2026-12-22, user request): only the entries of the customer's card** –
   `SPEC_GROUPS` (web), `FORMAT_KEYS` (`product.service.ts`), `card-process.tsx`: header (NMI No., part
   code, art no., measurement H x W, customer / part code, end user, prepared / approved by), Product
-  Specification, BOM detail (Manual QPA only), Die Cut Spec, Process Detail, Printing Machine. Don't add
+  Specification, BOM detail (material search that adds a Component Code, Manual QPA tick; sizes shown from Part Master), Die Cut Spec, Process Detail, Printing Machine. Don't add
   others. Label shape / gaps / core / print method / colours, waste allowance, `usedFromSeq` and
   per-part sizes are no longer entered: released cards keep them, the API still reads them, a new
   draft starts without them (`formatSpec()`). Labels per roll and rolls per carton come from Part Master

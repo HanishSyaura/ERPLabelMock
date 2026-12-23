@@ -236,8 +236,8 @@ async function checkSpecRefs(tx: Tx, spec: CardSpec, routineId: string | null) {
   if (issues.length) throw errors.validation(issues);
 }
 
-const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
-type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; materialDescription: string; quantity: Prisma.Decimal | null; uom: string | null; material: { uom: string; widthMm: Prisma.Decimal | null; category: { kind: string } | null } };
+const LINE_INCLUDE = { orderBy: { lineNo: "asc" as const }, include: { sonCode: { select: { sonCode: true } }, material: { select: { uom: true, widthMm: true, measureLMm: true, measureHMm: true, gsm: true, category: { select: { kind: true } } } } } } as const;
+type QpaSourceLine = { sonCode: { sonCode: string }; materialCode: string; materialDescription: string; quantity: Prisma.Decimal | null; uom: string | null; material: { uom: string; widthMm: Prisma.Decimal | null; measureLMm: Prisma.Decimal | null; measureHMm: Prisma.Decimal | null; category: { kind: string } | null } };
 
 /** Material Spec + Die Cut Spec of a card: QPA per Component Code with the formulas. */
 export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { across: number; around: number; repeatMm: Prisma.Decimal | null } | null) {
@@ -255,8 +255,9 @@ export function materialSpec(spec: CardSpec, lines: QpaSourceLine[], die: { acro
         bomQty: l.quantity ? Number(l.quantity) : null,
         partWidthMm: l.material.widthMm ? Number(l.material.widthMm) : null,
         widthMm: b?.widthMm ?? null,
-        lengthMm: b?.lengthMm ?? null,
-        heightMm: b?.heightMm ?? null,
+        // Shown on the card only: no quantity is worked out from them.
+        lengthMm: b?.lengthMm ?? (l.material.measureLMm ? Number(l.material.measureLMm) : null),
+        heightMm: b?.heightMm ?? (l.material.measureHMm ? Number(l.material.measureHMm) : null),
         manualQpa: b?.manualQpa ?? null,
       };
     }),

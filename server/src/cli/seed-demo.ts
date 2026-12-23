@@ -76,17 +76,17 @@ const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISO
 
 /** Demo customers: [code, name, short name, packing note]. Master Cards use the code. */
 const CUSTOMERS: [string, string, string, string][] = [
-  ["C-FV", "Fresh Valley Sdn Bhd", "Fresh Valley", "12 rolls per carton, cartons shrink-wrapped"],
-  ["C-BP", "Borneo Pharma Sdn Bhd", "Borneo Pharma", "Batch / expiry area left clear for overprint"],
-  ["C-KLC", "KL Cosmetics Sdn Bhd", "KL Cosmetics", ""],
-  ["C-MLG", "MyLogistics Sdn Bhd", "MyLogistics", "24 rolls per carton"],
-  ["C-DR", "Dapur Rasa Sdn Bhd", "Dapur Rasa", ""],
-  ["C-KE", "Kicap Emas Sdn Bhd", "Kicap Emas", ""],
-  ["C-CC", "CleanCare Malaysia Sdn Bhd", "CleanCare", ""],
-  ["C-HR", "Herba Rambut Sdn Bhd", "Herba Rambut", ""],
-  ["C-AM", "AirMurni Sdn Bhd", "AirMurni", ""],
-  ["C-KP", "Kopi Pagi Sdn Bhd", "Kopi Pagi", ""],
-  ["C-MM", "MyMart Retail Sdn Bhd", "MyMart", ""],
+  ["FV", "Fresh Valley Sdn Bhd", "Fresh Valley", "12 rolls per carton, cartons shrink-wrapped"],
+  ["BP", "Borneo Pharma Sdn Bhd", "Borneo Pharma", "Batch / expiry area left clear for overprint"],
+  ["KLC", "KL Cosmetics Sdn Bhd", "KL Cosmetics", ""],
+  ["MLG", "MyLogistics Sdn Bhd", "MyLogistics", "24 rolls per carton"],
+  ["DR", "Dapur Rasa Sdn Bhd", "Dapur Rasa", ""],
+  ["KE", "Kicap Emas Sdn Bhd", "Kicap Emas", ""],
+  ["CC", "CleanCare Malaysia Sdn Bhd", "CleanCare", ""],
+  ["HR", "Herba Rambut Sdn Bhd", "Herba Rambut", ""],
+  ["AM", "AirMurni Sdn Bhd", "AirMurni", ""],
+  ["KP", "Kopi Pagi Sdn Bhd", "Kopi Pagi", ""],
+  ["MM", "MyMart Retail Sdn Bhd", "MyMart", ""],
 ];
 const customerCode = (name: string) => CUSTOMERS.find((c) => c[1] === name)?.[0] ?? name;
 
@@ -276,10 +276,10 @@ try {
   const customerIds = await get<{ id: string; code: string }[]>("/master-data/customers");
   const endUsers = await get<{ id: string; code: string }[]>("/master-data/end-users");
   for (const [code, name, customer, industry] of [
-    ["FV-RETAIL", "Fresh Valley retail", "C-FV", "Food & beverage"],
-    ["HOSP", "Hospitals and clinics", "C-BP", "Pharmaceutical"],
-    ["KLC-CONS", "KL Cosmetics consumers", "C-KLC", "Cosmetics"],
-    ["ECOM-COURIER", "E-commerce couriers", "C-MLG", "Logistics"],
+    ["FV-RETAIL", "Fresh Valley retail", "FV", "Food & beverage"],
+    ["HOSP", "Hospitals and clinics", "BP", "Pharmaceutical"],
+    ["KLC-CONS", "KL Cosmetics consumers", "KLC", "Cosmetics"],
+    ["ECOM-COURIER", "E-commerce couriers", "MLG", "Logistics"],
   ] as [string, string, string, string][]) {
     await ensure(endUsers, code, () => post("/master-data/end-users", { code, name, industry, customerId: customerIds.find((c) => c.code === customer)?.id ?? null }));
   }

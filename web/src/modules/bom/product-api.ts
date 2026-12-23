@@ -310,47 +310,48 @@ export const WINDINGS: { value: string; label: string }[] = [
   { value: "8", label: "8 – inside wound, left side first" },
 ];
 
-type FieldKind = "number" | "int" | "text" | "winding" | "long";
+type FieldKind = "number" | "int" | "text" | "winding" | "long" | "customer" | "end-user" | "supplier";
 export interface SpecField {
   key: keyof CardSpec;
   label: string;
   unit?: string;
   kind: FieldKind;
   required?: boolean;
-  /** Suggestions: id of a <datalist> rendered by the form (e.g. the Customer Master codes). */
-  list?: "customer-codes" | "end-users";
+  /** Columns taken out of 4 (default 2 = half of the card). */
+  span?: 1 | 2 | 4;
+  rows?: number;
 }
-/** The Master Card format (user request 2026-12-22): these entries and no others. */
+/** The Master Card format (user request 2026-12-22, places as on the customer's screens 2026-12-23): these entries, in this order, and no others. */
 export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
     title: "Header",
     fields: [
-      { key: "labelHeightMm", label: "Measurement H", unit: "mm", kind: "number", required: true },
-      { key: "labelWidthMm", label: "Measurement W", unit: "mm", kind: "number", required: true },
-      { key: "customerPartCode", label: "Customer part code", kind: "text" },
-      { key: "customerCode", label: "Customer code", kind: "text", required: true, list: "customer-codes" },
-      { key: "endUser", label: "End user", kind: "text", required: true, list: "end-users" },
+      { key: "labelHeightMm", label: "Measurement H", unit: "mm", kind: "number", required: true, span: 1 },
+      { key: "labelWidthMm", label: "Measurement W", unit: "mm", kind: "number", required: true, span: 1 },
+      { key: "customerPartCode", label: "Customer Part Code", kind: "text" },
+      { key: "customerCode", label: "Customer Code", kind: "customer", required: true },
+      { key: "endUser", label: "End User", kind: "end-user", required: true },
     ],
   },
   {
     title: "Product Specification",
     fields: [
-      { key: "afrfMaterial", label: "Material", kind: "text" },
-      { key: "afrfForm", label: "Form", kind: "text" },
-      { key: "afrfColor", label: "Color", kind: "text" },
-      { key: "supplierCode", label: "Supplier code", kind: "text" },
-      { key: "packingInstruction", label: "Packing instruction", kind: "long" },
-      { key: "afrfDetail", label: "Detail", kind: "long" },
-      { key: "afrfRemark", label: "Remark", kind: "long" },
-      { key: "winding", label: "Printing direction", kind: "winding", required: true },
-      { key: "specialInstruction", label: "Special instruction", kind: "long" },
+      { key: "afrfMaterial", label: "Mate", kind: "long" },
+      { key: "packingInstruction", label: "Packing Instruction", kind: "long", span: 1 },
+      { key: "afrfForm", label: "Form", kind: "text", span: 1 },
+      { key: "afrfColor", label: "Color", kind: "long" },
+      { key: "supplierCode", label: "Supplier Code", kind: "supplier" },
+      { key: "afrfDetail", label: "Detail", kind: "long", rows: 4 },
+      { key: "afrfRemark", label: "Remark", kind: "long", rows: 4 },
+      { key: "winding", label: "Printing Direction", kind: "winding", required: true, span: 4 },
+      { key: "specialInstruction", label: "Special Instruction", kind: "long", span: 4, rows: 4 },
     ],
   },
   {
     title: "Die Cut Spec",
     fields: [
-      { key: "sampleCount", label: "Sample count", kind: "int" },
-      { key: "feedLengthMm", label: "Feed length", unit: "mm", kind: "number" },
+      { key: "sampleCount", label: "Sample Count", kind: "int" },
+      { key: "feedLengthMm", label: "Feed Length", unit: "mm", kind: "number" },
       { key: "feedUps", label: "Feed UPS", unit: "UPS", kind: "int" },
       { key: "actualUps", label: "Actual UPS", unit: "UPS", kind: "int" },
     ],

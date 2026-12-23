@@ -90,45 +90,75 @@ function MachineOptions({ machines, categoryId, categoryIds, value }: { machines
   );
 }
 
-/** One routine step: category, default machine, setup time, output, prints and speed. */
-export function ProcessStepFields({ processId, value, onChange, path, field, disabled }: { processId: string | undefined; value: StepValues; onChange: (v: StepValues) => void; path: string; field: FieldError; disabled?: boolean }) {
+/** Process Detail: one row per routine step, columns as on the card. */
+export function ProcessStepsTable({ rows, onChange, field, disabled }: { rows: { seq: number; processId: string | undefined; process: string; value: StepValues; path: string }[]; onChange: (seq: number, v: StepValues) => void; field: FieldError; disabled?: boolean }) {
   const cats = useMachineCategories();
   const machines = useMachines();
-  const able = categoriesFor(cats.data, processId, value.machineCategoryId);
-  const set = (patch: Partial<StepValues>) => onChange({ ...value, ...patch });
-  const input = (k: "setupMins" | "outputPerPress" | "noOfPrint" | "speed", label: string) => (
-    <Field label={label} error={field(`${path}.${k}`)}>
-      {(p) => <Input {...p} inputMode={k === "noOfPrint" ? "numeric" : "decimal"} value={value[k]} disabled={disabled} onChange={(e) => set({ [k]: e.target.value })} />}
-    </Field>
-  );
   return (
-    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      <Field label="Machine category" error={field(`${path}.machineCategoryId`)}>
-        {(p) => (
-          <Select {...p} value={value.machineCategoryId} disabled={disabled} onChange={(e) => set({ machineCategoryId: e.target.value, defaultMachineId: keepMachine(machines.data, value.defaultMachineId, e.target.value) })}>
-            <option value="">Any machine</option>
-            {able.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code} – {c.name}
-              </option>
+    <div className="relative overflow-x-auto">
+      <table className="w-full min-w-[70rem] text-left text-sm">
+        <thead className="text-xs text-muted">
+          <tr>
+            {["Seq No", "Process", "Machine Category", "Default Machine", "Setup Time (mins)", "Output Per Press", "No of Print", "Speed Time", "Speed UOM"].map((h) => (
+              <th key={h} className="px-1.5 py-2">
+                {h}
+              </th>
             ))}
-          </Select>
-        )}
-      </Field>
-      <Field label="Default machine" error={field(`${path}.defaultMachineId`)}>
-        {(p) => (
-          <Select {...p} value={value.defaultMachineId} disabled={disabled} onChange={(e) => set({ defaultMachineId: e.target.value })}>
-            <MachineOptions machines={machines.data} categoryId={value.machineCategoryId} categoryIds={new Set(able.map((c) => c.id))} value={value.defaultMachineId} />
-          </Select>
-        )}
-      </Field>
-      {input("setupMins", "Setup time (mins)")}
-      {input("outputPerPress", "Output per press")}
-      {input("noOfPrint", "No. of print")}
-      {input("speed", "Speed time")}
-      <Field label="Speed UOM" error={field(`${path}.speedUom`)}>
-        {(p) => <Input {...p} value={value.speedUom} disabled={disabled} maxLength={20} placeholder="m/min" onChange={(e) => set({ speedUom: e.target.value })} />}
-      </Field>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={9} className="px-1.5 py-4 text-muted">
+                Choose a routine code to fill in its processes.
+              </td>
+            </tr>
+          )}
+          {rows.map(({ seq, processId, process, value, path }) => {
+            const able = categoriesFor(cats.data, processId, value.machineCategoryId);
+            const set = (patch: Partial<StepValues>) => onChange(seq, { ...value, ...patch });
+            const props = (key: keyof StepValues, label: string) => ({ "aria-label": `${process}: ${label}`, "aria-invalid": !!field(`${path}.${key}`), value: value[key], disabled });
+            const error = (key: keyof StepValues) => field(`${path}.${key}`) && <p className="mt-1 text-xs text-danger">{field(`${path}.${key}`)}</p>;
+            const figure = (key: "setupMins" | "outputPerPress" | "noOfPrint" | "speed", label: string) => (
+              <td className="w-28 px-1.5 py-2">
+                <Input {...props(key, label)} className="text-right" inputMode={key === "noOfPrint" ? "numeric" : "decimal"} onChange={(e) => set({ [key]: e.target.value })} />
+                {error(key)}
+              </td>
+            );
+            return (
+              <tr key={seq} className="align-top">
+                <td className="px-1.5 py-4">{seq}</td>
+                <td className="px-1.5 py-4 font-medium">{process}</td>
+                <td className="min-w-44 px-1.5 py-2">
+                  <Select {...props("machineCategoryId", "machine category")} onChange={(e) => set({ machineCategoryId: e.target.value, defaultMachineId: keepMachine(machines.data, value.defaultMachineId, e.target.value) })}>
+                    <option value="">Any machine</option>
+                    {able.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} – {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                  {error("machineCategoryId")}
+                </td>
+                <td className="min-w-44 px-1.5 py-2">
+                  <Select {...props("defaultMachineId", "default machine")} onChange={(e) => set({ defaultMachineId: e.target.value })}>
+                    <MachineOptions machines={machines.data} categoryId={value.machineCategoryId} categoryIds={new Set(able.map((c) => c.id))} value={value.defaultMachineId} />
+                  </Select>
+                  {error("defaultMachineId")}
+                </td>
+                {figure("setupMins", "setup time in minutes")}
+                {figure("outputPerPress", "output per press")}
+                {figure("noOfPrint", "number of print")}
+                {figure("speed", "speed time")}
+                <td className="w-28 px-1.5 py-2">
+                  <Input {...props("speedUom", "speed unit")} maxLength={20} placeholder="m/min" onChange={(e) => set({ speedUom: e.target.value })} />
+                  {error("speedUom")}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -145,13 +175,13 @@ export function PrintingMachineFields({ value, onChange, field, disabled }: { va
   );
   return (
     <fieldset className="min-w-0">
-      <legend className="mb-2 text-[0.9375rem] font-semibold">Printing machine</legend>
+      <legend className="mb-2 text-[0.9375rem] font-semibold">Printing Machine</legend>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <ol className="space-y-3">
           {value.machines.map((m, i) => (
             <li key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,1fr)] items-start gap-2">
               <span className="pt-8 text-sm font-semibold">{i + 1}</span>
-              <Field label="Machine category" error={field(`spec.printingMachines.${i}.machineCategoryId`)}>
+              <Field label="Machine Category" error={field(`spec.printingMachines.${i}.machineCategoryId`)}>
                 {(p) => (
                   <Select {...p} value={m.machineCategoryId} disabled={disabled} onChange={(e) => setRow(i, { machineCategoryId: e.target.value, machineId: keepMachine(machines.data, m.machineId, e.target.value) })}>
                     <option value="">Not set</option>
@@ -165,7 +195,7 @@ export function PrintingMachineFields({ value, onChange, field, disabled }: { va
                   </Select>
                 )}
               </Field>
-              <Field label="Machine code" error={field(`spec.printingMachines.${i}.machineId`)}>
+              <Field label="Machine Code" error={field(`spec.printingMachines.${i}.machineId`)}>
                 {(p) => (
                   <Select {...p} value={m.machineId} disabled={disabled} onChange={(e) => setRow(i, { machineId: e.target.value })}>
                     <MachineOptions machines={machines.data} categoryId={m.machineCategoryId} value={m.machineId} />
@@ -175,11 +205,11 @@ export function PrintingMachineFields({ value, onChange, field, disabled }: { va
             </li>
           ))}
         </ol>
-        <div className="grid grid-cols-2 content-start gap-3">
-          {input("noOfPrint", "printNoOfPrint", "No. of print")}
-          {input("setupMins", "printSetupMins", "Setup time (mins)")}
-          {input("outputPerPress", "printOutputPerPress", "Output per press")}
-          {input("speed", "printSpeed", "Speed time")}
+        <div className="grid grid-cols-2 content-start gap-3 *:nth-[-n+3]:col-span-2">
+          {input("noOfPrint", "printNoOfPrint", "No of Print")}
+          {input("setupMins", "printSetupMins", "Setup Time (mins)")}
+          {input("outputPerPress", "printOutputPerPress", "Output Per Press")}
+          {input("speed", "printSpeed", "Speed Time")}
           <Field label="Speed UOM" error={field("spec.printSpeedUom")}>
             {(p) => <Input {...p} value={value.speedUom} disabled={disabled} maxLength={20} placeholder="m/min" onChange={(e) => onChange({ ...value, speedUom: e.target.value })} />}
           </Field>

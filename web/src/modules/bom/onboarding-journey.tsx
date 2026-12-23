@@ -11,12 +11,12 @@ import { PART_KIND_LABEL, usePartCategories, usePartGroups } from "@/modules/mas
 import { DieCutField, useDieCut } from "@/modules/master-data/die-cut-field";
 import { useRoutines } from "@/modules/planning/api";
 import { useBom, useUoms, type BomRow } from "./api";
-import { CustomerCodeOptions, CustomerSelect, EndUserOptions, NotInMaster } from "@/modules/master-data/reference-pickers";
+import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { ArtworkDropzone, ArtworkThumb, type UploadResult } from "./artwork";
-import { buildPrinting, buildProcess, EMPTY_STEP, MACHINE_NOTE, PrintingMachineFields, printingValues, ProcessStepFields, type PrintingValues, type StepValues } from "./card-process";
+import { buildPrinting, buildProcess, EMPTY_STEP, MACHINE_NOTE, PrintingMachineFields, printingValues, ProcessStepsTable, type PrintingValues, type StepValues } from "./card-process";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { SPEC_GROUPS, type ProductDetail, type SpecField } from "./product-api";
-import { WindingPicker } from "./winding";
+import { CARD_GRID, CardField } from "./card-fields";
 
 /**
  * New Master Card, start to end. The only way to make one: the finished-good part
@@ -141,7 +141,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       if (!part.description.trim()) e.description = "Enter the description";
     }
     if (s === "customer") {
-      if (!spec.winding) e.winding = "Choose the printing direction";
+      if (!spec.winding) e["spec.winding"] = "Choose the printing direction";
       for (const f of group("Header").fields) if (f.required && !(f.kind === "number" ? Number(spec[f.key]) > 0 : spec[f.key]?.trim())) e[`spec.${f.key}`] = `Enter the ${f.label.toLowerCase()}`;
     }
     return e;
@@ -271,29 +271,12 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
 
   const canCreate = can("bom.material.manage") && can("bom.product.manage") && (artMode === "existing" || can("bom.create")) && (!newSons.length || can("bom.son.add"));
   const specField = (f: SpecField) => (
-    <Field key={f.key} label={f.unit ? `${f.label} (${f.unit})` : f.label} required={f.required} error={errors[`spec.${f.key}`]} className={f.kind === "long" || f.kind === "winding" ? "sm:col-span-2 lg:col-span-4" : undefined}>
-      {(p) =>
-        f.key === "customerCode" && artMode === "new" ? (
-          <CustomerSelect {...p} value={spec.customerCode ?? ""} onChange={(v) => setSpec((s) => ({ ...s, customerCode: v }))} />
-        ) : f.kind === "winding" ? (
-          <WindingPicker value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors.winding} />
-        ) : f.kind === "long" ? (
-          <Textarea {...p} rows={2} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
-        ) : (
-          <>
-            <Input {...p} list={f.list} inputMode={f.kind === "text" ? undefined : f.kind === "int" ? "numeric" : "decimal"} value={spec[f.key] ?? ""} onChange={(e) => setSpec((s) => ({ ...s, [f.key]: e.target.value }))} />
-            {f.list === "customer-codes" && <CustomerCodeOptions />}
-            {f.list === "end-users" && <EndUserOptions />}
-            {f.list && <NotInMaster kind={(f.list === "customer-codes" ? "customerCode" : "endUserName")} value={spec[f.key]} />}
-          </>
-        )
-      }
-    </Field>
+    <CardField key={f.key} f={f} value={spec[f.key] ?? ""} onChange={(v) => setSpec((s) => ({ ...s, [f.key]: v }))} error={errors[`spec.${f.key}`]} newLabel={artMode === "new"} />
   );
   const fieldset = (title: string, label = title) => (
     <fieldset key={title} className="mb-5">
       <legend className="mb-2 text-[0.9375rem] font-semibold">{label}</legend>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{group(title).fields.map(specField)}</div>
+      <div className={CARD_GRID}>{group(title).fields.map(specField)}</div>
     </fieldset>
   );
 
@@ -465,7 +448,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
         <Card title="5. Material spec and process detail">
           <fieldset className="mb-5">
             <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className={CARD_GRID}>
               <DieCutField className="sm:col-span-2" hint="Feed length and Feed UPS default from the die. Leave empty when there is no die yet." value={dieCutId} onChange={setDieCutId} />
               {group("Die Cut Spec").fields.map(specField)}
             </div>
@@ -489,18 +472,9 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
                 </Select>
               )}
             </Field>
-            <ul className="mt-3 space-y-3">
-              {routeSteps.map((st) => {
-                return (
-                  <li key={st.seq} className="rounded-md border border-line p-3">
-                    <p className="mb-2 text-sm font-medium">
-                      {st.seq}. {st.process}
-                    </p>
-                    <ProcessStepFields processId={st.processId} value={proc[st.seq] ?? EMPTY_STEP} path="" field={() => undefined} onChange={(v) => setProc((m) => ({ ...m, [st.seq]: v }))} />
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="mt-3">
+              <ProcessStepsTable rows={routeSteps.map((st) => ({ ...st, value: proc[st.seq] ?? EMPTY_STEP, path: "" }))} field={() => undefined} onChange={(seq, v) => setProc((m) => ({ ...m, [seq]: v }))} />
+            </div>
             {routeSteps.length > 0 && <p className="mt-2 max-w-prose text-xs text-muted">{MACHINE_NOTE}</p>}
           </fieldset>
           <div className="mt-5">

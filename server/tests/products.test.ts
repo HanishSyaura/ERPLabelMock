@@ -208,7 +208,7 @@ describe("Master Card sections and QPA", () => {
     const ls = (await w.admin.post("/parts/categories", { code: "LS", name: "Label stock", kind: "LABEL_STOCK" }).expect(201)).body.data.id;
     const core = (await w.admin.post("/parts/categories", { code: "CORE", name: "Core", kind: "CORE" }).expect(201)).body.data.id;
     const pp = (await w.admin.post("/materials", { code: "PP330", description: "PP 330 mm", uom: "M2", categoryId: ls, widthMm: 330 }).expect(201)).body.data.id;
-    const cr = (await w.admin.post("/materials", { code: "CORE76", description: "Core 76", uom: "PCS", categoryId: core }).expect(201)).body.data.id;
+    const cr = (await w.admin.post("/materials", { code: "CORE76", description: "Core 76", uom: "PCS", categoryId: core, measureLMm: 330, measureHMm: 82 }).expect(201)).body.data.id;
     const ink = (await w.admin.post("/materials", { code: "INKC", description: "Ink cyan", uom: "KG" }).expect(201)).body.data.id;
     await w.admin.post(`/boms/${w.bomId2}/son-codes`, { lines: [{ materialId: pp }, { materialId: cr }, { materialId: ink }] }).expect(201);
     const die = (await w.admin.post("/die-cuts", { code: "D-1", description: "80 x 120", dieType: "ROTARY_SOLID", labelWidthMm: 80, labelHeightMm: 120, across: 3, around: 2, gearTeeth: 80 }).expect(201)).body.data.id;
@@ -256,7 +256,9 @@ describe("Master Card sections and QPA", () => {
     const [face, cor, inkLine] = card.qpa;
     expect(face).toMatchObject({ materialCode: "PP330", widthMm: 330, calculated: 0.01397, source: "CALCULATED" });
     expect(face.formula).toBe("Width 330 mm × feed length 254 mm ÷ 6 UPS ÷ 1,000,000 = 0.01397 m² per label");
-    expect(cor).toMatchObject({ calculated: 0.0005, qpa: 0.0005, source: "CALCULATED" });
+    // Length and height / diameter come from Part Master and are only shown.
+    expect(cor).toMatchObject({ calculated: 0.0005, qpa: 0.0005, source: "CALCULATED", lengthMm: 330, heightMm: 82 });
+    expect(face).toMatchObject({ lengthMm: null, heightMm: null });
     expect(cor.formula).toContain("2,000 labels per roll");
     expect(inkLine).toMatchObject({ calculated: null, manualQpa: 0.00012, qpa: 0.00012, source: "MANUAL" });
     expect(card.releaseProblems).toEqual([]);
