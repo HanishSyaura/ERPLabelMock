@@ -1,6 +1,6 @@
 import { ChevronDown, KeyRound, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
 import { Logo, LogoIcon } from "@/components/logo";
 import { areaOfPath, locateNav, MODULES_PATH } from "@/config/navigation";
 import { recordRecentPage } from "@/lib/recent-pages";
@@ -40,9 +40,8 @@ function useTheme() {
 
 function UserMenu({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const { session, signOut } = useAuth();
-  const navigate = useNavigate();
-  // Forget the page on screen: the next sign-in, maybe by somebody else, starts on the Modules page.
-  const leave = () => signOut().finally(() => navigate("/login", { replace: true, state: null }));
+  // A fresh page load forgets the page on screen: the next sign-in, maybe by somebody else, starts on the Modules page.
+  const leave = () => signOut().finally(() => window.location.replace("/login"));
   const [open, setOpen] = useState(false);
   if (!session) return null;
   const initials = session.user.fullName
