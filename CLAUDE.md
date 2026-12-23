@@ -214,7 +214,7 @@ Run typecheck, test and build before declaring work done.
   colour: `AppShell` sets `html[data-module]`, `index.css` gives `--brand*` for the sidebar, main
   buttons, active choices (`bg-action`) and focus only. A status never uses it: `primary`, `success`,
   `warning`, `info`, `error` mean the same on every page. Handheld has no area (blue); sign-in is in the MES colour (`AuthLayout`).
-  Printed labels keep DM Sans. Name and logo on screen: Zora Pro ERP (user request 2026-12-23), only through `components/logo.tsx`; the logo in the header opens the Modules page; printed
+  Printed labels keep DM Sans. Name and logo on screen: Zora Pro ERP (user request 2026-12-23), only through `components/logo.tsx`; the logo in the header opens the Modules page, and so does signing in (unless a page was asked for); printed
   documents use the company letterhead.
 - **Modules page (2026-12-23, user request):** `/modules` (grid button in the header) offers the areas in `AREAS`
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration

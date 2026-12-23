@@ -1,6 +1,6 @@
 import { ChevronDown, KeyRound, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Link, Outlet, useLocation } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Logo, LogoIcon } from "@/components/logo";
 import { areaOfPath, locateNav, MODULES_PATH } from "@/config/navigation";
 import { recordRecentPage } from "@/lib/recent-pages";
@@ -40,6 +40,9 @@ function useTheme() {
 
 function UserMenu({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const { session, signOut } = useAuth();
+  const navigate = useNavigate();
+  // Forget the page on screen: the next sign-in, maybe by somebody else, starts on the Modules page.
+  const leave = () => signOut().finally(() => navigate("/login", { replace: true, state: null }));
   const [open, setOpen] = useState(false);
   if (!session) return null;
   const initials = session.user.fullName
@@ -76,7 +79,7 @@ function UserMenu({ theme }: { theme: ReturnType<typeof useTheme> }) {
             <button role="menuitem" onClick={theme.toggle} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm hover:bg-base-200 sm:hidden">
               {theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />} {theme.isDark ? "Light mode" : "Dark mode"}
             </button>
-            <button role="menuitem" onClick={() => void signOut()} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm text-error hover:bg-danger-soft">
+            <button role="menuitem" onClick={() => void leave()} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm text-error hover:bg-danger-soft">
               <LogOut className="size-4" /> Sign out
             </button>
           </div>

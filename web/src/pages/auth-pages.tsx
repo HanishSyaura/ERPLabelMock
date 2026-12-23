@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate } from "react-router";
 import { Logo } from "@/components/logo";
 import { PageHeader } from "@/components/common";
 import { Button, Card, Field, Input } from "@/components/ui";
+import { MODULES_PATH } from "@/config/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -61,7 +62,9 @@ export function LoginPage() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const from = (location.state as { from?: string } | null)?.from ?? "/";
+  // The page that asked for the sign-in; without one (or from the start address) the Modules page.
+  const asked = (location.state as { from?: string } | null)?.from;
+  const from = !asked || asked === "/" ? MODULES_PATH : asked;
 
   if (session) return <Navigate to={session.user.mustChangePassword ? "/account/password" : from} replace />;
 
@@ -132,7 +135,7 @@ export function ChangePasswordPage() {
       await api.post("/auth/change-password", { currentPassword: current, newPassword: next });
       await refresh();
       toast.success("Password changed. Your other sessions were signed out.");
-      navigate("/", { replace: true });
+      navigate(forced ? MODULES_PATH : "/", { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err : null);
     } finally {
