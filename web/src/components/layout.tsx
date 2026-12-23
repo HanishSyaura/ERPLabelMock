@@ -130,7 +130,7 @@ export function AppShell() {
         <button className={cn("btn btn-ghost btn-circle lg:hidden", launcher && "hidden")} onClick={() => setDrawer(true)} aria-label="Open menu">
           <Menu className="size-5" />
         </button>
-        <Link to="/" className="hidden shrink-0 items-center gap-2.5 sm:flex lg:w-64">
+        <Link to={MODULES_PATH} className="hidden shrink-0 items-center gap-2.5 sm:flex lg:w-64">
           <LogoIcon className="size-9 md:hidden" />
           <span className="max-md:hidden"><Logo className="h-9" /></span>
         </Link>
