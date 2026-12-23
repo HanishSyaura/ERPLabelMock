@@ -40,6 +40,7 @@ export interface CardSpec {
   printingDirection?: string;
   specialInstruction?: string;
   // Die Cut Spec
+  /** Die of the Die Cut Master (cards before 2026-12-23); the code is typed in `dieRef` now. */
   dieCutId?: string;
   feedLengthMm?: number;
   sampleCount?: number;
@@ -48,7 +49,7 @@ export interface CardSpec {
   // Material Spec / Process Detail
   bomDetail?: BomDetailRow[];
   processDetail?: ProcessDetailRow[];
-  // Printing Machine block of Process Detail
+  // Printing Machine block, on cards before 2026-12-23
   printingMachines?: { machineCategoryId?: string | null; machineId?: string | null }[];
   printNoOfPrint?: number;
   printSetupMins?: number;
@@ -82,7 +83,9 @@ export interface BomDetailRow {
 export interface ProcessDetailRow {
   seq: number;
   machineCategoryId?: string | null;
+  /** One machine, on cards before 2026-12-23; read with `defaultMachines()`. */
   defaultMachineId?: string | null;
+  defaultMachineIds?: string[];
   setupMins?: number | null;
   outputPerPress?: number | null;
   noOfPrint?: number | null;
@@ -91,6 +94,7 @@ export interface ProcessDetailRow {
   setupWasteM?: number | null;
   runningWastePct?: number | null;
 }
+export const defaultMachines = (r: ProcessDetailRow | undefined) => r?.defaultMachineIds ?? (r?.defaultMachineId ? [r.defaultMachineId] : []);
 export interface QpaLine {
   sonCode: string;
   materialCode: string;
@@ -352,6 +356,7 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
     title: "Die Cut Spec",
     fields: [
+      { key: "dieRef", label: "Die Cut Code", kind: "text" },
       { key: "sampleCount", label: "Sample Count", kind: "int" },
       { key: "feedLengthMm", label: "Feed Length", unit: "mm", kind: "number" },
       { key: "feedUps", label: "Feed UPS", unit: "UPS", kind: "int" },

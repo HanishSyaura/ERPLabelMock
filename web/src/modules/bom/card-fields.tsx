@@ -13,6 +13,8 @@ import { WindingPicker } from "./winding";
  * page and New Master Card.
  */
 export const CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-4";
+/** Three entries on one line. */
+export const THIRDS = "grid gap-3 sm:grid-cols-3";
 export const spanClass = (span: SpecField["span"]) => (span === 4 ? "sm:col-span-2 lg:col-span-4" : span === 1 ? undefined : "sm:col-span-2");
 export const cardFields = (title: string) => SPEC_GROUPS.find((g) => g.title === title)!.fields;
 
@@ -55,9 +57,13 @@ export function CardField({ f, value, onChange, error, disabled, newLabel, place
         if (f.kind === "supplier") return <SupplierCodeSelect {...props} onChange={onChange} />;
         if (f.kind === "customer" && newLabel) return <CustomerSelect {...props} onChange={onChange} />;
         if (f.kind === "long") return <Textarea {...props} rows={f.rows ?? 2} onChange={(e) => onChange(e.target.value)} />;
+        if (f.kind === "int" || f.kind === "number") {
+          const whole = f.kind === "int";
+          return <Input {...props} type="number" min={0} step={whole ? 1 : "any"} inputMode={whole ? "numeric" : "decimal"} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+        }
         return (
           <>
-            <Input {...props} placeholder={placeholder} list={f.kind === "customer" ? "customer-codes" : undefined} inputMode={f.kind === "int" ? "numeric" : f.kind === "number" ? "decimal" : undefined} onChange={(e) => onChange(e.target.value)} />
+            <Input {...props} placeholder={placeholder} list={f.kind === "customer" ? "customer-codes" : undefined} onChange={(e) => onChange(e.target.value)} />
             {f.kind === "customer" && <CustomerCodeOptions />}
             {f.kind === "customer" && <NotInMaster kind="customerCode" value={value} />}
           </>

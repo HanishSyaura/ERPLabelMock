@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
+import { dieKey } from "../src/modules/bom/qpa";
 import { breakProblems, consume, overlappingShifts, workedSpans, workWindows, type ShiftDef, type Span } from "../src/modules/planning/calendar.rules";
 import { buildSchedule, dispatchOrder, qtyInRateUnit, runMinutes, type JobInput } from "../src/modules/planning/schedule.rules";
 import { boardDays } from "../src/modules/planning/schedule.service";
@@ -164,6 +165,11 @@ describe("schedule rules", () => {
       expect(plan(90, true)).toMatchObject({ machineId: "M1", start: at(90), end: at(120) });
     });
 
+    it("knows one die by its code, typed or from the master", () => {
+      expect(dieKey(" d-1002 ")).toBe("D-1002");
+      expect(dieKey(undefined, { code: "D-1002" })).toBe("D-1002");
+      expect(dieKey("", null)).toBeNull();
+    });
     it("never plans one die on two machines at the same time", () => {
       const machines = [machine("C1", "cut"), machine("C2", "cut")];
       const jobs = (second: string) => [job("A", [step("a", 1, "cut", 6000, { dieId: "die-1" })]), job("B", [step("b", 1, "cut", 6000, { dieId: second })])];

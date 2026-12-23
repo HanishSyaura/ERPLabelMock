@@ -24,15 +24,15 @@ import { cn, formatDate, formatDateTime, humanize } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { DieCutField } from "@/modules/master-data/die-cut-field";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { rev } from "./api";
 import { useMachineCategories, useMachines, useRoutines } from "@/modules/planning/api";
-import { buildPrinting, buildProcess, MACHINE_NOTE, PrintingMachineFields, printingValues, ProcessStepsTable, stepValues, type PrintingValues, type StepValues } from "./card-process";
-import { CARD_GRID, CardFacts, CardField, cardFields, spanClass } from "./card-fields";
+import { buildProcess, MACHINE_NOTE, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
+import { CARD_GRID, CardFacts, CardField, cardFields, spanClass, THIRDS } from "./card-fields";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { WindingIcon } from "./winding";
 import {
+  defaultMachines,
   SPEC_GROUPS,
   specValue,
   useProduct,
@@ -306,7 +306,7 @@ const SECTIONS: { id: SectionId; label: string; hint: string; groups: string[] }
 function sectionOfPath(path: string): SectionId | null {
   if (path === "routineId" || path.startsWith("spec.processDetail") || path.startsWith("spec.print")) return "process";
   if (path === "changeNote") return "release";
-  if (path.startsWith("spec.bomDetail") || path === "spec.dieCutId") return "material";
+  if (path.startsWith("spec.bomDetail")) return "material";
   const key = path.replace(/^spec\./, "").split(".")[0];
   const group = SPEC_GROUPS.find((g) => g.fields.some((x) => x.key === key))?.title;
   return group ? (SECTIONS.find((x) => x.groups.includes(group))?.id ?? null) : null;
@@ -340,7 +340,7 @@ function DraftEditor({
   const toast = useToast();
   const routines = useRoutines();
   const [values, setValues] = useState<Record<string, string>>(() =>
-    toInput(draft.spec),
+    toInput(draft.die ? { ...draft.spec, dieRef: draft.die.code } : draft.spec),
   );
   const [routineId, setRoutineId] = useState(draft.routine?.id ?? "");
   const steps = routines.data?.find((r) => r.id === routineId)?.steps.map((x) => ({ seq: x.seq, processId: x.process.id, process: x.process.name })) ?? (routineId === draft.routine?.id ? (draft.routine?.stepDetail ?? []) : []);
@@ -374,6 +374,11 @@ function DraftEditor({
         if (!v) continue;
         spec[f.key] = f.kind === "number" || f.kind === "int" ? Number(v) : v;
       }
+    // A die chosen from the Die Cut Master before stays linked (its repeat and UPS count) until another code is typed.
+    if (draft.die && spec.dieRef === draft.die.code) {
+      delete spec.dieRef;
+      return { ...spec, ...structs.build(), dieCutId: draft.die.id };
+    }
     return { ...spec, ...structs.build() };
   };
   const payload = { spec: buildSpec(), routineId: routineId || null, changeNote: changeNote || null };
@@ -531,13 +536,12 @@ function DraftEditor({
               <BomDetailEditor draft={draft} s={structs} field={field} disabled={!manage} onAdd={manage && can("bom.son.add") ? addMaterial : undefined} upToDate={upToDate} busy={adding || save.isPending} />
               <fieldset className="min-w-0">
                 <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
-                <div className={CARD_GRID}>
-                  <DieCutField className={spanClass(2)} error={field("spec.dieCutId")} hint="Feed Length and Feed UPS come from the die when left empty." value={structs.dieCutId} disabled={!manage} onChange={structs.setDieCutId} />
-                  {cardFields("Die Cut Spec").slice(0, 3).map(entry)}
-                  <Field label="QPA (mm)" className={spanClass(2)} hint={draft.dieSpec.formula}>
+                <div className="space-y-3">
+                  <div className={CARD_GRID}>{cardFields("Die Cut Spec").slice(0, 2).map(entry)}</div>
+                  <div className={THIRDS}>{cardFields("Die Cut Spec").slice(2).map((f) => entry({ ...f, span: 1 }))}</div>
+                  <Field label="QPA (mm)" hint={draft.dieSpec.formula}>
                     {(f) => <Input {...f} value={fmtQpa(draft.dieSpec.qpa)} disabled />}
                   </Field>
-                  {cardFields("Die Cut Spec").slice(3).map(entry)}
                 </div>
               </fieldset>
             </>
@@ -701,8 +705,9 @@ function CompareView({ from, to }: { from: CardView; to: CardView }) {
     });
   for (const g of SPEC_GROUPS)
     for (const f of g.fields) {
-      const a = specValue(f, from.spec[f.key]);
-      const b = specValue(f, to.spec[f.key]);
+      const of = (c: CardView) => specValue(f, f.key === "dieRef" ? (c.die?.code ?? c.spec.dieRef) : c.spec[f.key]);
+      const a = of(from);
+      const b = of(to);
       if (a !== b) lines.push({ label: f.label, before: a, after: b });
     }
   return (
@@ -763,12 +768,12 @@ function DieSpecView({ card }: { card: CardView }) {
     <Card title="Die Cut Spec">
       <CardFacts
         items={[
-          { label: "Die Cut Code", value: card.die?.code ?? "—" },
+          { label: "Die Cut Code", value: card.die?.code ?? card.spec.dieRef ?? "—" },
           { label: "Sample Count", value: card.spec.sampleCount ?? "—" },
           { label: "Feed Length", value: d.feedLengthMm != null ? `${d.feedLengthMm} mm` : "—" },
           { label: "Feed UPS", value: d.feedUps != null ? `${d.feedUps} UPS` : "—" },
-          { label: "QPA", value: d.qpa != null ? `${fmtQpa(d.qpa)} mm` : "—" },
           { label: "Actual UPS", value: d.actualUps != null ? `${d.actualUps} UPS` : "—" },
+          { label: "QPA", value: d.qpa != null ? `${fmtQpa(d.qpa)} mm` : "—" },
         ]}
       />
     </Card>
@@ -841,7 +846,6 @@ function ProcessView({ card }: { card: CardView }) {
   const machineName = (id?: string | null) => machines.data?.find((m) => m.id === id)?.code ?? "—";
   const steps = card.routine?.stepDetail ?? [];
   const { spec } = card;
-  const printing = printingValues(spec);
   const detail = new Map((spec.processDetail ?? []).map((r) => [r.seq, r]));
   return (
     <div className="space-y-5">
@@ -876,7 +880,7 @@ function ProcessView({ card }: { card: CardView }) {
                       <td className="px-2 py-2">{st.seq}</td>
                       <td className="px-2 py-2">{st.process}</td>
                       <td className="px-2 py-2">{catName(r?.machineCategoryId)}</td>
-                      <td className="px-2 py-2">{machineName(r?.defaultMachineId)}</td>
+                      <td className="px-2 py-2">{defaultMachines(r).map(machineName).join(", ") || "—"}</td>
                       <Num v={r?.setupMins} />
                       <Num v={r?.outputPerPress} />
                       <Num v={r?.noOfPrint} />
@@ -889,36 +893,6 @@ function ProcessView({ card }: { card: CardView }) {
             </table>
           </div>
         )}
-      </Card>
-      <Card title="Printing Machine">
-        <div className="grid gap-6 lg:grid-cols-2">
-          <table className="w-full self-start text-left text-sm">
-            <thead className="text-xs text-muted">
-              <tr>
-                <Th>No.</Th>
-                <Th>Machine Category</Th>
-                <Th>Machine Code</Th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {[0, 1, 2].map((i) => (
-                <tr key={i}>
-                  <td className="px-2 py-2">{i + 1}</td>
-                  <td className="px-2 py-2">{catName(spec.printingMachines?.[i]?.machineCategoryId)}</td>
-                  <td className="px-2 py-2">{machineName(spec.printingMachines?.[i]?.machineId)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <CardFacts
-            items={[
-              { label: "No of Print", value: printing.noOfPrint || "—" },
-              { label: "Setup Time (mins)", value: printing.setupMins || "—" },
-              { label: "Output Per Press", value: printing.outputPerPress || "—" },
-              { label: "Speed Time", value: printing.speed ? `${printing.speed} ${printing.speedUom}`.trim() : "—" },
-            ]}
-          />
-        </div>
       </Card>
     </div>
   );
@@ -948,15 +922,11 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number }[]) {
   const procFrom = (steps: { seq: number }[], prev: ProcRow[] = []): ProcRow[] =>
     steps.map(({ seq }) => prev.find((r) => r.seq === seq) ?? { seq, ...stepValues(draft.spec.processDetail?.find((r) => r.seq === seq)) });
   const [proc, setProc] = useState<ProcRow[]>(() => procFrom(routineSteps));
-  const [printing, setPrinting] = useState<PrintingValues>(() => printingValues(draft.spec));
-  const [dieCutId, setDieCutId] = useState(draft.spec.dieCutId ?? "");
   const build = () => ({
-    ...(dieCutId ? { dieCutId } : {}),
     bomDetail: bom.filter((b) => b.manual).map((b) => ({ sonCode: b.sonCode, manualQpa: numOrNull(b.manualQpa) })).filter((b) => b.manualQpa != null),
     processDetail: buildProcess(proc),
-    ...buildPrinting(printing),
   });
-  return { bom, setBom, proc, setProc, resetProc: (steps: { seq: number }[]) => setProc((p) => procFrom(steps, p)), printing, setPrinting, dieCutId, setDieCutId, build };
+  return { bom, setBom, proc, setProc, resetProc: (steps: { seq: number }[]) => setProc((p) => procFrom(steps, p)), build };
 }
 
 type EditorProps = { s: ReturnType<typeof useCardStructures>; field: (p: string) => string | undefined; disabled: boolean };
@@ -1029,7 +999,6 @@ function ProcessEditor({ steps, s, field, disabled }: EditorProps & { steps: { s
         />
         {steps.length > 0 && <p className="max-w-prose text-xs text-muted">{MACHINE_NOTE}</p>}
       </fieldset>
-      <PrintingMachineFields value={s.printing} onChange={s.setPrinting} field={field} disabled={disabled} />
     </div>
   );
 }

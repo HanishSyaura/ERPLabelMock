@@ -202,7 +202,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             rows: (c?.qpa ?? []).map((l) => ({ materialCode: l.materialCode, description: l.materialDescription, qpa: l.qpa == null ? "" : `${l.qpa} ${l.uom}`, width: mm(l.widthMm), length: mm(l.lengthMm), height: mm(l.heightMm) })),
           },
           die: fields([
-            ["Die Cut Code", c?.die?.code ?? ""],
+            ["Die Cut Code", c?.die?.code ?? s.dieRef ?? ""],
             ["Sample Count", qty(s.sampleCount)],
             ["Feed Length", mm(c?.dieSpec.feedLengthMm, 3)],
             ["Feed UPS", qty(c?.dieSpec.feedUps, " UPS")],
