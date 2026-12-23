@@ -90,12 +90,12 @@ export function qpaLines(lines: QpaLineInput[], die: DieInput, spec: { labelsPer
       if (spec.labelsPerRoll) {
         calculated = 1 / spec.labelsPerRoll;
         formula = `1 core ÷ ${fmt(spec.labelsPerRoll)} labels per roll = ${fmt(calculated)} per label`;
-      } else formula = "Core: needs labels per roll on the Master Card";
+      } else formula = "Core: needs the pcs per roll in Part details";
     } else if (l.kind === "PACKAGING") {
       if (spec.labelsPerRoll && spec.rollsPerCarton) {
         calculated = 1 / (spec.labelsPerRoll * spec.rollsPerCarton);
         formula = `1 carton ÷ (${fmt(spec.labelsPerRoll)} labels per roll × ${fmt(spec.rollsPerCarton)} rolls per carton) = ${fmt(calculated)} per label`;
-      } else formula = "Packaging: needs labels per roll and rolls per carton on the Master Card";
+      } else formula = "Packaging: needs the pcs per roll and rolls per pack in Part details";
     } else if (uom === "M2") {
       if (width && die.feedLengthMm && die.actualUps) {
         calculated = (width * die.feedLengthMm) / die.actualUps / 1_000_000;

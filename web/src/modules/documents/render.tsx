@@ -297,7 +297,7 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
   );
 }
 
-/** Revision strip (20 numbers, the printed revision marked), who prepared / approved it and the NMI No. */
+/** Revision strip (20 numbers, the printed revision marked), and who prepared / approved it. */
 function Revision({ block, cell }: { block: Extract<Block, { kind: "revision" }>; cell: string }) {
   const from = Math.floor(((block.revisionNo ?? 1) - 1) / 20) * 20 + 1;
   return (
@@ -318,10 +318,9 @@ function Revision({ block, cell }: { block: Extract<Block, { kind: "revision" }>
             [
               ["PREPARED BY", block.preparedBy],
               ["APPROVED BY", block.approvedBy],
-              ["NMI No", block.nmiNo],
             ] as const
           ).map(([label, value]) => (
-            <td key={label} colSpan={8} className={cn("h-[14mm] border align-top break-words", cell)}>
+            <td key={label} colSpan={12} className={cn("h-[14mm] border align-top break-words", cell)}>
               <span className="doc-muted block">{label}</span>
               <span className="font-medium">{value}</span>
             </td>

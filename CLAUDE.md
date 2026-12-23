@@ -69,7 +69,7 @@ Run typecheck, test and build before declaring work done.
   (chosen, or `?parent=`); no Part Code, no Master Card (2026-12-23, user request). The Part Code window
   (`PartCodeDialog`) also updates the artwork of an existing Part Code, chosen first with
   separate filters; only the file and a change note are entered there.
-  **NMI No. (2026-12-22, user request)** is shown (the draft form has the entries of New Master Card in the same places, `HeaderEntries` … in `card-fields.tsx`, 2026-12-23: NMI No., Mate, Detail and Special Instruction are not entered, only shown there while an older card has one; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`) and printed on the Master Card only; it stays hidden in
+  **NMI No. (2026-12-22, user request)** is shown (the draft form has the entries of New Master Card in the same places, `HeaderEntries` … in `card-fields.tsx`, 2026-12-23: NMI No., Mate, Detail and Special Instruction are not entered, only shown there while an older card has one; everything the Part Code has (customer, description, materials, colours, measurement) is locked there and follows it; only what it lacks is entered; End User is optional; Form is a choice, `options` in `SPEC_GROUPS`) and never printed (2026-12-23, user request); it stays hidden in
   Part Master, lists and search.
   The draft form keeps the header on top with tabs under it (AFRF-CS, Material Spec - Engineering,
   Process Detail - Engineering, Review & release – `SECTIONS`), entries in the same places as the customer's
@@ -149,7 +149,7 @@ Run typecheck, test and build before declaring work done.
   (tables split by row with repeated headings); print and PDF (html-to-image +
   jsPDF, loaded on demand) use the same pages. Paper colours are the fixed
   `.doc-paper` tokens (always light). The **Master Card** prints only the customer's sheet (2026-12-22, user
-  request: Art No … Packing, revision strip, prepared / approved by, NMI No); its built-in layout has no
+  request: Art No … Packing, revision strip, prepared / approved by; no NMI No since 2026-12-23, user request); its built-in layout has no
   letterhead or footer (`bare`), artwork is an optional section, and Machine / Setup / Speed list the
   machines of the step's category (`stepMachines()`), never a chosen machine. Shipping labels keep their own label templates.
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
