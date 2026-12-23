@@ -242,6 +242,8 @@ Run typecheck, test and build before declaring work done.
   or moved by a person keeps its machine. Auto schedule takes
   setup time and speed only from Master Data › Machine. The card also states a default machine, setup time,
   and speed (2026-12-22, user request): shown on the card, not used by auto schedule.
+  The draft form also edits what New Master Card enters elsewhere (`part-details.tsx`, 2026-12-23): UOM, category, group, pcs per roll and rolls per
+  pack are saved in Part Master, BOM qty on the Part Code (new Component Code revision, the draft takes it), all with Save draft.
   Default machines are several per process since 2026-12-23 (`defaultMachineIds`, checkboxes of the category's machine codes; one `defaultMachineId`
   on older cards, read with `defaultMachines()`). The Die Cut Code is typed (`spec.dieRef`, not checked; Feed Length and UPS are entered);
   older cards keep `dieCutId` until another code is typed. One die on two Job Orders is known by its code (`dieKey()`).

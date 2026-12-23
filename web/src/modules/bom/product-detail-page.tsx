@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useBlocker, useParams, useSearchParams } from "react-router";
@@ -26,6 +27,8 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { rev, useBom } from "./api";
+import { usePart } from "@/modules/master-data/api";
+import { packingErrors, PartClassAndPacking, PartUom, partValues, type PartValues } from "./part-details";
 import { cardColour, cardMaterial, detailValues } from "./artwork-details";
 import { useRoutines } from "@/modules/planning/api";
 import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
@@ -306,7 +309,7 @@ const SECTIONS: { id: SectionId; label: string; hint: string; groups: string[] }
 function sectionOfPath(path: string): SectionId | null {
   if (path === "routineId" || path.startsWith("spec.processDetail") || path.startsWith("spec.print")) return "process";
   if (path === "changeNote") return "release";
-  if (path.startsWith("spec.bomDetail")) return "material";
+  if (path.startsWith("spec.bomDetail") || ["uom", "categoryId", "groupId", "pcsPerRoll", "packQty", "quantity"].includes(path)) return "material";
   const key = path.replace(/^spec\./, "").split(".")[0];
   const group = SPEC_GROUPS.find((g) => g.fields.some((x) => x.key === key))?.title;
   return group ? (SECTIONS.find((x) => x.groups.includes(group))?.id ?? null) : null;
@@ -338,6 +341,7 @@ function DraftEditor({
 }) {
   const { can } = useAuth();
   const toast = useToast();
+  const qc = useQueryClient();
   const routines = useRoutines();
   const [values, setValues] = useState<Record<string, string>>(() =>
     toInput(draft.die ? { ...draft.spec, dieRef: draft.die.code } : draft.spec),
@@ -410,7 +414,22 @@ function DraftEditor({
   const [nmiNo, setNmiNo] = useState(p.part.nmiNo ?? "");
   const [savedNmi, setSavedNmi] = useState(nmiNo);
   const nmiChanged = nmiNo.trim() !== savedNmi;
-  const dirty = manage && (saved !== snapshot || nmiChanged);
+  // Part details belong to Part Master, the BOM quantity to the Part Code: both are saved there with the draft.
+  const partDetail = usePart(p.part.id).data;
+  const [partEdit, setPartEdit] = useState<Partial<PartValues>>({});
+  const partNow = partValues(partDetail ?? { uom: p.uom, categoryId: null, groupId: null, pcsPerRoll: p.part.pcsPerRoll, packQty: p.part.packQty });
+  const part = { ...partNow, ...partEdit };
+  const partChange = Object.fromEntries((Object.keys(partNow) as (keyof PartValues)[]).filter((k) => part[k] !== partNow[k]).map((k) => [k, part[k] || null]));
+  const partErrors = packingErrors(part);
+  /** Component Code revision as this form left it: a changed quantity makes a new one before the page is read again. */
+  const savedRevNo = useRef(0);
+  const componentRevNo = () => Math.max(savedRevNo.current, p.fatherCode.currentComponentRevNo);
+  const [bomQty, setBomQty] = useState<Record<string, string>>({});
+  const upToDate = draft.artwork.current && (!draft.component || draft.component.current);
+  const canEditQty = manage && upToDate && can("bom.son.edit");
+  const qtyChange = draft.qpa.filter((l) => bomQty[l.sonCode] !== undefined && numOrNull(bomQty[l.sonCode]!) !== (l.bomQty == null ? null : Number(l.bomQty)));
+  const qtyError = (sonCode: string) => (bomQty[sonCode]?.trim() && !(Number(bomQty[sonCode]) > 0) ? "Enter a number above 0" : undefined);
+  const dirty = manage && (saved !== snapshot || nmiChanged || Object.keys(partChange).length > 0 || qtyChange.length > 0);
   /** Set before leaving on purpose (released / discarded), so nothing asks. */
   const leaving = useRef(false);
   const blocker = useBlocker(
@@ -429,12 +448,31 @@ function DraftEditor({
       await api.patch(`/materials/${p.part.id}`, { nmiNo: nmiNo.trim() || null });
       setSavedNmi(nmiNo.trim());
     }
-    return api.patch(`/products/${p.id}/cards/${draft.id}`, { ...payload, ...extra });
+    if (Object.keys(partChange).length) {
+      await api.patch(`/materials/${p.part.id}`, partChange);
+      await qc.invalidateQueries({ queryKey: ["materials", "detail", p.part.id] });
+      setPartEdit({});
+    }
+    let revNo = componentRevNo();
+    for (const l of qtyChange) {
+      const line = partCode?.components.find((c) => c.sonCode === l.sonCode);
+      if (!line) throw new Error(`${l.sonCode} is no longer on the Part Code. Reload the page.`);
+      const r = await api.patch<{ revisionNo: number }>(`/boms/${p.fatherCode.id}/son-codes/${line.sonCodeId}`, { quantity: numOrNull(bomQty[l.sonCode]!), changeNote: "Changed on the Master Card", expectedComponentRevNo: revNo });
+      revNo = r.revisionNo;
+    }
+    savedRevNo.current = revNo;
+    const done = await api.patch(`/products/${p.id}/cards/${draft.id}`, { ...payload, ...(qtyChange.length ? { refreshRevisions: true } : {}), ...extra });
+    setBomQty({});
+    return done;
   });
   const release = useProductMutation(() => api.post<{ revisionNo: number; superseded: number | null }>(`/products/${p.id}/cards/${draft.id}/release`));
   const discard = useProductMutation(() => api.delete(`/products/${p.id}/cards/${draft.id}`));
   // Promises, not mutate() callbacks: those are dropped when a refetch remounts or removes this form.
   const saveDraft = async (message: string, extra: DraftExtra = {}) => {
+    if (Object.keys(partErrors).length || qtyChange.some((l) => qtyError(l.sonCode))) {
+      setSection("material");
+      return false;
+    }
     try {
       await save.mutateAsync(extra);
       setError(null);
@@ -447,13 +485,12 @@ function DraftEditor({
     }
   };
   /** A material picked on the card becomes a Component Code of the Part Code, and the draft takes that list. */
-  const upToDate = draft.artwork.current && (!draft.component || draft.component.current);
   const [adding, setAdding] = useState(false);
   const addMaterial = async (materialId: string, manualQpa: number | null) => {
     if (dirty && !(await saveDraft("Draft saved."))) return;
     setAdding(true);
     try {
-      const { sonCodes } = await api.post<{ sonCodes: string[] }>(`/boms/${p.fatherCode.id}/son-codes`, { lines: [{ materialId }], changeNote: "Added on the Master Card", expectedComponentRevNo: p.fatherCode.currentComponentRevNo });
+      const { sonCodes } = await api.post<{ sonCodes: string[] }>(`/boms/${p.fatherCode.id}/son-codes`, { lines: [{ materialId }], changeNote: "Added on the Master Card", expectedComponentRevNo: componentRevNo() });
       const spec = payload.spec;
       await saveDraft(`${sonCodes[0]} added.`, { refreshRevisions: true, ...(manualQpa ? { spec: { ...spec, bomDetail: [...spec.bomDetail, { sonCode: sonCodes[0]!, manualQpa }] } } : {}) });
     } catch (e) {
@@ -559,7 +596,15 @@ function DraftEditor({
           )}
           {section === "material" && (
             <>
-              <BomDetailEditor draft={draft} s={structs} field={field} disabled={!manage} onAdd={manage && can("bom.son.add") ? addMaterial : undefined} upToDate={upToDate} busy={adding || save.isPending} />
+              <fieldset className="min-w-0">
+                <legend className="mb-2 text-[0.9375rem] font-semibold">Part details</legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <PartUom value={part} onChange={(v) => setPartEdit((x) => ({ ...x, ...v }))} disabled={!manage || !can("bom.material.manage")} error={field} />
+                  <PartClassAndPacking value={part} onChange={(v) => setPartEdit((x) => ({ ...x, ...v }))} disabled={!manage || !partDetail || !can("bom.material.manage")} error={(k) => partErrors[k] ?? field(k)} />
+                </div>
+                <p className="mt-2 text-xs text-muted">Kept in Part Master: a change counts there as soon as the draft is saved.</p>
+              </fieldset>
+              <BomDetailEditor bomQty={{ values: bomQty, set: (code, v) => setBomQty((x) => ({ ...x, [code]: v })), error: qtyError, disabled: !canEditQty }} draft={draft} s={structs} field={field} disabled={!manage} onAdd={manage && can("bom.son.add") ? addMaterial : undefined} upToDate={upToDate} busy={adding || save.isPending} />
               <fieldset className="min-w-0">
                 <legend className="mb-2 text-[0.9375rem] font-semibold">Die Cut Spec</legend>
                 <div className="space-y-3">
@@ -807,7 +852,7 @@ function DieSpecView({ card }: { card: CardView }) {
 
 type ManualCell = (l: QpaLine) => ReactNode;
 /** BOM Detail with the columns of the card; `manual` draws the last column of the draft form. */
-function QpaTable({ lines, manual }: { lines: QpaLine[]; manual?: ManualCell }) {
+function QpaTable({ lines, manual, quantity }: { lines: QpaLine[]; manual?: ManualCell; quantity?: ManualCell }) {
   return (
     <div className="relative overflow-x-auto">
       <table className="w-full min-w-[56rem] text-left text-sm">
@@ -815,6 +860,7 @@ function QpaTable({ lines, manual }: { lines: QpaLine[]; manual?: ManualCell }) 
           <tr>
             <Th>Component Code</Th>
             <Th>Description</Th>
+            <Th right>BOM qty</Th>
             <Th right>QPA</Th>
             <Th>UOM</Th>
             <Th right>Width (mm)</Th>
@@ -826,7 +872,7 @@ function QpaTable({ lines, manual }: { lines: QpaLine[]; manual?: ManualCell }) 
         <tbody className="divide-y divide-line">
           {lines.length === 0 && (
             <tr>
-              <td colSpan={8} className="px-2 py-4 text-muted">
+              <td colSpan={9} className="px-2 py-4 text-muted">
                 No materials yet.
               </td>
             </tr>
@@ -846,6 +892,7 @@ function QpaTable({ lines, manual }: { lines: QpaLine[]; manual?: ManualCell }) 
                   </p>
                 </details>
               </td>
+              <td className="px-2 py-2 text-right tabular-nums">{quantity ? quantity(l) : (l.bomQty ?? "—")}</td>
               <td className="px-2 py-2 text-right font-medium tabular-nums">{l.source === "MISSING" ? <Badge tone="danger">Missing</Badge> : fmtQpa(l.qpa)}</td>
               <td className="px-2 py-2">{l.uom}</td>
               <Num v={l.widthMm} />
@@ -916,7 +963,7 @@ function useCardStructures(draft: CardView, routineSteps: { seq: number }[]) {
 
 type EditorProps = { s: ReturnType<typeof useCardStructures>; field: (p: string) => string | undefined; disabled: boolean };
 
-function BomDetailEditor({ draft, s, field, disabled, onAdd, upToDate, busy }: EditorProps & { draft: CardView; onAdd?: (materialId: string, manualQpa: number | null) => Promise<void>; upToDate: boolean; busy: boolean }) {
+function BomDetailEditor({ bomQty, draft, s, field, disabled, onAdd, upToDate, busy }: EditorProps & { bomQty: { values: Record<string, string>; set: (sonCode: string, v: string) => void; error: (sonCode: string) => string | undefined; disabled: boolean }; draft: CardView; onAdd?: (materialId: string, manualQpa: number | null) => Promise<void>; upToDate: boolean; busy: boolean }) {
   const [material, setMaterial] = useState<PickedMaterial | null>(null);
   const [manual, setManual] = useState(false);
   const [qpa, setQpa] = useState("");
@@ -945,6 +992,12 @@ function BomDetailEditor({ draft, s, field, disabled, onAdd, upToDate, busy }: E
       )}
       <QpaTable
         lines={draft.qpa}
+        quantity={(l) => (
+          <div className="w-28">
+            <Input aria-label={`BOM quantity of ${l.sonCode} in ${l.uom}`} aria-invalid={!!bomQty.error(l.sonCode)} type="number" min={0} step="any" inputMode="decimal" className="text-right" value={bomQty.values[l.sonCode] ?? (l.bomQty == null ? "" : String(Number(l.bomQty)))} disabled={bomQty.disabled} onChange={(e) => bomQty.set(l.sonCode, e.target.value)} />
+            {bomQty.error(l.sonCode) && <p className="mt-1 text-xs text-danger">{bomQty.error(l.sonCode)}</p>}
+          </div>
+        )}
         manual={(l) => {
           const r = rows.get(l.sonCode);
           if (!r) return null;
@@ -962,7 +1015,7 @@ function BomDetailEditor({ draft, s, field, disabled, onAdd, upToDate, busy }: E
           );
         }}
       />
-      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes, pcs per roll and rolls per pack come from Part Master. Remove a material on the Part Code page.</p>
+      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes come from Part Master. A changed BOM qty makes a new Component Code revision of the Part Code. Remove a material on the Part Code page.</p>
     </fieldset>
   );
 }
