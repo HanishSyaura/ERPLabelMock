@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, setCsrfToken, setUnauthenticatedHandler } from "@/lib/api";
 import { AuthContext, type AuthValue, type SessionInfo } from "./auth-context";
 
@@ -25,6 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const session = me.data ?? null;
+  const [signedOut, setSignedOut] = useState(false);
   useEffect(() => setCsrfToken(session?.csrfToken ?? null), [session?.csrfToken]);
   useEffect(() => setUnauthenticatedHandler(() => qc.setQueryData(ME_KEY, null)), [qc]);
 
@@ -50,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const s = await api.post<SessionInfo>("/auth/login", { username, password });
       setCsrfToken(s.csrfToken);
+      setSignedOut(false);
       dropOtherQueries();
       qc.setQueryData(ME_KEY, s);
       return s;
@@ -61,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.post("/auth/logout");
     } finally {
       setCsrfToken(null);
+      setSignedOut(true);
       qc.setQueryData(ME_KEY, null);
       dropOtherQueries();
     }
@@ -72,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     can,
     canAny,
     signIn,
+    signedOut,
     signOut,
     refresh: () => qc.invalidateQueries({ queryKey: ME_KEY }),
   };

@@ -18,6 +18,8 @@ export interface AuthValue {
   can: (key: string) => boolean;
   canAny: (...keys: string[]) => boolean;
   signIn: (username: string, password: string) => Promise<SessionInfo>;
+  /** Left with Sign out (not an expired session): the next sign-in starts fresh, not on the page that was open. */
+  signedOut: boolean;
   signOut: () => Promise<void>;
   refresh: () => Promise<unknown>;
 }

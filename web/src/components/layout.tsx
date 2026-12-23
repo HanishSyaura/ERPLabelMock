@@ -40,8 +40,6 @@ function useTheme() {
 
 function UserMenu({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const { session, signOut } = useAuth();
-  // A fresh page load forgets the page on screen: the next sign-in, maybe by somebody else, starts on the Modules page.
-  const leave = () => signOut().finally(() => window.location.replace("/login"));
   const [open, setOpen] = useState(false);
   if (!session) return null;
   const initials = session.user.fullName
@@ -78,7 +76,7 @@ function UserMenu({ theme }: { theme: ReturnType<typeof useTheme> }) {
             <button role="menuitem" onClick={theme.toggle} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm hover:bg-base-200 sm:hidden">
               {theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />} {theme.isDark ? "Light mode" : "Dark mode"}
             </button>
-            <button role="menuitem" onClick={() => void leave()} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm text-error hover:bg-danger-soft">
+            <button role="menuitem" onClick={() => void signOut()} className="flex w-full items-center gap-2 rounded-field px-3 py-2 text-sm text-error hover:bg-danger-soft">
               <LogOut className="size-4" /> Sign out
             </button>
           </div>

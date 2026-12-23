@@ -219,10 +219,10 @@ function DailyJobInformationRedirect() {
 }
 
 function RequireAuth() {
-  const { session, loading } = useAuth();
+  const { session, loading, signedOut } = useAuth();
   const location = useLocation();
   if (loading) return <LoadingState label="Checking your session…" />;
-  if (!session) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (!session) return <Navigate to="/login" replace state={signedOut ? null : { from: location.pathname + location.search }} />;
   // Forced change: full-screen page, nothing else reachable until done.
   if (session.user.mustChangePassword) return <ChangePasswordPage />;
   return <Outlet />;
