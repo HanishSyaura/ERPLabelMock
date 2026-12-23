@@ -150,7 +150,7 @@ export function DashboardPage() {
       {/* Title + filters */}
       <section className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl leading-tight font-bold tracking-tight sm:text-[1.75rem]">Production Whiteboard</h1>
+          <h1 className="font-display text-2xl leading-tight font-semibold tracking-[-0.03em] sm:text-[1.875rem]">Production Whiteboard</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted">
             {d ? <>Updated {formatDateTime(d.generatedAt)}, refreshes every minute</> : "Loading live figures…"}
             <button onClick={() => void dash.refetch()} className="inline-flex items-center gap-1 text-primary hover:underline" disabled={dash.isFetching}>

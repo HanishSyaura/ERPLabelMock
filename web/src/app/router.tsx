@@ -2,10 +2,11 @@ import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, useLocation, type RouteObject } from "react-router";
 import { LoadingState } from "@/components/common";
 import { AppShell } from "@/components/layout";
-import { NAV_MODULES } from "@/config/navigation";
+import { MODULES_PATH, NAV_MODULES } from "@/config/navigation";
 import { ChangePasswordPage, LoginPage } from "@/pages/auth-pages";
 import { ForbiddenPage, NotBuiltPage, NotFoundPage } from "@/pages/general-pages";
 import { DashboardPage } from "@/pages/dashboard";
+import { ModulesPage } from "@/pages/modules-page";
 import { useAuth } from "@/stores/auth";
 
 /** Code-split page: each module's pages load when first opened. */
@@ -302,6 +303,7 @@ export const router = createBrowserRouter([
         element: <AppShell />,
         children: [
           { index: true, element: <DashboardPage /> },
+          { path: MODULES_PATH, element: <ModulesPage /> },
           { path: "/account/password", element: <ChangePasswordPage /> },
           // User journeys: a guide over the real pages, open to every signed-in user.
           { path: "/flows", element: <FlowsPage /> },

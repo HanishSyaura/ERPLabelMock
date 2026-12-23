@@ -57,6 +57,7 @@ export function RolesPage() {
         }
       />
       <DataTable
+        tools
         columns={columns}
         rows={roles.data}
         rowKey={(r) => r.id}

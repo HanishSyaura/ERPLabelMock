@@ -86,6 +86,7 @@ export function DefectMasterPage() {
         }
       />
       <DataTable
+        tools
         columns={columns}
         rows={list.data}
         rowKey={(d) => d.id}
@@ -211,6 +212,7 @@ export function InspectionTemplatePage() {
         }
       />
       <DataTable
+        tools
         columns={columns}
         rows={list.data}
         rowKey={(t) => t.id}

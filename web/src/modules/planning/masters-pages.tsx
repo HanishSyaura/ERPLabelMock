@@ -63,7 +63,7 @@ export function ProcessPage() {
         crumbs={[{ label: "Master Data" }, { label: "Process" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New process</Button>}
       />
-      <DataTable columns={columns} rows={list.data} rowKey={(p) => p.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<Empty text="No processes yet. Add the label printing processes your factory uses." />} />
+      <DataTable tools columns={columns} rows={list.data} rowKey={(p) => p.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<Empty text="No processes yet. Add the label printing processes your factory uses." />} />
       {editing && <ProcessDialog process={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );
@@ -205,7 +205,7 @@ export function MachineCategoryPage() {
         crumbs={[{ label: "Master Data" }, { label: "Machine Category" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New category</Button>}
       />
-      <DataTable columns={columns} rows={list.data} rowKey={(c) => c.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<Empty text="No machine categories yet." />} />
+      <DataTable tools columns={columns} rows={list.data} rowKey={(c) => c.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<Empty text="No machine categories yet." />} />
       {editing && <CategoryDialog category={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {operators && <OperatorsDialog category={operators} editable={manage} onClose={() => setOperators(null)} />}
     </>
@@ -553,6 +553,7 @@ function DeviceList() {
   ];
   return (
     <DataTable
+      tools
       columns={columns}
       rows={devices.data}
       rowKey={(d) => d.id}

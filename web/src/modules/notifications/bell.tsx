@@ -15,35 +15,31 @@ const readSeen = (key: string): string[] => {
   }
 };
 
-/** Bell in the header: how many things wait, red while some have not been seen in this browser. */
+/** Bell in the header: how many things wait, red while some are unread (kept in this browser). */
 export function NotificationBell() {
   const { session } = useAuth();
   const store = `mes.seenNotifications.${session?.user.username ?? ""}`;
   const [seen, setSeen] = useState(() => readSeen(store));
-  /** What had been seen when the pane was opened; null = closed. */
-  const [openedWith, setOpenedWith] = useState<string[] | null>(null);
+  const [open, setOpen] = useState(false);
   const list = useNotifications().data ?? [];
   const keys = list.map((n) => n.key);
   const rows = groupByType(list).length;
   const fresh = keys.filter((k) => !seen.includes(k)).length;
 
-  const markSeen = () => {
-    if (!keys.length) return;
-    setSeen(keys);
+  const markRead = (read: string[]) => {
+    // Only what still waits is remembered.
+    const next = keys.filter((k) => seen.includes(k) || read.includes(k));
+    setSeen(next);
     try {
-      localStorage.setItem(store, JSON.stringify(keys));
+      localStorage.setItem(store, JSON.stringify(next));
     } catch {
       /* storage unavailable: remembered until the page is reloaded */
     }
   };
-  const close = () => {
-    markSeen();
-    setOpenedWith(null);
-  };
 
   return (
     <>
-      <button onClick={() => setOpenedWith(seen)} className="relative rounded-md p-2 hover:bg-neutral-soft" aria-haspopup="dialog" aria-label={`Notifications: ${rows} open, ${fresh} new`}>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="relative rounded-full p-2 hover:bg-neutral-soft" aria-haspopup="dialog" aria-label={`Notifications: ${rows} open, ${fresh} unread`}>
         <Bell className="size-5" />
         {keys.length > 0 && (
           <span className={cn("absolute -top-0.5 -right-0.5 min-w-5 rounded-full border-[1.5px] border-edge px-1 text-center text-[11px] leading-4 font-bold tabular-nums", fresh ? "bg-danger-fill text-on-fill" : "bg-surface text-text")}>
@@ -51,9 +47,9 @@ export function NotificationBell() {
           </span>
         )}
       </button>
-      {openedWith && (
+      {open && (
         <Suspense fallback={null}>
-          <NotificationPane isNew={(k) => openedWith.length > 0 && !openedWith.includes(k)} onClose={close} />
+          <NotificationPane isNew={(k) => !seen.includes(k)} onRead={markRead} onClose={() => setOpen(false)} />
         </Suspense>
       )}
     </>

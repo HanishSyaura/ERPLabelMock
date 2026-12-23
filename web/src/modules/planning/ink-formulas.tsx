@@ -62,7 +62,7 @@ export function Formulas({ manage, adding, onClose }: { manage: boolean; adding:
   ];
   return (
     <>
-      <DataTable columns={columns} rows={list.data} rowKey={(f) => f.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<p className="px-4 py-12 text-center text-sm text-muted">No ink formulas yet. A formula fills in the components when you mix a batch.</p>} />
+      <DataTable tools columns={columns} rows={list.data} rowKey={(f) => f.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<p className="px-4 py-12 text-center text-sm text-muted">No ink formulas yet. A formula fills in the components when you mix a batch.</p>} />
       {(adding || editing) && (
         <FormulaDialog
           formula={editing}

@@ -21,7 +21,7 @@ type Size = "sm" | "md" | "lg" | "xl";
 /* daisyUI buttons (btn). */
 const variants: Record<Variant, string> = {
   primary: "btn-primary",
-  secondary: "border-edge bg-base-100 hover:bg-base-200",
+  secondary: "border-edge bg-base-100 shadow-xs hover:bg-base-200",
   ghost: "btn-ghost",
   danger: "btn-error",
 };
@@ -157,10 +157,10 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
 
 export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("card card-border min-w-0 border-edge bg-base-100 shadow-sm", className)}>
+    <section className={cn("card card-border min-w-0 border-edge bg-base-100 shadow-xs", className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-3 edge-b px-4 py-3">
-          <h2 className="text-[0.9375rem] font-semibold">{title}</h2>
+          <h2 className="font-display text-base font-semibold tracking-tight">{title}</h2>
           {actions}
         </header>
       )}
@@ -209,14 +209,14 @@ export function Dialog({
   }, [open, inline]);
   if (inline)
     return open ? (
-      <section className="card card-border min-w-0 border-edge bg-base-100 shadow-sm">
+      <section className="card card-border min-w-0 border-edge bg-base-100 shadow-xs">
         <header className="edge-b px-5 py-4">
-          <h2 className="text-lg leading-snug font-bold">{title}</h2>
+          <h2 className="font-display text-lg leading-snug font-semibold tracking-tight">{title}</h2>
           {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
         </header>
         <InlineDialog.Provider value={false}>
           <div className="px-5 py-4">{children}</div>
-          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3 max-sm:[&>*]:flex-1">{footer}</footer>}
+          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line bg-base-200/60 px-5 py-3 max-sm:[&>*]:flex-1">{footer}</footer>}
         </InlineDialog.Provider>
       </section>
     ) : null;
@@ -241,7 +241,7 @@ export function Dialog({
         >
           <header className="flex items-start justify-between gap-4 edge-b px-5 py-4">
             <div className="min-w-0">
-              <h2 className="text-lg leading-snug font-bold">{title}</h2>
+              <h2 className="font-display text-lg leading-snug font-semibold tracking-tight">{title}</h2>
               {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
             </div>
             <button onClick={onClose} className="btn btn-sm btn-circle btn-ghost -m-1 text-muted sm:m-0" aria-label="Close">
@@ -249,7 +249,7 @@ export function Dialog({
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:[&>*]:flex-1">{footer}</footer>}
+          {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line bg-base-200/60 px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:[&>*]:flex-1">{footer}</footer>}
         </div>
       )}
     </dialog>

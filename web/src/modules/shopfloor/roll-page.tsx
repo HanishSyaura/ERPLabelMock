@@ -114,6 +114,7 @@ export function RollPage() {
         total={list.data?.meta.total}
         onPage={(n) => set({ page: String(n) })}
         onRowClick={(r) => show(r.id)}
+        selectable={false}
         toolbar={
           <>
             <SearchInput value={get("q")} onChange={(v) => set({ q: v })} placeholder="Roll, Job Order, location" />

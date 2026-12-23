@@ -122,16 +122,14 @@ function ReferenceMasterPage<T extends { id: string; code: string; status: Recor
         onRetry={() => void rows.refetch()}
         onRowClick={manage ? setEditing : undefined}
         toolbar={
-          <div className="flex flex-wrap gap-2">
-            <div className="min-w-0 flex-1 sm:max-w-xs">
-              <SearchInput value={q} onChange={setQ} placeholder={`Search ${config.noun}s…`} />
-            </div>
+          <>
+            <SearchInput value={q} onChange={setQ} placeholder={`Search ${config.noun}s…`} />
             <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as RecordStatus | "")} className="w-36">
               <option value="">All statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="INACTIVE">Inactive</option>
             </Select>
-          </div>
+          </>
         }
         empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status ? "Nothing matches the filter." : config.empty}</p>}
       />

@@ -202,6 +202,25 @@ Run typecheck, test and build before declaring work done.
   `formatQty()` (not in inputs or printed labels). The Master Card page is
   read-only; `?mc=edit&step=` opens the draft form (moving on saves, leaving
   unsaved asks).
+- **Look (2026-12-23, user request; taken from the look of the Evolve "Zora" MES, no code or
+  features copied):** Inter + Geist (`font-display`, headings), neutral greys, floating gradient sidebar,
+  rounded page panel, pill tabs / search, dotted status badges, grid-lined tables. Each area has one
+  colour: `AppShell` sets `html[data-module]`, `index.css` gives `--brand*` for the sidebar, main
+  buttons, active choices (`bg-action`) and focus only. A status never uses it: `primary`, `success`,
+  `warning`, `info`, `error` mean the same on every page. Handheld and sign-in have no area (blue).
+  Printed labels keep DM Sans.
+- **Modules page (2026-12-23, user request):** `/modules` (grid button in the header) offers the areas in `AREAS`
+  (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
+  (System), and Purchase, Sales, WMS shown as "Coming soon" only – don't build them. The sidebar lists the menu
+  of the area on screen. `/` stays the Production Whiteboard, in the MES colour like every page with the MES menu. New menu module = add its id to an area.
+- **Zora UI concepts (2026-12-23, user request):** header: `ModuleSwitcher` ("Go to"), date and time, notifications as a
+  dropdown (All / Unread, Mark all read; a row stays unread until opened), `HelpButton` (the user journeys; they are not in the sidebar, user request). Sidebar
+  (`components/sidebar.tsx`): search, order, list / compact / grid, collapse, all kept per browser; Core and Configuration
+  group their pages in `sections` of `AREAS` (a new master page = add its id there). Every list with a toolbar (or
+  `tools`) gets the grid tools in `DataTable`: `splitToolbar()` puts search left, choices with an "All" option
+  (first option value "") behind Filter, what follows the `flex-1` spacer right; Columns, Download (CSV as on screen; a
+  server-paged list gives its page), full screen, row numbers with ticks (`selectable={false}` when a table has its own),
+  column menu (sort, group, pin, hide). Pass toolbar items in a fragment, not a wrapping div. Floating panels = `PopMenu`.
 - **Machine Schedule timeline (2026-12-08):** `schedule-timeline.tsx` shows one
   day by default: real sessions left of now, the applied plan right of it, by
   machine (grouped by process) or by Job Order. Hover = details, click =

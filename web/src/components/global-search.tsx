@@ -50,8 +50,8 @@ export function GlobalSearch() {
   const go = (h: Hit) => (setOpen(false), setQ(""), navigate(h.path));
   const showing = open && q.trim().length > 0;
   return (
-    <div ref={ref} className="relative w-full max-w-xl min-w-0">
-      <label className="input h-9 w-full gap-2 px-2.5">
+    <div ref={ref} className="relative mx-auto w-full max-w-lg min-w-0">
+      <label className="input search-pill h-10 w-full gap-2 px-4">
         <Search className="size-4 shrink-0 text-muted" />
         <input
           ref={input}
@@ -74,7 +74,7 @@ export function GlobalSearch() {
         {records.isFetching ? <Spinner className="size-4" /> : <kbd className="kbd kbd-xs hidden sm:inline-flex">Ctrl K</kbd>}
       </label>
       {showing && (
-        <ul id="global-search-list" role="listbox" className="absolute top-10 left-0 z-40 max-h-[70vh] w-[min(28rem,calc(100vw-1rem))] overflow-auto rounded-box border border-line bg-base-100 p-1 shadow-lg">
+        <ul id="global-search-list" role="listbox" className="absolute top-11 left-0 z-40 max-h-[70vh] w-[min(28rem,calc(100vw-1rem))] overflow-auto rounded-box border border-line bg-base-100 p-1 shadow-lg">
           {!records.isFetching && !list.length && <li className="px-3 py-2 text-sm text-muted">{debounced.length < 2 ? "Keep typing…" : `Nothing matches “${q.trim()}”.`}</li>}
           {list.map((h, i) => (
             <li key={`${h.type}-${h.path}`} role="option" aria-selected={i === active}>

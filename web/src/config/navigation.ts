@@ -9,7 +9,17 @@ import {
   LayoutDashboard,
   PackageOpen,
   Route,
+  Cog,
+  LayoutTemplate,
+  Package,
+  Scissors,
+  ScrollText,
+  Users,
+  Settings,
   ShieldCheck,
+  ShoppingCart,
+  TrendingUp,
+  Warehouse,
   type LucideIcon,
 } from "lucide-react";
 
@@ -169,6 +179,44 @@ export const NAV_MODULES: NavModule[] = [
 
 /** Whether a page is visible to someone with these checks. */
 export const canSeePage = (page: NavPage, can: (key: string) => boolean) => (page.anyPermission ? page.anyPermission.some(can) : can(page.permission));
+
+/**
+ * What the Modules page (/modules) offers. Each area has one colour (index.css)
+ * and its own sidebar: the menu modules listed here. `comingSoon` areas are
+ * shown but can't be opened: they are not part of this system yet.
+ */
+export type AreaId = "core" | "purchase" | "sales" | "mes" | "wms" | "configuration";
+export interface Area {
+  id: AreaId;
+  label: string;
+  summary: string;
+  icon: LucideIcon;
+  modules: string[];
+  comingSoon?: boolean;
+  /** Sidebar entries made of pages instead of modules (page ids); a page in none of them gets its own entry. */
+  sections?: { id: string; label: string; icon: LucideIcon; pages: string[] }[];
+}
+export const AREAS: Area[] = [
+  { id: "core", label: "Core", summary: "Parts, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
+    { id: "parts", label: "Parts & Units", icon: Package, pages: ["part-master", "part-group-master", "part-category-master", "unit-of-measure"] },
+    { id: "tooling", label: "Tooling", icon: Scissors, pages: ["die-cut-master", "print-tool-master"] },
+    { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
+    { id: "quality", label: "QC & Reason Codes", icon: ClipboardCheck, pages: ["defect-master", "inspection-template", "reason-code", "colour-standard-master"] },
+    { id: "partners", label: "Customers & Suppliers", icon: Users, pages: ["customer-master", "end-user-master", "supplier-master"] },
+    { id: "warehouses", label: "Warehouses", icon: Warehouse, pages: ["warehouse-master"] },
+  ] },
+  { id: "purchase", label: "Purchase", summary: "", icon: ShoppingCart, modules: [], comingSoon: true },
+  { id: "sales", label: "Sales", summary: "", icon: TrendingUp, modules: [], comingSoon: true },
+  { id: "mes", label: "MES", summary: "Master Card, planning, material, shopfloor, QC and samples.", icon: Factory, modules: ["bom", "planning", "material", "shopfloor", "qc", "sample", "reports"] },
+  { id: "wms", label: "WMS", summary: "", icon: Warehouse, modules: [], comingSoon: true },
+  { id: "configuration", label: "Configuration", summary: "Users, roles, templates and audit trail.", icon: Settings, modules: ["system"], sections: [
+    { id: "users", label: "Users & Roles", icon: Users, pages: ["users", "roles"] },
+    { id: "templates", label: "Templates", icon: LayoutTemplate, pages: ["document-templates", "label-templates"] },
+    { id: "audit", label: "Audit Trail", icon: ScrollText, pages: ["audit"] },
+  ] },
+];
+export const MODULES_PATH = "/modules";
+export const areaOfModule = (moduleId: string) => AREAS.find((a) => a.modules.includes(moduleId));
 
 export const DASHBOARD = { label: "Production Whiteboard", path: "/", icon: LayoutDashboard };
 export const JOURNEYS = { label: "User Journeys", path: "/flows", icon: Route };

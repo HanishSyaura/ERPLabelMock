@@ -151,7 +151,7 @@ export function DieCutPage() {
                 </option>
               ))}
             </Select>
-            <Select value={get("status")} onChange={(e) => set({ status: e.target.value })} className="sm:w-36" aria-label="Status">
+            <Select value={get("status")} onChange={(e) => set({ status: e.target.value })} className="sm:w-48" aria-label="Status">
               <option value="">In use and retired</option>
               <option value="ACTIVE">In use</option>
               <option value="INACTIVE">Retired</option>

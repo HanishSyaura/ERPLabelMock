@@ -38,7 +38,7 @@ export function RoutineMasterPage() {
         crumbs={[{ label: "Master Data" }, { label: "Routine Master" }]}
         actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>New routine</Button>}
       />
-      <DataTable columns={columns} rows={list.data} rowKey={(r) => r.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<p className="px-4 py-12 text-center text-sm text-muted">No routines yet.</p>} />
+      <DataTable tools columns={columns} rows={list.data} rowKey={(r) => r.id} loading={list.isPending} error={list.error} onRetry={() => void list.refetch()} onRowClick={manage ? setEditing : undefined} empty={<p className="px-4 py-12 text-center text-sm text-muted">No routines yet.</p>} />
       {editing && <RoutineDialog routine={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );

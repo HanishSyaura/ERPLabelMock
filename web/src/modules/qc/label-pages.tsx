@@ -316,6 +316,7 @@ function LabelsTab() {
         columns={columns}
         rows={list.data?.data}
         rowKey={(l) => l.id}
+        selectable={false}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}

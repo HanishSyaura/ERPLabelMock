@@ -1,4 +1,4 @@
-import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronDown, Info, X, type LucideIcon } from "lucide-react";
+import { AlertOctagon, AlertTriangle, CheckCheck, CheckCircle2, ChevronDown, Info, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -13,7 +13,7 @@ import { groupByType, useHideNotification, useNotifications, type Area, type Not
 
 /**
  * Notification pane: everything that waits for somebody, worst first; the same
- * type shares one row that opens. What can
+ * type shares one row that opens. A row stays unread until it is opened or marked read. What can
  * be done at once has its button here; the rest opens the record.
  */
 
@@ -25,11 +25,14 @@ const SEV: Record<Severity, { label: string; icon: LucideIcon; cls: string }> = 
 };
 const AREAS: Record<Area, string> = { MACHINES: "Machines", SCHEDULE: "Schedule", ORDERS: "Orders", MATERIAL: "Material", QUALITY: "Quality" };
 
-export default function NotificationPane({ isNew, onClose }: { isNew: (key: string) => boolean; onClose: () => void }) {
+export default function NotificationPane({ isNew, onRead, onClose }: { isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
   const list = useNotifications();
   const [area, setArea] = useState<Area | null>(null);
   const panel = useRef<HTMLElement>(null);
-  const all = list.data ?? [];
+  const everything = list.data ?? [];
+  const unread = everything.filter((n) => isNew(n.key));
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const all = unreadOnly ? unread : everything;
   const areas = (Object.keys(AREAS) as Area[]).map((a) => [a, groupByType(all.filter((n) => n.area === a)).length] as const).filter(([, n]) => n);
   const shown = areas.some(([a]) => a === area) ? all.filter((n) => n.area === area) : all;
 
@@ -48,21 +51,31 @@ export default function NotificationPane({ isNew, onClose }: { isNew: (key: stri
 
   return (
     <div className="fixed inset-0 z-40">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <aside ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Notifications" className="absolute inset-y-0 right-0 flex w-full max-w-lg flex-col border-edge bg-surface outline-none sm:border-l-(length:--edge-w)">
-        <header className="flex h-14 shrink-0 items-center justify-between edge-b pr-2 pl-4">
-          <h2 className="text-lg font-bold">Notifications</h2>
-          <Button variant="ghost" onClick={onClose} aria-label="Close notifications" icon={<X className="size-5" />} />
+      <div className="absolute inset-0 max-sm:bg-black/50" onClick={onClose} />
+      <aside ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Notifications" className="absolute inset-0 flex flex-col overflow-hidden bg-surface outline-none sm:inset-auto sm:top-16 sm:right-4 sm:max-h-[min(42rem,calc(100vh-5rem))] sm:w-[28rem] sm:rounded-xl sm:border sm:border-line sm:shadow-xl">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-1 pr-2 pl-4">
+          <h2 className="font-display text-base font-semibold tracking-tight">Notifications</h2>
+          <span className="flex items-center">
+            <Button size="sm" variant="ghost" disabled={!unread.length} onClick={() => onRead(unread.map((n) => n.key))} icon={<CheckCheck className="size-4" />}>Mark all read</Button>
+            <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close notifications" icon={<X className="size-4" />} />
+          </span>
         </header>
+        <div className="flex shrink-0 gap-1 edge-b px-4 pb-2.5" role="group" aria-label="Read or unread">
+          {[false, true].map((u) => (
+            <button key={String(u)} type="button" aria-pressed={unreadOnly === u} onClick={() => setUnreadOnly(u)} className={cn("rounded-full px-3 py-1 text-xs font-medium", unreadOnly === u ? "bg-neutral text-neutral-content" : "bg-neutral-soft text-muted hover:text-base-content")}>
+              {u ? <>Unread <span className="tabular-nums opacity-70">{unread.length}</span></> : "All"}
+            </button>
+          ))}
+        </div>
         {areas.length > 1 && (
-          <div className="flex shrink-0 flex-wrap gap-2 border-b border-line px-4 py-3" role="group" aria-label="Show">
+          <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-line px-4 py-2.5" role="group" aria-label="Show">
             {[[null, groupByType(all).length] as const, ...areas].map(([a, n]) => (
               <button
                 key={a ?? "all"}
                 type="button"
                 aria-pressed={area === a}
                 onClick={() => setArea(a)}
-                className={cn("min-h-9 rounded-md border-[1.5px] px-2.5 text-sm font-medium", area === a ? "border-edge bg-action text-on-fill" : "border-line hover:bg-neutral-soft")}
+                className={cn("min-h-8 rounded-full border px-3 text-xs font-medium", area === a ? "border-transparent bg-action text-on-fill" : "border-line hover:bg-neutral-soft")}
               >
                 {a ? AREAS[a] : "All"} {n}
               </button>
@@ -76,12 +89,12 @@ export default function NotificationPane({ isNew, onClose }: { isNew: (key: stri
             <ErrorState error={list.error} onRetry={() => void list.refetch()} />
           ) : !all.length ? (
             <p className="flex items-center gap-2 p-4 text-sm">
-              <CheckCircle2 className="size-5 shrink-0 text-success" /> Nothing needs action now.
+              <CheckCircle2 className="size-5 shrink-0 text-success" /> {unreadOnly ? "Nothing unread." : "Nothing needs action now."}
             </p>
           ) : (
             <ul className="divide-y divide-line">
               {groupByType(shown).map((g) =>
-                g.length === 1 ? <Item key={g[0]!.key} n={g[0]!} fresh={isNew(g[0]!.key)} onClose={onClose} /> : <Group key={g[0]!.type} items={g} isNew={isNew} onClose={onClose} />,
+                g.length === 1 ? <Item key={g[0]!.key} n={g[0]!} fresh={isNew(g[0]!.key)} onRead={onRead} onClose={onClose} /> : <Group key={g[0]!.type} items={g} isNew={isNew} onRead={onRead} onClose={onClose} />,
               )}
             </ul>
           )}
@@ -94,13 +107,13 @@ export default function NotificationPane({ isNew, onClose }: { isNew: (key: stri
 
 const NewTag = ({ count }: { count?: number }) => <span className="ml-2 rounded-sm border-[1.5px] border-edge bg-action px-1.5 text-xs font-semibold text-on-fill">{count ? `${count} new` : "New"}</span>;
 
-function Group({ items, isNew, onClose }: { items: Notification[]; isNew: (key: string) => boolean; onClose: () => void }) {
+function Group({ items, isNew, onRead, onClose }: { items: Notification[]; isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
   const S = SEV[items[0]!.severity];
   const fresh = items.filter((n) => isNew(n.key)).length;
   return (
     <li>
       <details className="group">
-        <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 px-4 py-3 text-sm hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+        <summary className={cn("grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 px-4 py-3 text-sm hover:bg-surface-2 [&::-webkit-details-marker]:hidden", fresh > 0 && "bg-primary-soft")}>
           <S.icon className={cn("mt-0.5 size-5", S.cls)} aria-label={S.label} />
           <span className="min-w-0">
             <span className="block font-semibold">
@@ -113,7 +126,7 @@ function Group({ items, isNew, onClose }: { items: Notification[]; isNew: (key: 
         </summary>
         <ul className="divide-y divide-line border-t border-line bg-surface-2">
           {items.map((n) => (
-            <Item key={n.key} n={n} fresh={isNew(n.key)} inGroup onClose={onClose} />
+            <Item key={n.key} n={n} fresh={isNew(n.key)} inGroup onRead={onRead} onClose={onClose} />
           ))}
         </ul>
       </details>
@@ -121,11 +134,11 @@ function Group({ items, isNew, onClose }: { items: Notification[]; isNew: (key: 
   );
 }
 
-function Item({ n, fresh, inGroup, onClose }: { n: Notification; fresh: boolean; inGroup?: boolean; onClose: () => void }) {
+function Item({ n, fresh, inGroup, onRead, onClose }: { n: Notification; fresh: boolean; inGroup?: boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
   const S = SEV[n.severity];
   const d = n.detail;
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 px-4 py-3 text-sm">
+    <li className={cn("grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 px-4 py-3 text-sm", fresh && "bg-primary-soft")} onClick={fresh ? () => onRead([n.key]) : undefined}>
       <S.icon className={cn("mt-0.5 size-5", S.cls)} aria-label={S.label} />
       <div className="min-w-0 space-y-1">
         <div className="flex items-start justify-between gap-3">
