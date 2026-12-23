@@ -22,6 +22,7 @@ import {
   Warehouse,
   type LucideIcon,
 } from "lucide-react";
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "./features";
 
 /**
  * Menu structure in the order of the work (user request, 2026-12-07):
@@ -62,14 +63,16 @@ export interface NavModule {
   single?: boolean;
 }
 
-export const NAV_MODULES: NavModule[] = [
+const ALL_MODULES: NavModule[] = [
   {
     id: "bom",
     label: "Master Card",
     icon: FileImage,
     pages: [
       { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Part Code (artwork + label description) with its Component Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
-      { id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." },
+      ...(SHOW_CUSTOMER_APPROVAL
+        ? [{ id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." }]
+        : []),
     ],
   },
   {
@@ -176,6 +179,9 @@ export const NAV_MODULES: NavModule[] = [
   },
 ];
 
+/** The menu, without what is hidden for now. */
+export const NAV_MODULES = ALL_MODULES.filter((m) => SHOW_SAMPLE || m.id !== "sample");
+
 /** Whether a page is visible to someone with these checks. */
 export const canSeePage = (page: NavPage, can: (key: string) => boolean) => (page.anyPermission ? page.anyPermission.some(can) : can(page.permission));
 
@@ -206,7 +212,7 @@ export const AREAS: Area[] = [
   ] },
   { id: "purchase", label: "Purchase", summary: "", icon: ShoppingCart, modules: [], comingSoon: true },
   { id: "sales", label: "Sales", summary: "", icon: TrendingUp, modules: [], comingSoon: true },
-  { id: "mes", label: "MES", summary: "Master Card, planning, material, shopfloor, QC and samples.", icon: Factory, modules: ["bom", "planning", "material", "shopfloor", "qc", "sample", "reports"] },
+  { id: "mes", label: "MES", summary: "Master Card, planning, material, shopfloor and QC.", icon: Factory, modules: ["bom", "planning", "material", "shopfloor", "qc", "sample", "reports"] },
   { id: "wms", label: "WMS", summary: "", icon: Warehouse, modules: [], comingSoon: true },
   { id: "configuration", label: "Configuration", summary: "Users, roles, templates and audit trail.", icon: Settings, modules: ["system"], sections: [
     { id: "users", label: "Users & Roles", icon: Users, pages: ["users", "roles"] },

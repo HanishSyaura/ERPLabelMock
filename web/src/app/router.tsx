@@ -21,6 +21,8 @@ function lazyNamed<M extends Record<string, unknown>>(load: () => Promise<M>, na
   };
 }
 
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "@/config/features";
+
 const bom = () => import("@/modules/bom/bom-page");
 const bomDetail = () => import("@/modules/bom/bom-detail-page");
 const masters = () => import("@/modules/planning/masters-pages");
@@ -183,7 +185,7 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/bom/:id", "bom.view", BomDetailPage],
   ["/bom/products/:id", "bom.view", ProductDetailPage],
   ["/bom/master-card/:id", "bom.view", MasterCardPage],
-  ["/sample/sample-request/:id", "sample.view", SampleDetailPage],
+  ...(SHOW_SAMPLE ? ([["/sample/sample-request/:id", "sample.view", SampleDetailPage]] as [string, string, ComponentType][]) : []),
   ["/bom/new-product", "bom.product.manage", ProductOnboardingPage],
   ["/master-data/product-master/new", "bom.material.manage", NewPartJourney],
   ["/master-data/product-master/:id", "bom.view", PartDetailPage],
@@ -269,6 +271,8 @@ export const PAGE_ROUTES: RouteObject[] = [
     ["/qc/defect-master", "/master-data/defect-master"],
     // Bill of Material + Master Card list became one Master Card page.
     ["/bom/master-card", "/bom"],
+    ...(SHOW_CUSTOMER_APPROVAL ? [] : [["/bom/customer-approval", "/bom"]]),
+    ...(SHOW_SAMPLE ? [] : [["/sample/*", "/"]]),
     ["/master-data/material", "/master-data/product-master"],
     // Product Master became Product Master (2026-12-23).
     ["/master-data/part-master", "/master-data/product-master"],

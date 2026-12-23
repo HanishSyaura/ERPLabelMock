@@ -52,7 +52,7 @@ describe("Art No = Part Code = customer code + running number", () => {
     await made("A012", "Aloe tube");
     await made("B005", "Mango back");
     await made("A012-X", "Mango side");
-    await fg({ bomId: one.id }).expect(201);
+    const product = (await fg({ bomId: one.id }).expect(201)).body.data.product.id as string;
     const codes = async (q: string) => ((await admin.get(`/boms?${q}&sort=fatherCode:asc`).expect(200)).body.data as { fatherCode: string }[]).map((b) => b.fatherCode);
     expect(await codes("customer=A012")).toEqual(["A012-00001", "A012-00002"]);
     expect(await codes("customer=A012-X")).toEqual(["A012-X-00001"]);
@@ -60,6 +60,33 @@ describe("Art No = Part Code = customer code + running number", () => {
     expect(await codes("partCode=00002")).toEqual(["A012-00002"]);
     expect(await codes("customer=A012&product=without")).toEqual(["A012-00002"]);
     expect(await codes("customer=NOPE")).toEqual([]);
+    // One filter per column of the list.
+    expect(await codes("product=unreleased")).toEqual(["A012-00001"]);
+    expect(await codes("product=ready")).toEqual([]);
+    expect(await codes("product=draft")).toEqual([]);
+    expect(await codes("artworkRev=1&customer=B005")).toEqual(["B005-00001"]);
+    expect(await codes("artworkRev=2")).toEqual([]);
+    const pp = (await admin.post("/materials", { code: "PP-CLEAR", description: "Clear film", uom: "M2" }).expect(201)).body.data;
+    await admin.post(`/boms/${one.id}/son-codes`, { lines: [{ materialId: pp.id }] }).expect(201);
+    expect(await codes("material=clear film")).toEqual(["A012-00001"]);
+    expect(await codes("material=pp-clear&customer=B005")).toEqual([]);
+    const card = (await admin.post(`/products/${product}/cards`).expect(201)).body.data.id;
+    expect(await codes("endUser=retail")).toEqual([]);
+    await admin.patch(`/products/${product}/cards/${card}`, { spec: { endUser: "Retail shops" } }).expect(200);
+    expect(await codes("endUser=retail")).toEqual(["A012-00001"]);
+    expect(await codes("product=draft")).toEqual(["A012-00001"]);
+    expect(await codes("uom=PCS")).toEqual(["A012-00001"]);
+    expect(await codes("uom=ROLL")).toEqual([]);
+    const shown = (await admin.get("/boms?partCode=A012-00001").expect(200)).body.data[0];
+    expect(shown).toMatchObject({ product: { uom: "PCS", endUser: "Retail shops" }, materials: [{ sonCode: "A012-00001-01", code: "PP-CLEAR" }] });
+    expect((await admin.get("/boms?partCode=A012-X").expect(200)).body.data[0]).toMatchObject({ customerName: "Longer code", product: null, materials: [] });
+    await t.db.bom.update({ where: { id: one.id }, data: { updatedAt: new Date(2026, 0, 5, 23, 30) } });
+    expect(await codes("updatedFrom=2026-01-05&updatedTo=2026-01-05")).toEqual(["A012-00001"]);
+    expect(await codes("updatedTo=2026-01-04")).toEqual([]);
+    await admin.get("/boms?updatedTo=yesterday").expect(422);
+    await t.db.product.updateMany({ where: { bomId: one.id }, data: { status: "INACTIVE" } });
+    expect(await codes("status=INACTIVE")).toEqual(["A012-00001"]);
+    expect(await codes("status=ACTIVE&customer=A012")).toEqual(["A012-00002"]);
   });
 
   it("skips a number somebody already typed as a part code", async () => {

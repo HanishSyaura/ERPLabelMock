@@ -7,6 +7,16 @@ type El = ReactElement<Record<string, unknown>>;
 const isEl = (n: unknown): n is El => isValidElement(n);
 const kids = (n: ReactNode): ReactNode[] => Children.toArray(n).flatMap((c) => (isEl(c) && c.type === Fragment ? kids(c.props.children as ReactNode) : [c]));
 
+/** One labelled filter of a list, always behind the Filter button. `active`: it narrows the list now. */
+export function Filter({ label, children }: { label: string; active: boolean; children: ReactNode }) {
+  return (
+    <div className="w-full min-w-0 space-y-1 sm:w-44">
+      <span className="block text-xs font-medium text-muted">{label}</span>
+      {children}
+    </div>
+  );
+}
+
 /** A choice with an "All …" first option is a filter; one that always has a value stays in sight. */
 const isOptional = (el: El) => {
   const first = kids(el.props.children as ReactNode)[0];
@@ -26,6 +36,11 @@ export function splitToolbar(toolbar: ReactNode) {
   for (const c of kids(toolbar)) {
     if (isEl(c) && c.type === "div" && c.props.children === undefined) {
       right = true; // the spacer: what follows is an action
+      continue;
+    }
+    if (isEl(c) && c.type === Filter) {
+      filters.push(c);
+      active += Number(!!c.props.active);
       continue;
     }
     const fields = right ? [] : fieldsOf(c);

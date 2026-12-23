@@ -1,11 +1,13 @@
 import { Plus } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { DataTable, PageHeader, SearchInput, type Column, type SortState } from "@/components/common";
-import { Badge, Button, Select } from "@/components/ui";
+import { Filter } from "@/components/table-tools";
+import { Badge, Button, Input, Select } from "@/components/ui";
+import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { rev, useBoms, type BomRow } from "./api";
+import { LABEL_FILTERS, rev, useBoms, useUoms, type BomRow, type LabelFilter } from "./api";
 import { ArtworkThumb } from "./artwork";
 import { PartCodeDialog } from "./bom-dialogs";
 
@@ -23,6 +25,10 @@ export function MasterCardHomePage() {
   return <LabelList />;
 }
 
+const none = <span className="text-muted">—</span>;
+/** Materials shown per label; the rest are in the tooltip and on the label itself. */
+const SHOWN = 3;
+
 /** One plain answer per label: can production run it? */
 function LabelStatus({ b }: { b: BomRow }) {
   const p = b.product;
@@ -36,19 +42,34 @@ function LabelStatus({ b }: { b: BomRow }) {
   );
 }
 
+/** Typed filter: searches shortly after the last key. */
+function FilterText({ label, value, onChange, whole }: { label: string; value: string; onChange: (v: string) => void; whole: boolean }) {
+  const [text, setText] = useState(value);
+  const change = useRef(onChange);
+  change.current = onChange;
+  useEffect(() => setText(value), [value]);
+  useEffect(() => {
+    const t = setTimeout(() => text.trim() !== value && change.current(text.trim()), 300);
+    return () => clearTimeout(t);
+  }, [text, value]);
+  // Only digits for a number: the server refuses anything else.
+  return <Input value={text} inputMode={whole ? "numeric" : undefined} onChange={(e) => setText(whole ? e.target.value.replace(/\D|^0+/g, "") : e.target.value)} aria-label={label} />;
+}
+
 function LabelList() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const page = Number(params.get("page") ?? 1);
   const q = params.get("q") ?? "";
-  const status = params.get("status") ?? "";
-  const product = params.get("product") ?? "";
+  const filter = Object.fromEntries(LABEL_FILTERS.map((k) => [k, params.get(k) ?? ""])) as Record<LabelFilter, string>;
+  const filtered = Object.values(filter).some(Boolean);
   const sortParam = params.get("sort") ?? "updatedAt:desc";
   const [sf, sd] = sortParam.split(":");
   const sort: SortState = { field: sf ?? "updatedAt", dir: sd === "asc" ? "asc" : "desc" };
   const [creating, setCreating] = useState(false);
-  const boms = useBoms({ page, q, status, product, sort: sortParam });
+  const uoms = useUoms();
+  const boms = useBoms({ page, q, ...filter, sort: sortParam });
 
   const setParam = useCallback(
     (patch: Record<string, string>) =>
@@ -61,30 +82,48 @@ function LabelList() {
     [setParams],
   );
 
+  const text = (k: LabelFilter, label: string, whole = false) => (
+    <Filter key={k} label={label} active={!!filter[k]}>
+      <FilterText label={label} whole={whole} value={filter[k]} onChange={(v) => setParam({ [k]: v })} />
+    </Filter>
+  );
+
   const columns: Column<BomRow>[] = [
-    { key: "art", header: "Artwork", className: "w-28", cell: (b) => <ArtworkThumb file={b.artworkFile} className="h-16 w-20" /> },
     {
-      key: "label",
-      header: "Label",
-      sortKey: "labelDescription",
+      key: "art",
+      header: "Artwork",
+      className: "w-28",
       cell: (b) => (
-        <div className="min-w-0">
-          <p className="text-base leading-snug font-semibold">{b.product?.name ?? b.labelDescription}</p>
-          {b.product?.customerName && <p className="text-sm text-muted">{b.product.customerName}</p>}
+        <div className="space-y-1">
+          <ArtworkThumb file={b.artworkFile} className="h-16 w-20" />
+          <Link to={b.product ? `/bom/master-card/${b.product.id}?mc=artwork` : `/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="block w-20 text-center text-xs whitespace-nowrap text-primary underline-offset-2 hover:underline" title="Open the artwork">
+            {rev(b.artworkRevision)}
+          </Link>
         </div>
       ),
     },
     { key: "part", header: "Part Code", sortKey: "fatherCode", cell: (b) => <span className="font-medium whitespace-nowrap">{b.fatherCode}</span> },
+    { key: "label", header: "Label Description", sortKey: "labelDescription", cell: (b) => <span className="line-clamp-3 min-w-40 font-semibold">{b.product?.name ?? b.labelDescription}</span> },
+    { key: "customer", header: "Customer", cell: (b) => b.customerName ?? none },
+    { key: "endUser", header: "End User", cell: (b) => b.product?.endUser ?? none },
+    { key: "uom", header: "UOM", cell: (b) => b.product?.uom ?? none },
     {
-      key: "artworkRev",
-      header: "Artwork Rev",
-      cell: (b) => (
-        <Link to={`/bom/${b.id}`} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-primary underline-offset-2 hover:underline" title="Open the artwork and Component Codes">
-          {rev(b.artworkRevision)}
-        </Link>
-      ),
+      key: "materials",
+      header: "Material Used",
+      cell: (b) =>
+        b.materials.length ? (
+          <ul className="space-y-0.5 text-sm" title={b.materials.map((m) => `${m.sonCode}  ${m.code} ${m.description}`).join("\n")}>
+            {b.materials.slice(0, SHOWN).map((m) => (
+              <li key={m.sonCode} className="whitespace-nowrap">
+                {m.code} <span className="text-xs text-muted">({m.sonCode})</span>
+              </li>
+            ))}
+            {b.materials.length > SHOWN && <li className="text-xs text-muted">+{b.materials.length - SHOWN} more</li>}
+          </ul>
+        ) : (
+          none
+        ),
     },
-    { key: "sons", header: "Component Codes", className: "text-center", cell: (b) => <span className="tabular-nums">{b.sonCount}</span> },
     { key: "state", header: "Status", cell: (b) => <LabelStatus b={b} /> },
     { key: "updated", header: "Updated", sortKey: "updatedAt", hideOnMobile: true, cell: (b) => <span className="whitespace-nowrap text-muted">{formatDate(b.updatedAt)}</span> },
   ];
@@ -122,22 +161,59 @@ function LabelList() {
         toolbar={
           <>
             <SearchInput value={q} onChange={(v) => setParam({ q: v })} placeholder="Label, customer or code" />
-            <Select value={product} onChange={(e) => setParam({ product: e.target.value })} className="sm:w-44" aria-label="Product filter">
-              <option value="">All labels</option>
-              <option value="with">With a Master Card</option>
-              <option value="without">Without a Master Card</option>
-            </Select>
-            <Select value={status} onChange={(e) => setParam({ status: e.target.value })} className="sm:w-40" aria-label="Status filter">
-              <option value="">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="INACTIVE">Inactive</option>
-            </Select>
+            {text("artworkRev", "Artwork Rev", true)}
+            {text("partCode", "Part Code")}
+            {text("label", "Label Description")}
+            <Filter label="Customer" active={!!filter.customer}>
+              <CustomerSelect value={filter.customer} onChange={(customer) => setParam({ customer })} placeholder="All customers" aria-label="Customer" />
+            </Filter>
+            {text("endUser", "End User")}
+            <Filter label="UOM" active={!!filter.uom}>
+              <Select value={filter.uom} onChange={(e) => setParam({ uom: e.target.value })} aria-label="UOM">
+                <option value="">All</option>
+                {uoms.data?.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.code} – {u.label}
+                  </option>
+                ))}
+              </Select>
+            </Filter>
+            {text("material", "Material / Component Code")}
+            <Filter label="Master Card" active={!!filter.product}>
+              <Select value={filter.product} onChange={(e) => setParam({ product: e.target.value })} aria-label="Master Card">
+                <option value="">All</option>
+                <option value="ready">Ready for production</option>
+                <option value="unreleased">Not released yet</option>
+                <option value="draft">Has a draft</option>
+                <option value="with">Has a Master Card</option>
+                <option value="without">No Master Card yet</option>
+              </Select>
+            </Filter>
+            <Filter label="Status" active={!!filter.status}>
+              <Select value={filter.status} onChange={(e) => setParam({ status: e.target.value })} aria-label="Status">
+                <option value="">All</option>
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </Select>
+            </Filter>
+            {(["updatedFrom", "updatedTo"] as const).map((k) => (
+              <Filter key={k} label={k === "updatedFrom" ? "Updated from" : "Updated to"} active={!!filter[k]}>
+                <Input type="date" value={filter[k]} onChange={(e) => setParam({ [k]: e.target.value })} aria-label={k === "updatedFrom" ? "Updated from" : "Updated to"} />
+              </Filter>
+            ))}
+            {filtered && (
+              <Filter label={"\u00a0"} active={false}>
+                <Button variant="ghost" onClick={() => setParam(Object.fromEntries(LABEL_FILTERS.map((k) => [k, ""])))}>
+                  Clear filters
+                </Button>
+              </Filter>
+            )}
           </>
         }
         empty={
           <div className="px-4 py-12 text-center">
-            <p className="font-medium">{q || status || product ? "No label matches." : "No labels yet."}</p>
-            <p className="mt-1 text-sm text-muted">{q || status || product ? "Try a different search or filter." : "Create the Part Code first, then its Master Card."}</p>
+            <p className="font-medium">{q || filtered ? "No label matches." : "No labels yet."}</p>
+            <p className="mt-1 text-sm text-muted">{q || filtered ? "Try a different search or filter." : "Create the Part Code first, then its Master Card."}</p>
           </div>
         }
       />

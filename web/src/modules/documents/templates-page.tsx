@@ -187,7 +187,7 @@ export function DocumentTemplatesPage() {
             />
             <div className="mt-4 space-y-4">
               {tab === "page" && <PageTab draft={draft} set={set} />}
-              {tab === "header" && <HeaderTab draft={draft} set={set} onLetterhead={() => setShowLetterhead(true)} />}
+              {tab === "header" && <HeaderTab draft={draft} set={set} hasPicture={!!letterhead.data?.letterhead} onLetterhead={() => setShowLetterhead(true)} />}
               {tab === "content" && <ContentTab type={type} draft={draft} setDraft={setDraft} set={set} />}
               {tab === "footer" && <FooterTab draft={draft} setDraft={setDraft} set={set} />}
             </div>
@@ -321,7 +321,7 @@ function PageTab({ draft, set }: { draft: DocLayout; set: SetFn }) {
   );
 }
 
-function HeaderTab({ draft, set, onLetterhead }: { draft: DocLayout; set: SetFn; onLetterhead: () => void }) {
+function HeaderTab({ draft, set, hasPicture, onLetterhead }: { draft: DocLayout; set: SetFn; hasPicture: boolean; onLetterhead: () => void }) {
   const h = draft.header;
   const toggle = (k: keyof DocLayout["header"], label: string) => <Checkbox label={label} checked={!!h[k]} onChange={(e) => set("header", { [k]: e.target.checked } as Partial<DocLayout["header"]>)} />;
   return (
@@ -337,22 +337,25 @@ function HeaderTab({ draft, set, onLetterhead }: { draft: DocLayout; set: SetFn;
         </div>
       </Group>
       <Group title="Letterhead">
-        <div className="grid grid-cols-2 gap-2">
-          {toggle("showLogo", "Logo")}
-          {toggle("showCompanyName", "Company name")}
-          {toggle("showAddress", "Address")}
-          {toggle("showContact", "Phone / e-mail / web")}
-          {toggle("showRegistration", "Registration no.")}
-        </div>
+        {hasPicture && toggle("showLetterhead", "Letterhead picture")}
+        {!(hasPicture && h.showLetterhead) && (
+          <div className="grid grid-cols-2 gap-2">
+            {toggle("showLogo", "Logo")}
+            {toggle("showCompanyName", "Company name")}
+            {toggle("showAddress", "Address")}
+            {toggle("showContact", "Phone / e-mail / web")}
+            {toggle("showRegistration", "Registration no.")}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Logo side">
+          {!(hasPicture && h.showLetterhead) && <Field label="Logo side">
             {(f) => (
               <Select {...f} value={h.logoAlign} onChange={(e) => set("header", { logoAlign: e.target.value as "left" | "right" })}>
                 <option value="left">Left (title right)</option>
                 <option value="right">Right (title left)</option>
               </Select>
             )}
-          </Field>
+          </Field>}
           <Field label="Header on">
             {(f) => (
               <Select {...f} value={h.repeat} onChange={(e) => set("header", { repeat: e.target.value as "all" | "first" })}>
@@ -363,7 +366,7 @@ function HeaderTab({ draft, set, onLetterhead }: { draft: DocLayout; set: SetFn;
           </Field>
         </div>
         <button className="text-sm text-primary hover:underline" onClick={onLetterhead}>
-          Edit company name, address and logo
+          {hasPicture ? "Change the letterhead picture and company details" : "Upload a letterhead (PNG), or edit company name, address and logo"}
         </button>
       </Group>
       <Group title="Extra text">
@@ -499,30 +502,42 @@ function FooterTab({ draft, setDraft, set }: { draft: DocLayout; setDraft: (f: (
   );
 }
 
-/** Company letterhead shared by every template. The logo is scaled down in the browser. */
+/** A chosen PNG / JPEG as a data URL, made smaller until it fits `maxChars`; throws what is wrong in words. */
+async function pictureUrl(file: File, maxW: number, maxH: number, maxChars: number) {
+  if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error("Choose a PNG or JPEG image.");
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  try {
+    await img.decode().catch(() => Promise.reject(new Error("This image can't be read. Choose another file.")));
+    for (let scale = Math.min(1, maxW / img.width, maxH / img.height), i = 0; i < 6; i++, scale *= 0.8) {
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      const url = c.toDataURL(file.type, 0.9);
+      if (url.length <= maxChars) return url;
+    }
+  } finally {
+    URL.revokeObjectURL(img.src);
+  }
+  throw new Error("The image is too large even after making it smaller. Use a simpler image.");
+}
+
+/** Company letterhead shared by every template: one picture of the whole letterhead, or logo and company text. */
 function LetterheadDialog({ current, onClose }: { current: Letterhead | null; onClose: () => void }) {
   const toast = useToast();
   const [v, setV] = useState({ companyName: current?.companyName ?? "", registrationNo: current?.registrationNo ?? "", address: current?.address ?? "", phone: current?.phone ?? "", email: current?.email ?? "", website: current?.website ?? "" });
   const [logo, setLogo] = useState<string | null>(current?.logo ?? null);
   const [error, setError] = useState<string | null>(null);
-  const save = useDocumentMutation(() => api.put("/documents/settings", { ...v, logo }));
-  const onFile = (file: File | undefined) => {
+  const [letterhead, setLetterhead] = useState<string | null>(current?.letterhead ?? null);
+  // Pictures are sent only when changed.
+  const save = useDocumentMutation(() => api.put("/documents/settings", { ...v, ...(logo !== (current?.logo ?? null) && { logo }), ...(letterhead !== (current?.letterhead ?? null) && { letterhead }) }));
+  const pick = (file: File | undefined, limits: [number, number, number], set: (url: string) => void) => {
     if (!file) return;
-    if (!/^image\/(png|jpeg)$/.test(file.type)) return setError("Choose a PNG or JPEG image.");
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 600 / img.width, 240 / img.height);
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-      const url = c.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.9);
-      URL.revokeObjectURL(img.src);
-      if (url.length > 400_000) return setError("The logo is too large even after scaling. Use a simpler image.");
-      setError(null);
-      setLogo(url);
-    };
-    img.src = URL.createObjectURL(file);
+    pictureUrl(file, ...limits).then(
+      (url) => (setError(null), set(url)),
+      (e: Error) => setError(e.message),
+    );
   };
   const field = (k: keyof typeof v, label: string, max: number) => <Field label={label}>{(p) => <Input {...p} value={v[k]} maxLength={max} onChange={(e) => setV((x) => ({ ...x, [k]: e.target.value }))} />}</Field>;
   return (
@@ -551,6 +566,25 @@ function LetterheadDialog({ current, onClose }: { current: Letterhead | null; on
         </>
       }
     >
+      <div className="mb-5">
+        <p className="mb-1 text-sm font-medium">Letterhead picture</p>
+        <p className="mb-2 text-xs text-muted">The whole letterhead in one PNG or JPEG. It prints across the top of every document, in place of the logo and company text. For a sharp print use a picture at least 1,500 pixels wide.</p>
+        <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-line bg-white p-2">
+          {letterhead ? <img src={letterhead} alt="Company letterhead" className="max-h-40 max-w-full object-contain" /> : <span className="text-xs text-muted">No letterhead picture</span>}
+        </div>
+        <div className="mt-2 flex gap-4 text-sm">
+          <label className="cursor-pointer text-primary hover:underline">
+            {letterhead ? "Replace" : "Upload"} PNG / JPEG
+            <input type="file" accept="image/png,image/jpeg" className="sr-only" aria-label="Letterhead picture" onChange={(e) => pick(e.target.files?.[0], [2000, 600, 600_000], setLetterhead)} />
+          </label>
+          {letterhead && (
+            <button type="button" className="text-muted hover:text-danger" onClick={() => setLetterhead(null)}>
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="mb-2 text-sm text-muted">Company details: the name is also used in the footer and on labels.</p>
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Company name" required className="sm:col-span-2">{(p) => <Input {...p} value={v.companyName} maxLength={160} onChange={(e) => setV((x) => ({ ...x, companyName: e.target.value }))} />}</Field>
@@ -567,7 +601,7 @@ function LetterheadDialog({ current, onClose }: { current: Letterhead | null; on
           </div>
           <label className="mt-2 block cursor-pointer text-center text-sm text-primary hover:underline">
             {logo ? "Replace" : "Upload"} PNG / JPEG
-            <input type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(e) => pick(e.target.files?.[0], [600, 240, 400_000], setLogo)} />
           </label>
           {logo && (
             <button className="mt-1 block w-full text-center text-xs text-muted hover:text-danger" onClick={() => setLogo(null)}>

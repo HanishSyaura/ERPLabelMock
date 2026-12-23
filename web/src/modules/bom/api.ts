@@ -27,11 +27,14 @@ export interface BomRow {
   artworkRevision: number;
   componentRevision: number;
   sonCount: number;
+  customerName: string | null;
+  /** Component Codes with their material. */
+  materials: { sonCode: string; code: string; description: string }[];
   artworkFile: FileInfo | null;
   updatedAt: string;
   updatedBy: string | null;
   /** The product that owns this Part Code (one per product), if any. */
-  product: { id: string; productCode: string; name: string; customerName: string | null; status: "ACTIVE" | "INACTIVE"; currentCardRevNo: number; draftRevNo: number | null } | null;
+  product: { id: string; productCode: string; name: string; customerName: string | null; uom: string; endUser: string | null; status: "ACTIVE" | "INACTIVE"; currentCardRevNo: number; draftRevNo: number | null } | null;
 }
 
 export interface ComponentLine {
@@ -124,7 +127,10 @@ export interface Uom {
 export const fileUrl = (id: string, opts: { download?: boolean } = {}) => `${API_BASE}/bom-files/${id}/content${opts.download ? "?download=1" : ""}`;
 export const thumbUrl = (id: string) => `${API_BASE}/bom-files/${id}/thumbnail`;
 
-export const useBoms = (p: { page: number; q?: string; status?: string; product?: string; sort?: string }) =>
+/** One filter per column of the label list; empty = all. */
+export const LABEL_FILTERS = ["artworkRev", "partCode", "label", "customer", "endUser", "uom", "material", "product", "status", "updatedFrom", "updatedTo"] as const;
+export type LabelFilter = (typeof LABEL_FILTERS)[number];
+export const useBoms = (p: { page: number; q?: string; sort?: string } & Partial<Record<LabelFilter, string>>) =>
   useQuery({ queryKey: ["boms", p], queryFn: () => api.list<BomRow>(`/boms${qs(p)}`), placeholderData: (prev) => prev });
 export const useBom = (id: string, enabled = true) => useQuery({ queryKey: ["boms", "detail", id], queryFn: () => api.get<BomDetail>(`/boms/${id}`), enabled });
 export const useArtworkRevisions = (id: string) =>

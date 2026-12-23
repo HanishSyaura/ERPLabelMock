@@ -5,6 +5,7 @@ import { Logo } from "@/components/logo";
 import { PageHeader } from "@/components/common";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { MODULES_PATH } from "@/config/navigation";
+import { SHOW_SAMPLE } from "@/config/features";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
@@ -14,7 +15,7 @@ const AREAS_OF_WORK = [
   { label: "Planning", icon: Network },
   { label: "Shopfloor", icon: Factory },
   { label: "QC", icon: ClipboardCheck },
-  { label: "Sample", icon: FlaskConical },
+  ...(SHOW_SAMPLE ? [{ label: "Sample", icon: FlaskConical }] : []),
 ];
 
 /** Pages before the app opens: a panel in the MES colour beside the form (the form alone on small screens). */

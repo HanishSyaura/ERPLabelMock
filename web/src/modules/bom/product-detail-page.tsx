@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useBlocker, useParams, useSearchParams } from "react-router";
 import {
@@ -17,22 +17,23 @@ import {
   Checkbox,
   Field,
   Input,
-  LinkButton,
   Select,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { cn, formatDate, formatDateTime, humanize } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
+import { SHOW_SAMPLE } from "@/config/features";
 import { useToast } from "@/stores/toast";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { rev, useBom } from "./api";
+import { ArtworkThumb } from "./artwork";
 import { usePart } from "@/modules/master-data/api";
 import { packingErrors, PartClassAndPacking, PartUom, partValues, type PartValues } from "./part-details";
 import { cardColour, cardMaterial, detailValues } from "./artwork-details";
 import { useRoutines } from "@/modules/planning/api";
 import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
-import { CARD_GRID, CardFacts, CardField, cardFields, ColourQuantity, DieCutEntries, HeaderEntries, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
+import { CARD_GRID, CardField, cardFields, ColourQuantity, DieCutEntries, FactRows, HeaderEntries, NotEntered, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
 import { MaterialPicker, type PickedMaterial } from "./material-picker";
 import { WindingIcon } from "./winding";
 import {
@@ -47,10 +48,11 @@ import {
   type QpaLine,
   type SpecField,
 } from "./product-api";
+import { PartCodeTab } from "./bom-detail-page";
 import { CardApproval } from "./approval-page";
 import { CompareRevisions } from "./card-compare";
 
-type Tab = "card" | "bom" | "process" | "orders" | "history";
+type Tab = "card" | "bom" | "process" | "artwork" | "components" | "orders" | "history";
 
 /** Old product URL: the Master Card now lives on its Part Code page. */
 export function ProductDetailPage() {
@@ -111,7 +113,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
       </>
     );
 
-  const tab: Tab = raw === "bom" || raw === "process" || raw === "orders" || raw === "history" ? raw : "card";
+  const tab = (["bom", "process", "artwork", "components", "orders", "history"] as const).find((t) => t === raw) ?? "card";
   return (
     <>
       <PageHeader
@@ -120,7 +122,6 @@ export function MasterCardPanel({ productId }: { productId: string }) {
         actions={
           <>
             {shown && <PrintDocumentButton type="MASTER_CARD" id={p.id} />}
-            <LinkButton to={`/bom/${p.fatherCode.id}`}>Artwork and Component Codes</LinkButton>
             {manage && p.status === "ACTIVE" && (p.released || p.samples.length > 0) && !p.draft && (
               <Button variant="primary" icon={<FilePlus2 className="size-4" />} loading={start.isPending} onClick={startDraft}>
                 New revision
@@ -136,8 +137,10 @@ export function MasterCardPanel({ productId }: { productId: string }) {
         onChange={(t) => go(t)}
         tabs={[
           { id: "card", label: "AFRF-CS" },
-          { id: "bom", label: "Material Spec - Engineering" },
-          { id: "process", label: "Process Detail - Engineering" },
+          { id: "bom", label: "Material Spec" },
+          { id: "process", label: "Process Detail" },
+          { id: "artwork", label: "Artwork" },
+          { id: "components", label: "Components" },
           { id: "orders", label: `Orders (${p.orders.length})` },
           { id: "history", label: "Revisions" },
         ]}
@@ -145,6 +148,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
       {tab === "card" && (shown ? <SpecView card={shown} /> : <EmptyCard text="The specification appears here once a Master Card is started." />)}
       {tab === "bom" && (shown ? <MaterialSpecView card={shown} /> : <EmptyCard text="The materials appear here once a Master Card is started." />)}
       {tab === "process" && (shown ? <ProcessView card={shown} /> : <EmptyCard text="The process steps appear here once a Master Card is started." />)}
+      {(tab === "artwork" || tab === "components") && <PartCodeTab bomId={p.fatherCode.id} view={tab} />}
       {tab === "orders" && <OrdersView p={p} />}
       {tab === "history" && (
         <div className="space-y-5">
@@ -152,6 +156,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
           {shown && <CardApproval p={p} card={shown} />}
           <CompareRevisions p={p} />
           <HistoryView id={p.id} />
+          <PartCodeTab bomId={p.fatherCode.id} view="history" />
         </div>
       )}
     </>
@@ -217,44 +222,61 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
   );
 }
 
-const approvedBy = (card: CardView | null) => (card?.releasedAt ? `${card.releasedBy ?? "—"}, ${formatDateTime(card.releasedAt)}` : "Not released yet");
-const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} mm x ${s.labelWidthMm ?? "—"} mm` : "—");
+const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} × ${s.labelWidthMm ?? "—"} mm` : null);
 
+/** What the label is, at a glance: artwork, codes, status, who it is for and who signed the card. */
 function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
   const s: CardSpec = card?.spec ?? {};
+  const artwork = card?.artwork.file ?? p.artworkFile;
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: "Customer", value: p.customerName ? `${p.customerName}${s.customerCode && s.customerCode !== p.customerName ? ` (${s.customerCode})` : ""}` : s.customerCode },
+    { label: "End User", value: s.endUser },
+    { label: "Customer Part Code", value: s.customerPartCode },
+    { label: "Measurement (H × W)", value: measurement(s) },
+  ];
   return (
-    <section className="edge lift mb-6 min-w-0 space-y-5 rounded-lg bg-surface p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {p.status !== "ACTIVE" ? <Badge>Inactive</Badge> : p.released ? <Badge tone="success">Ready for production</Badge> : <Badge tone="warning">Not released yet</Badge>}
-        {card && (
-          <span className="text-sm text-muted">
-            Master Card {rev(card.revisionNo)}
-            {card.status === "SAMPLE" ? ", frozen for a sample" : card.status === "DRAFT" ? ", draft" : ""}
-            {card.goldenSample && <Badge tone="success" className="ml-2">Approved sample</Badge>}
-          </span>
-        )}
+    <section className="edge lift mb-5 min-w-0 overflow-hidden rounded-lg bg-surface">
+      <div className="flex flex-col gap-5 p-5 sm:flex-row">
+        <Link to="?mc=artwork" className="shrink-0 self-start text-center text-xs text-primary underline-offset-2 hover:underline" title="Open the artwork">
+          <ArtworkThumb file={artwork} className="mb-1.5 h-36 w-48" />
+          Artwork {rev(card?.artwork.revisionNo ?? p.fatherCode.currentArtworkRevNo)}
+        </Link>
+        <div className="min-w-0 flex-1 space-y-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h2 className="font-display text-xl font-semibold tracking-tight">{p.productCode}</h2>
+            {p.status !== "ACTIVE" ? <Badge>Inactive</Badge> : p.released ? <Badge tone="success">Ready for production</Badge> : <Badge tone="warning">Not released yet</Badge>}
+            {SHOW_SAMPLE && card?.goldenSample && <Badge tone="success">Approved sample</Badge>}
+            {card && (
+              <span className="text-sm text-muted">
+                Master Card {rev(card.revisionNo)}
+                {card.status === "SAMPLE" ? ", frozen for a sample" : card.status === "DRAFT" ? ", draft" : ""}
+              </span>
+            )}
+          </div>
+          <dl className="grid gap-x-6 gap-y-4 border-t border-line pt-4 sm:grid-cols-2">
+            {facts.map((x) => (
+              <div key={x.label} className="min-w-0">
+                <dt className="text-xs text-muted">{x.label}</dt>
+                <dd className="mt-0.5 font-semibold break-words">{x.value || <NotEntered />}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </div>
-      <CardFacts
-        items={[
-          { label: "Part Code", value: `${p.productCode}, ${p.name}` },
-          { label: "Art No", value: <TextLink to={`/bom/${p.fatherCode.id}`}>{p.fatherCode.fatherCode}</TextLink> },
-          null,
-          { label: "Measurement (H x W)", value: measurement(s) },
-          { label: "Customer Part Code", value: s.customerPartCode ?? "—" },
-          { label: "Customer", value: s.customerCode ?? "—" },
-          { label: "End User", value: s.endUser ?? "—" },
-          { label: "Prepared By", value: card?.createdBy ?? "—" },
-          { label: "Approved By", value: approvedBy(card) },
-        ]}
-      />
+      {card && (
+        <div className="flex flex-wrap gap-x-8 gap-y-1 border-t border-line bg-surface-2 px-5 py-3 text-sm">
+          <Signed label="Prepared by" name={card.createdBy} at={card.createdAt} />
+          {card.releasedAt ? <Signed label="Approved by" name={card.releasedBy} at={card.releasedAt} /> : <span className="text-muted">Not approved yet</span>}
+        </div>
+      )}
     </section>
   );
 }
 
-const TextLink = ({ to, children }: { to: string; children: ReactNode }) => (
-  <Link to={to} className="text-primary underline underline-offset-2">
-    {children}
-  </Link>
+const Signed = ({ label, name, at }: { label: string; name: string | null; at: string }) => (
+  <span>
+    <span className="text-muted">{label}</span> <span className="font-medium">{name ?? "—"}</span> <span className="text-muted">· {formatDateTime(at)}</span>
+  </span>
 );
 
 function Revisions({ p }: { p: ProductDetail }) {
@@ -268,7 +290,7 @@ function Revisions({ p }: { p: ProductDetail }) {
             <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
               <span className="font-semibold">{rev(c.revisionNo)}</span>
               <StatusBadge kind="card" value={c.status} />
-              {c.goldenSample && <Badge tone="success">Approved sample</Badge>}
+              {SHOW_SAMPLE && c.goldenSample && <Badge tone="success">Approved sample</Badge>}
               <span className="min-w-0 flex-1 basis-48">{c.changeNote ?? <span className="text-muted">No note</span>}</span>
               <span className="text-muted">
                 Artwork {rev(c.artworkRevision)}, BOM {c.componentRevision ? rev(c.componentRevision) : "none"}
@@ -283,7 +305,7 @@ function Revisions({ p }: { p: ProductDetail }) {
           ))}
         </ul>
       )}
-      <p className="mt-2 text-xs text-muted">A released revision never changes, nor does one frozen for a sample. Orders keep the revision they were created on.</p>
+      <p className="mt-2 text-xs text-muted">A released revision never changes{SHOW_SAMPLE ? ", nor does one frozen for a sample" : ""}. Orders keep the revision they were created on.</p>
     </Card>
   );
 }
@@ -542,7 +564,7 @@ function DraftEditor({
             {(f) => <Input {...f} value={draft.createdBy ?? "—"} disabled />}
           </Field>
           <Field label="Approved By">
-            {(f) => <Input {...f} value={approvedBy(draft)} disabled />}
+            {(f) => <Input {...f} value={draft.releasedAt ? `${draft.releasedBy ?? "—"}, ${formatDateTime(draft.releasedAt)}` : "Not released yet"} disabled />}
           </Field>
           </div>
         </fieldset>
@@ -650,8 +672,8 @@ function DraftEditor({
                               Go to {SECTIONS.find((y) => y.id === to)!.label}
                             </button>
                           ) : (
-                            <Link to={`/bom/${p.fatherCode.id}`} className="font-semibold underline underline-offset-2">
-                              Open the Part Code
+                            <Link to="?mc=components" className="font-semibold underline underline-offset-2">
+                              Open the Component Codes
                             </Link>
                           )}
                         </li>
@@ -790,24 +812,58 @@ function CompareView({ from, to }: { from: CardView; to: CardView }) {
 // Other tabs
 // ---------------------------------------------------------------------------
 
-/** AFRF-CS, read-only. */
+/** AFRF-CS, read-only: what it is made of and how it is delivered, side by side. */
 function SpecView({ card }: { card: CardView }) {
   const { spec } = card;
+  const materials = (spec.afrfMaterial ?? "").split(" + ").filter((m) => m.trim());
+  const winding = cardFields("Product Specification").find((f) => f.key === "winding")!;
+  // Not entered any more: shown only on a card that has one.
+  const older = [
+    { label: "Detail", value: spec.afrfDetail },
+    { label: "Special Instruction", value: spec.specialInstruction },
+  ].filter((x) => x.value);
   return (
-    <Card title="Product Specification">
-      <CardFacts
-        items={cardFields("Product Specification").map((f) => ({
-          label: f.label,
-          span: f.span,
-          value: (
-            <>
-              {specValue(f, spec[f.key])}
-              {f.kind === "winding" && spec.winding && <WindingIcon position={Number(spec.winding)} className="mt-2 h-32 w-auto rounded-md border border-line bg-white p-1" />}
-            </>
-          ),
-        }))}
-      />
-    </Card>
+    <div className="grid items-start gap-5 lg:grid-cols-2">
+      <Card title="Product Specification">
+        <FactRows
+          items={[
+            {
+              label: "Material",
+              value: materials.length > 0 && (
+                <ul className="space-y-1">
+                  {materials.map((m, i) => (
+                    <li key={i}>{m}</li>
+                  ))}
+                </ul>
+              ),
+            },
+            { label: "Color", value: spec.afrfColor },
+            { label: "Form", value: spec.afrfForm },
+            { label: "Supplier", value: spec.supplierCode },
+            { label: "Remark", value: spec.afrfRemark },
+            ...older,
+          ].map((x) => ({ ...x, value: x.value || null }))}
+        />
+      </Card>
+      <Card title="Winding and packing">
+        <FactRows
+          items={[
+            {
+              label: "Printing Direction",
+              value: spec.winding && (
+                <div className="flex flex-wrap items-center gap-4">
+                  <WindingIcon position={Number(spec.winding)} className="h-28 w-auto rounded-md border border-line bg-white p-1" />
+                  <span className="min-w-0 flex-1 basis-32">{specValue(winding, spec.winding)}</span>
+                </div>
+              ),
+            },
+            { label: "Pcs per roll", value: spec.labelsPerRoll ? formatQty(spec.labelsPerRoll) : null },
+            { label: "Rolls per pack", value: spec.rollsPerCarton ? formatQty(spec.rollsPerCarton) : null },
+            { label: "Packing Instruction", value: spec.packingInstruction },
+          ]}
+        />
+      </Card>
+    </div>
   );
 }
 
@@ -822,16 +878,21 @@ function DieSpecView({ card }: { card: CardView }) {
   const d = card.dieSpec;
   return (
     <Card title="Die Cut Spec">
-      <CardFacts
-        items={[
-          { label: "Die Cut Code", value: card.die?.code ?? card.spec.dieRef ?? "—" },
-          { label: "Sample Count", value: card.spec.sampleCount ?? "—" },
-          { label: "Feed Length", value: d.feedLengthMm != null ? `${d.feedLengthMm} mm` : "—" },
-          { label: "Feed UPS", value: d.feedUps != null ? `${d.feedUps} UPS` : "—" },
-          { label: "Actual UPS", value: d.actualUps != null ? `${d.actualUps} UPS` : "—" },
-          { label: "QPA", value: d.qpa != null ? `${fmtQpa(d.qpa)} mm` : "—" },
-        ]}
-      />
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 xl:grid-cols-6">
+        {[
+          { label: "Die Cut Code", value: card.die?.code ?? card.spec.dieRef },
+          { label: "Sample Count", value: card.spec.sampleCount },
+          { label: "Feed Length", value: d.feedLengthMm != null && `${d.feedLengthMm} mm` },
+          { label: "Feed UPS", value: d.feedUps },
+          { label: "Actual UPS", value: d.actualUps },
+          { label: "QPA", value: d.qpa != null && `${fmtQpa(d.qpa)} mm` },
+        ].map((x) => (
+          <div key={x.label} className="min-w-0">
+            <dt className="text-xs text-muted">{x.label}</dt>
+            <dd className="mt-0.5 font-semibold break-words tabular-nums">{x.value || <NotEntered />}</dd>
+          </div>
+        ))}
+      </dl>
     </Card>
   );
 }
@@ -845,7 +906,7 @@ function QpaTable({ lines, manual, quantity }: { lines: QpaLine[]; manual?: Manu
         <thead className="text-xs text-muted">
           <tr>
             <Th>Component Code</Th>
-            <Th>Description</Th>
+            <Th>Material</Th>
             <Th right>BOM qty</Th>
             <Th right>QPA</Th>
             <Th>UOM</Th>
@@ -867,9 +928,8 @@ function QpaTable({ lines, manual, quantity }: { lines: QpaLine[]; manual?: Manu
             <tr key={l.sonCode} className="align-top">
               <td className="px-2 py-2 font-medium whitespace-nowrap">{l.sonCode}</td>
               <td className="px-2 py-2">
-                <span className="block">
-                  {l.materialCode} {l.materialDescription}
-                </span>
+                <span className="block font-medium">{l.materialCode}</span>
+                <span className="block text-muted">{l.materialDescription}</span>
                 <details className="text-xs text-muted">
                   <summary className="cursor-pointer">How QPA was worked out</summary>
                   <p className="mt-1 font-mono">{l.formula}</p>
@@ -899,17 +959,21 @@ function ProcessView({ card }: { card: CardView }) {
   const { spec } = card;
   return (
     <div className="space-y-5">
-      <Card title="Process Detail">
-        <CardFacts
-          items={[
-            { label: "Routine Code", value: card.routine?.code ?? "—" },
-            { label: "Process", value: steps.map((x) => x.process).join(" → ") || "—" },
-          ]}
-        />
-        {steps.length > 0 && (
-          <div className="mt-4">
+      <Card title="Process Detail" actions={card.routine && <span className="text-sm text-muted">Routine {card.routine.code}</span>}>
+        {steps.length === 0 ? (
+          <p className="py-4 text-center text-sm text-muted">No routine chosen yet.</p>
+        ) : (
+          <>
+            <ol className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+              {steps.map((x, i) => (
+                <li key={x.seq} className="flex items-center gap-2">
+                  {i > 0 && <ArrowRight aria-hidden className="size-4 text-muted" />}
+                  <span className="rounded-md border border-line bg-surface-2 px-3 py-1.5 font-medium">{x.process}</span>
+                </li>
+              ))}
+            </ol>
             <ProcessFactsTable steps={steps} rows={spec.processDetail} />
-          </div>
+          </>
         )}
       </Card>
     </div>
@@ -1079,7 +1143,7 @@ function HistoryView({ id }: { id: string }) {
       />
     );
   return (
-    <Card title="History">
+    <Card title="Master Card history">
       {history.data.length === 0 ? (
         <p className="py-4 text-center text-sm text-muted">
           No changes recorded.

@@ -158,6 +158,9 @@ Run typecheck, test and build before declaring work done.
   request: Art No … Packing, revision strip, prepared / approved by); its built-in layout has no
   letterhead or footer (`bare`), artwork is an optional section, and Machine / Setup / Speed list the
   machines of the step's category (`stepMachines()`), never a chosen machine. Shipping labels keep their own label templates.
+  **Letterhead picture (2026-12-23, user request):** `document_settings.letterhead`, one PNG / JPEG of the whole letterhead (Document Templates ›
+  Company letterhead). When set it prints across the top of every document, the Master Card included, in place of logo and company text;
+  `header.showLetterhead` turns it off per template (missing on an older template = on).
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
   print through a label template of their type (System › Label Templates): fields,
   order, caption, size, barcode, company / logo, title, bottom line; one default per
@@ -191,6 +194,17 @@ Run typecheck, test and build before declaring work done.
   `server/tests/workflow-gaps.test.ts`.
 - **Choosing from a master (2026-12-23, user request):** one search box, `SearchSelect` (`components/search-select.tsx`;
   `freeText` keeps typed words). Customer, end user, supplier and artwork material use it; a plain `Select` is for short fixed lists.
+- **Customer approval is hidden (2026-12-23, user request; not removed):** `SHOW_CUSTOMER_APPROVAL` (`web/src/config/features.ts`) takes its page,
+  Master Card block, journey, notification and permission off the screen; API, rules and data stay. **Sample management is hidden the same way** (`SHOW_SAMPLE`); only the Sample badge on an order that is one stays.
+- **One page per label (2026-12-23, user request):** Part Code and Master Card keep separate data and revisions but share one page,
+  `/bom/master-card/:productId`, where Artwork and Component Codes are tabs (`PartCodeTab`, `bom-detail-page.tsx`). `/bom/:id` goes there; it stays
+  a page of its own only for a Part Code without a Master Card.
+- **Master Card page (2026-12-23, user request):** summary card on top (artwork, Part Code, status, customer, end user, measurement, who signed),
+  then the tabs; blocks are label / value rows (`FactRows`), an empty entry reads "Not entered". Mate is called **Material**; Detail and Special
+  Instruction show only when a card has them; Part Code and Art No are shown once.
+- **List filters (2026-12-23, user request):** one separate labelled `Filter` (`components/table-tools.tsx`) per column of a list, all filtered by
+  the server. The Master Card list (`LABEL_FILTERS`) has them in the order of its columns: artwork with revision, Part Code, Label Description, Customer,
+  End User, UOM, Material Used, Status, Updated.
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a

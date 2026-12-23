@@ -33,6 +33,8 @@ export const layoutSchema = z
       density: z.enum(["compact", "comfortable"]),
     }),
     header: z.object({
+      /** Absent on templates saved before 2026-12-23: shown. */
+      showLetterhead: z.boolean().optional(),
       showLogo: z.boolean(),
       logoAlign: z.enum(["left", "right"]),
       showCompanyName: z.boolean(),
@@ -78,6 +80,7 @@ const settingsSchema = z.object({
   email: text(120),
   website: text(120),
   logo: z.string().max(400_000, "The logo must be smaller than 300 KB").regex(LOGO, "Upload a PNG or JPEG logo").nullable().optional(),
+  letterhead: z.string().max(600_000, "The letterhead must be smaller than 450 KB").regex(LOGO, "Upload a PNG or JPEG letterhead").nullable().optional(),
 });
 
 export function documentRoutes(deps: Deps) {
@@ -166,13 +169,13 @@ export function documentRoutes(deps: Deps) {
     const input = body(req, settingsSchema);
     const row = await db.$transaction(async (tx) => {
       const before = await tx.documentSetting.findUnique({ where: { id: "company" } });
-      const data = { ...input, logo: input.logo === undefined ? (before?.logo ?? null) : input.logo, updatedById: user.id };
+      const data = { ...input, logo: input.logo === undefined ? (before?.logo ?? null) : input.logo, letterhead: input.letterhead === undefined ? (before?.letterhead ?? null) : input.letterhead, updatedById: user.id };
       const s = await tx.documentSetting.upsert({ where: { id: "company" }, create: { id: "company", ...data }, update: data });
-      const { logo: _a, updatedAt: _b, updatedById: _c, ...prev } = before ?? ({} as Record<string, unknown>);
-      const { logo: _d, updatedAt: _e, updatedById: _f, id: _g, ...next } = s;
+      const { logo: _a, letterhead: _h, updatedAt: _b, updatedById: _c, ...prev } = before ?? ({} as Record<string, unknown>);
+      const { logo: _d, letterhead: _i, updatedAt: _e, updatedById: _f, id: _g, ...next } = s;
       await recordAudit(tx, req.ctx, {
         module: "system", action: "DOCUMENT_LETTERHEAD_UPDATED", entityType: "document_setting", entityId: "company", recordRef: s.companyName,
-        previous: prev, next: { ...next, logoChanged: (before?.logo ?? null) !== s.logo },
+        previous: prev, next: { ...next, logoChanged: (before?.logo ?? null) !== s.logo, letterheadChanged: (before?.letterhead ?? null) !== s.letterhead },
       });
       return s;
     });

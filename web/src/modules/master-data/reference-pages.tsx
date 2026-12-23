@@ -1,3 +1,4 @@
+import { SHOW_SAMPLE } from "@/config/features";
 import { MapPin, Plus } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { DataTable, PageHeader, SearchInput, type Column } from "@/components/common";
@@ -255,7 +256,7 @@ export function CustomerMasterPage() {
       { key: "email", label: "E-mail" },
       { key: "paymentTerms", label: "Payment terms", hint: "As agreed, e.g. 30 days" },
       { key: "packingNote", label: "Packing / labelling requirements", kind: "textarea" },
-      { key: "salesMayApproveSample", label: "Sales may confirm samples", kind: "select", options: { false: "No, the customer confirms", true: "Yes, the customer lets sales decide" } },
+      ...(SHOW_SAMPLE ? [{ key: "salesMayApproveSample", label: "Sales may confirm samples", kind: "select" as const, options: { false: "No, the customer confirms", true: "Yes, the customer lets sales decide" } }] : []),
       { key: "overDeliveryPct", label: "Over-delivery allowed (%)", kind: "number", hint: "Quality requirements below are shown on the Job Order, traveller and OQC" },
       { key: "underDeliveryPct", label: "Under-delivery allowed (%)", kind: "number" },
       { key: "aql", label: "AQL / sampling", hint: "As agreed, e.g. II / 0.65 major" },

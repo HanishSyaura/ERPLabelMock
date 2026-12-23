@@ -343,7 +343,7 @@ export const SPEC_GROUPS: { title: string; fields: SpecField[] }[] = [
   {
     title: "Product Specification",
     fields: [
-      { key: "afrfMaterial", label: "Mate", kind: "long" },
+      { key: "afrfMaterial", label: "Material", kind: "long" },
       { key: "packingInstruction", label: "Packing Instruction", kind: "long", span: 1 },
       { key: "afrfForm", label: "Form", kind: "choice", options: ["Roll", "Sheet"], span: 1 },
       { key: "afrfColor", label: "Color", kind: "long" },

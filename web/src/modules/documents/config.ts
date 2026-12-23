@@ -9,6 +9,8 @@ export type Accent = "primary" | "neutral" | "success" | "warning" | "danger" | 
 export interface DocLayout {
   page: { size: "A4" | "A5" | "LETTER"; orientation: "portrait" | "landscape"; marginMm: number; fontSizePt: number; accent: Accent; density: "compact" | "comfortable" };
   header: {
+    /** The letterhead picture, when there is one, in place of logo and company text. */
+    showLetterhead: boolean;
     showLogo: boolean;
     logoAlign: "left" | "right";
     showCompanyName: boolean;
@@ -52,7 +54,7 @@ export interface DocTypeDef {
   /** Print a barcode of the document number by default. */
   barcode?: boolean;
   orientation?: "portrait" | "landscape";
-  /** Built-in layout is the title and the sections only: no letterhead, document no. / date or footer. */
+  /** Built-in layout is the title and the sections only (under the letterhead picture, when there is one): no company text, document no. / date or footer. */
   bare?: boolean;
   /** Section that came with the present content: a template saved without it takes the built-in content. */
   since?: string;
@@ -189,6 +191,7 @@ export function defaultLayout(t: DocType): DocLayout {
   return {
     page: { size: "A4", orientation: d.orientation ?? "portrait", marginMm: full ? 12 : 10, fontSizePt: full ? 9 : 8, accent: full ? "primary" : "neutral", density: full ? "comfortable" : "compact" },
     header: {
+      showLetterhead: true,
       showLogo: full,
       logoAlign: full ? "left" : "right",
       showCompanyName: full,

@@ -3,6 +3,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { DataTable, ErrorState, LoadingState, PageHeader, type Column } from "@/components/common";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Textarea } from "@/components/ui";
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "@/config/features";
 import { api, ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
@@ -217,10 +218,10 @@ function RoleEditor({ role, catalog }: { role: RoleDetail; catalog: PermissionDe
         </Card>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
-        {[...grouped.entries()].map(([module, areas]) => (
+        {[...grouped.entries()].filter(([module]) => SHOW_SAMPLE || module !== "sample").map(([module, areas]) => (
           <Card key={module} title={MODULE_LABELS[module] ?? module}>
             <div className="space-y-4">
-              {[...areas.entries()].map(([area, perms]) => (
+              {[...areas.entries()].filter(([area]) => SHOW_CUSTOMER_APPROVAL || area !== "Customer Approval").map(([area, perms]) => (
                 <div key={area}>
                   <p className="mb-2 text-xs font-semibold text-muted">{area}</p>
                   <div className="space-y-2">

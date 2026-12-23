@@ -29,6 +29,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "./features";
 
 /**
  * User journeys of the whole system. Each flow is one connected form at
@@ -49,7 +50,8 @@ export interface FlowStep {
 }
 
 export type FlowGroup = "Setup" | "Sample" | "Planning" | "Production" | "Machine" | "Quality" | "Finish";
-export const FLOW_GROUPS: FlowGroup[] = ["Setup", "Sample", "Planning", "Production", "Machine", "Quality", "Finish"];
+const ALL_GROUPS: FlowGroup[] = ["Setup", "Sample", "Planning", "Production", "Machine", "Quality", "Finish"];
+export const FLOW_GROUPS = ALL_GROUPS.filter((g) => SHOW_SAMPLE || g !== "Sample");
 
 export interface SystemFlow {
   id: string;
@@ -65,7 +67,7 @@ export interface SystemFlow {
   steps: FlowStep[];
 }
 
-export const SYSTEM_FLOWS: SystemFlow[] = [
+const ALL_FLOWS: SystemFlow[] = [
   // ----- Setup ---------------------------------------------------------------
   {
     id: "system-setup",
@@ -94,7 +96,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     keywords: ["master", "part", "machine", "process", "shift", "break", "rehat", "routine", "die", "defect", "speed", "kelajuan", "customer", "pelanggan", "supplier", "uom", "unit", "warehouse", "colour", "warna"],
     steps: [
       { id: "uom", title: "Units of measure", permission: "bom.view", keyIn: ["Unit code and name (PCS, M, M2, ROLL, KG …)"], result: "Every quantity field picks its unit from this list." },
-      { id: "customers", title: "Customers", permission: "bom.view", keyIn: ["Customer code and name", "Quality requirements: over / under delivery %, AQL, CoA, labels per roll, core, winding, splices", "Whether sales may confirm a sample for them"], result: "Master Cards, orders and samples suggest these customers; requirements show on the Job Order and traveller." },
+      { id: "customers", title: "Customers", permission: "bom.view", keyIn: ["Customer code and name", "Quality requirements: over / under delivery %, AQL, CoA, labels per roll, core, winding, splices"], result: "Master Cards, orders and samples suggest these customers; requirements show on the Job Order and traveller." },
       { id: "suppliers", title: "Suppliers", permission: "bom.view", keyIn: ["Supplier code and name"], result: "IQC lots and parts suggest them." },
       { id: "end-users", title: "End users", permission: "bom.view", keyIn: ["End user name (who uses the customer's product)"], result: "Master Cards suggest them." },
       { id: "warehouses", title: "Warehouses & locations", permission: "bom.view", keyIn: ["Warehouse and its locations (racks, shelves)"], result: "Die, print tool, ink and roll locations are picked from here. Stock itself stays in the WMS." },
@@ -127,7 +129,7 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
       { id: "sons", title: "Component Codes", keyIn: ["Material from Product Master", "Quantity basis per component"], result: "BOM revision 01." },
       { id: "part", title: "Part details", keyIn: ["Description, unit", "Customer and customer part no."], result: "The label's part code, added to Product Master for you." },
       { id: "card", title: "Master Card", keyIn: ["Header (measurement, customer, end user) and AFRF-CS", "Material spec: Manual QPA and die cut spec", "Process detail: routine, machines, setup time, output, speed"], result: "A draft Master Card; QPA is calculated by the server." },
-      { id: "release", title: "Release", keyIn: ["Confirm release (and the reason for a new revision)"], result: "Production Job Orders can be created from it. Blocked only when the label needs customer approval or a golden sample of this revision." },
+      { id: "release", title: "Release", keyIn: ["Confirm release (and the reason for a new revision)"], result: "Production Job Orders can be created from it." },
     ],
   },
 
@@ -569,6 +571,8 @@ export const SYSTEM_FLOWS: SystemFlow[] = [
     ],
   },
 ];
+
+export const SYSTEM_FLOWS = ALL_FLOWS.filter((f) => (SHOW_CUSTOMER_APPROVAL || f.id !== "customer-approval") && (SHOW_SAMPLE || f.id !== "sample"));
 
 /** Flows matching a search text (label, summary, who, keywords, step titles). */
 export function searchFlows(text: string) {

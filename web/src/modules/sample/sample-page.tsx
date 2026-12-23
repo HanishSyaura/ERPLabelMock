@@ -6,6 +6,7 @@ import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, type Colu
 import { StatusBadge } from "@/components/status";
 import { FormDialog, LookupField, useUrlFilters, type Picked } from "@/components/forms";
 import { Badge, Button, Card, Field, Input, Select, Textarea, type Tone } from "@/components/ui";
+import { SHOW_CUSTOMER_APPROVAL } from "@/config/features";
 import { api, qs } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
@@ -886,7 +887,7 @@ function AnswerDialog({ r, round: o, onClose }: { r: RequestDetail; round: Round
   return (
     <FormDialog
       title={`Customer answer to round ${o.roundNo}`}
-      description={`Approved: this is the golden sample of ${rev(o.card.revisionNo)}, ${r.requestNo} is closed, and its artwork and colours count as approved by the customer. It can't be changed afterwards.`}
+      description={`Approved: this is the golden sample of ${rev(o.card.revisionNo)}, ${r.requestNo} is closed${SHOW_CUSTOMER_APPROVAL ? ", and its artwork and colours count as approved by the customer" : ""}. It can't be changed afterwards.`}
       size="lg"
       confirmLabel="Save answer"
       done="Answer saved."
@@ -1059,7 +1060,7 @@ function CompareRounds({ rounds, productId }: { rounds: Round[]; productId: stri
       </div>
       {cards.size > 1 && productId && (
         <p className="mt-2 text-sm text-muted">
-          The rounds used different Master Card revisions. <Link className="link" to={`/bom/master-card/${productId}?tab=history`}>Compare the revisions</Link>
+          The rounds used different Master Card revisions. <Link className="link" to={`/bom/master-card/${productId}?mc=history`}>Compare the revisions</Link>
         </p>
       )}
     </Card>

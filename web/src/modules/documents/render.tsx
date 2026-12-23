@@ -45,7 +45,10 @@ export function DocumentPages(props: Props) {
         .filter((x): x is { s: DocLayout["sections"][number]; def: SectionDef; block: Block } => !!x.def && !!x.block),
     [layout.sections, def, data.blocks],
   );
-  const sig = useMemo(() => JSON.stringify([layout, data, props.letterhead]), [layout, data, props.letterhead]);
+  // The letterhead picture has its height only once it is loaded: measure again then.
+  const [pictures, setPictures] = useState(0);
+  const onPicture = () => setPictures((n) => n + 1);
+  const sig = useMemo(() => JSON.stringify([layout, data, props.letterhead, pictures]), [layout, data, props.letterhead, pictures]);
 
   useLayoutEffect(() => {
     const root = measureRef.current;
@@ -111,10 +114,10 @@ export function DocumentPages(props: Props) {
       {/* Off-screen measurement copy at the real content width. */}
       <div ref={measureRef} aria-hidden className={cn("doc-paper", `doc-accent-${layout.page.accent}`)} style={{ position: "absolute", left: -100_000, top: 0, width: contentW, fontSize: `${layout.page.fontSizePt}pt`, visibility: "hidden" }}>
         <div data-m="header-first" className="flow-root">
-          <Header {...props} first />
+          <Header {...props} first onPicture={onPicture} />
         </div>
         <div data-m="header-other" className="flow-root">
-          <Header {...props} first={false} />
+          <Header {...props} first={false} onPicture={onPicture} />
         </div>
         <div data-m="footer" className="flow-root">
           <Footer {...props} page={1} pages={1} />
@@ -160,7 +163,7 @@ export function DocumentPages(props: Props) {
   );
 }
 
-function Header({ layout, letterhead, data, first }: Props & { first: boolean }) {
+function Header({ layout, letterhead, data, first, onPicture }: Props & { first: boolean; onPicture?: () => void }) {
   const hd = layout.header;
   if (!first && hd.repeat === "first")
     return (
@@ -169,6 +172,7 @@ function Header({ layout, letterhead, data, first }: Props & { first: boolean })
         <span>{data.docNo}</span>
       </div>
     );
+  const picture = hd.showLetterhead && letterhead?.letterhead;
   const logo = hd.showLogo && letterhead?.logo ? <img src={letterhead.logo} alt="" className="h-[16mm] w-auto max-w-[45mm] object-contain" /> : null;
   const company = (
     <div className={cn("min-w-0", hd.logoAlign === "right" && "text-right")}>
@@ -186,6 +190,41 @@ function Header({ layout, letterhead, data, first }: Props & { first: boolean })
       {company}
     </div>
   );
+  const number = (hd.showDocNo || hd.showDocDate) && (
+    <p className="text-[0.95em]">
+      {hd.showDocNo && (
+        <>
+          <span className="doc-muted">No.</span> <span className="font-semibold">{data.docNo}</span>
+        </>
+      )}
+      {hd.showDocNo && hd.showDocDate && <span className="inline-block w-[5mm]" />}
+      {hd.showDocDate && (
+        <>
+          <span className="doc-muted">Date</span> {data.docDate}
+        </>
+      )}
+    </p>
+  );
+  // The picture has the logo, name and address in it (smaller on a compact page, so a Master Card stays on one sheet): only the title and the number go under it.
+  if (picture)
+    return (
+      <div className={cn("mb-[4mm]", hd.divider && "doc-accent-border border-b-2 pb-[2mm]")}>
+        <img src={picture} alt={letterhead?.companyName ?? ""} onLoad={onPicture} className={cn("block w-full object-contain object-left", layout.page.density === "compact" ? "mb-[2mm] max-h-[23mm]" : "mb-[3mm] max-h-[34mm]")} />
+        <div className="flex items-end justify-between gap-[5mm]">
+          <div className="min-w-0">
+            <p className="doc-accent-text text-[1.6em] leading-tight font-bold">{hd.title}</p>
+            {hd.subtitle && <p className="doc-muted text-[0.9em]">{hd.subtitle}</p>}
+            {number}
+          </div>
+          {hd.showBarcode && data.barcode && (
+            <div className="doc-barcode h-[13mm] w-[48mm] shrink-0">
+              <Barcode value={data.barcode} scale={2} height={8} />
+            </div>
+          )}
+        </div>
+        {hd.extraText && <p className="mt-[2mm] text-[0.9em] whitespace-pre-line">{hd.extraText}</p>}
+      </div>
+    );
   const title = (
     <div className={cn("shrink-0", hd.logoAlign === "right" ? "text-left" : "text-right")}>
       <p className="doc-accent-text text-[1.6em] leading-tight font-bold">{hd.title}</p>

@@ -53,7 +53,7 @@ export async function findMaterials(materials: string[]): Promise<{ found: Picke
   return { found: [...new Map(found.map((m) => [m.id, m])).values()], words: texts.filter((_, i) => !hits[i]) };
 }
 
-/** The Mate entry a Master Card starts with (the server does the same for a first draft). */
+/** The Material entry a Master Card starts with (the server does the same for a first draft). */
 export const cardMaterial = (materials: string[]) => materials.map((m) => m.trim()).filter(Boolean).join(" + ");
 /** The Color entry a Master Card starts with (the server does the same for a first draft). */
 export const cardColour = (count: string) => (Number(count) > 0 ? `${Number(count)}C` : "");

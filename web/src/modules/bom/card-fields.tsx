@@ -20,7 +20,7 @@ export const cardFields = (title: string) => SPEC_GROUPS.find((g) => g.title ===
 
 /**
  * The entries in their places, the same in New Master Card and the draft form (user request
- * 2026-12-23). Mate, Detail and Special Instruction are not entered any more.
+ * 2026-12-23). Material, Detail and Special Instruction are not entered any more.
  */
 type Entry = (f: SpecField) => ReactNode;
 const place = (entry: Entry, title: string, keys: SpecField["key"][], as: Partial<SpecField> = {}) => keys.map((key) => entry({ ...cardFields(title).find((f) => f.key === key)!, span: 1, ...as }));
@@ -112,6 +112,23 @@ export function CardField({ f, value, onChange, error, disabled, newLabel, place
 
 export const Th = ({ children, right }: { children: ReactNode; right?: boolean }) => <th className={cn("px-2 py-2", right && "text-right")}>{children}</th>;
 export const Num = ({ v }: { v: number | string | null | undefined }) => <td className="px-2 py-2 text-right tabular-nums">{v ?? "—"}</td>;
+
+/** Nothing entered: quiet, so what is there stands out. */
+export const NotEntered = () => <span className="font-normal text-muted">Not entered</span>;
+
+/** Read-only rows, label left and value right: the look of every block of the Master Card page. */
+export function FactRows({ items }: { items: { label: string; value: ReactNode }[] }) {
+  return (
+    <dl className="-my-2.5 divide-y divide-line text-sm">
+      {items.map((x) => (
+        <div key={x.label} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[8rem_minmax(0,1fr)]">
+          <dt className="text-muted">{x.label}</dt>
+          <dd className="min-w-0 font-medium break-words whitespace-pre-line">{x.value === undefined || x.value === null || x.value === "" ? <NotEntered /> : x.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /** Read-only pairs in the same places as the form; `null` leaves a place empty. */
 export function CardFacts({ items }: { items: ({ label: string; value: ReactNode; span?: SpecField["span"] } | null)[] }) {

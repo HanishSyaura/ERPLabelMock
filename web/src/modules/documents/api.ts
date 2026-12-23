@@ -20,6 +20,8 @@ export interface Letterhead {
   email: string | null;
   website: string | null;
   logo: string | null;
+  /** The whole letterhead as one picture; printed instead of logo, name and address. */
+  letterhead: string | null;
 }
 
 export const useDocumentTemplates = (p: { docType?: DocType; status?: "ACTIVE" | "INACTIVE" } = {}) =>

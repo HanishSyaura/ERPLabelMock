@@ -7,6 +7,7 @@ import { DataTable, PageHeader, SearchInput, type Column } from "@/components/co
 import { ColourField, FormDialog, LookupField, useUrlFilters, type Picked } from "@/components/forms";
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, Select, Textarea, type Tone } from "@/components/ui";
 import { api, qs } from "@/lib/api";
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "@/config/features";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { rev } from "./api";
@@ -317,13 +318,15 @@ export function CardApproval({ p, card }: { p: ProductDetail; card: CardView }) 
   const manage = can("bom.approval.manage");
   const [send, setSend] = useState<Subject | null>(null);
   const [rule, setRule] = useState(false);
-  const items = [
+  // Hidden for now: only the golden sample rule is left, and it keeps its own block.
+  const items = !SHOW_CUSTOMER_APPROVAL ? [] : [
     { key: "art", text: `Artwork ${rev(card.artwork.revisionNo)}`, approval: card.artwork.approval, subject: { kind: "DIGITAL_PROOF", artworkRevisionId: card.artwork.id } as Subject, sendable: true },
     ...card.colours.flatMap((c, i) => (c.standard && c.approval ? [{ key: `c${i}`, text: `${c.name}, ${c.standard.code} ${rev(c.standard.revisionNo)}`, approval: c.approval, subject: { kind: "COLOUR", colour: { id: c.standard.id, label: `${c.standard.code} – ${c.standard.name}` } } as Subject, sendable: c.standard.current }] : [])),
   ];
+  if (!SHOW_CUSTOMER_APPROVAL && !SHOW_SAMPLE) return null;
   return (
     <Card
-      title="Customer approval"
+      title={SHOW_CUSTOMER_APPROVAL ? "Customer approval" : "Sample approval"}
       actions={
         can("bom.mastercard.release") && (
           <Button size="sm" variant="ghost" onClick={() => setRule(true)}>
@@ -333,11 +336,11 @@ export function CardApproval({ p, card }: { p: ProductDetail; card: CardView }) 
       }
     >
       <p className="mb-2 text-sm text-muted">
-        {p.requireApproval ? "A revision can only be released when all of these are approved." : "For information: a revision can be released without it."}
-        {p.requireSample ? " It also needs an approved sample of exactly this revision." : ""}
+        {!SHOW_CUSTOMER_APPROVAL ? (p.requireSample ? "" : "For information: a revision can be released without an approved sample.") : p.requireApproval ? "A revision can only be released when all of these are approved." : "For information: a revision can be released without it."}
+        {p.requireSample ? (SHOW_CUSTOMER_APPROVAL ? " It also needs an approved sample of exactly this revision." : "A revision can only be released with an approved sample of exactly this revision.") : ""}
       </p>
       <ul className="divide-y divide-line text-sm">
-        {(p.requireSample || card.goldenSample) && (
+        {SHOW_SAMPLE && (p.requireSample || card.goldenSample) && (
           <li className="flex flex-wrap items-center justify-between gap-2 py-2">
             <span>Sample of {rev(card.revisionNo)}</span>
             <Badge tone={card.goldenSample ? "success" : "neutral"}>{card.goldenSample ? "Approved sample" : card.status === "SAMPLE" ? "Sample not approved yet" : "No sample yet"}</Badge>
@@ -376,11 +379,11 @@ function RuleDialog({ p, onClose }: { p: ProductDetail; onClose: () => void }) {
   const [on, setOn] = useState(p.requireApproval);
   const [sample, setSample] = useState(p.requireSample);
   return (
-    <FormDialog title={`Approval rule of ${p.productCode}`} done="Rule saved." refresh={REFRESH} onClose={onClose} onSave={() => api.put(`/products/${p.id}/require-approval`, { requireApproval: on, requireSample: sample })}>
+    <FormDialog title={`${SHOW_CUSTOMER_APPROVAL ? "Approval" : "Sample"} rule of ${p.productCode}`} done="Rule saved." refresh={REFRESH} onClose={onClose} onSave={() => api.put(`/products/${p.id}/require-approval`, { ...(SHOW_CUSTOMER_APPROVAL && { requireApproval: on }), requireSample: sample })}>
       {() => (
         <div className="space-y-3 sm:col-span-2">
-          <Checkbox label="Customer must approve before release" description="The artwork revision and every colour with a standard need an approved answer. Released Master Cards are not affected." checked={on} onChange={(e) => setOn(e.target.checked)} />
-          <Checkbox label="Approved sample needed before release" description="A sample of exactly the revision to release must be approved (Sample Request). Make the sample from the draft: it is frozen, then released as it is." checked={sample} onChange={(e) => setSample(e.target.checked)} />
+          {SHOW_CUSTOMER_APPROVAL && <Checkbox label="Customer must approve before release" description="The artwork revision and every colour with a standard need an approved answer. Released Master Cards are not affected." checked={on} onChange={(e) => setOn(e.target.checked)} />}
+          {SHOW_SAMPLE && <Checkbox label="Approved sample needed before release" description="A sample of exactly the revision to release must be approved (Sample Request). Make the sample from the draft: it is frozen, then released as it is." checked={sample} onChange={(e) => setSample(e.target.checked)} />}
         </div>
       )}
     </FormDialog>

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { SHOW_CUSTOMER_APPROVAL, SHOW_SAMPLE } from "@/config/features";
 import type { DownMachine } from "@/modules/planning/delivery-check";
 import type { Interruption } from "@/modules/planning/schedule-api";
 
@@ -32,8 +33,12 @@ export function groupByType(list: Notification[]) {
   return [...rows.values()];
 }
 
+const HIDDEN = [...(SHOW_CUSTOMER_APPROVAL ? [] : ["Customer approval"]), ...(SHOW_SAMPLE ? [] : ["Sample request", "Sample to approve", "Sample to send"])];
+/** Rows of a hidden feature stay on the server and are not shown. */
+const visible = (list: Notification[]) => list.filter((n) => !HIDDEN.includes(n.type));
+
 /** Under "planning", so every planning or shopfloor action refreshes it. */
-export const useNotifications = () => useQuery({ queryKey: ["planning", "notifications"], queryFn: () => api.get<Notification[]>("/dashboard/notifications"), refetchInterval: 60_000 });
+export const useNotifications = () => useQuery({ queryKey: ["planning", "notifications"], queryFn: () => api.get<Notification[]>("/dashboard/notifications"), refetchInterval: 60_000, select: visible });
 
 /** Put away (hours null = until it changes) or show again; the list refreshes after. */
 export function useHideNotification() {

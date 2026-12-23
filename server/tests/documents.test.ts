@@ -48,6 +48,13 @@ describe("document templates", () => {
     // Saving without a logo field keeps the logo.
     await a.put("/documents/settings", { companyName: "Acme Labels" }).expect(200);
     expect((await a.get("/documents/settings").expect(200)).body.data.logo).toBe("data:image/png;base64,iVBORw0KGgo=");
+    // The whole letterhead as one picture: same rules, kept when it is not sent, removed with null.
+    await a.put("/documents/settings", { companyName: "Acme Labels", letterhead: "data:image/svg+xml;base64,AAAA" }).expect(422);
+    await a.put("/documents/settings", { companyName: "Acme Labels", letterhead: "data:image/png;base64,iVBORw0KGgo=" }).expect(200);
+    await a.put("/documents/settings", { companyName: "Acme Labels" }).expect(200);
+    expect((await insp.get("/documents/settings").expect(200)).body.data).toMatchObject({ letterhead: "data:image/png;base64,iVBORw0KGgo=", logo: "data:image/png;base64,iVBORw0KGgo=" });
+    await a.put("/documents/settings", { companyName: "Acme Labels", letterhead: null }).expect(200);
+    expect((await insp.get("/documents/settings").expect(200)).body.data.letterhead).toBeNull();
     await insp.put("/documents/settings", { companyName: "Nope" }).expect(403);
   });
 

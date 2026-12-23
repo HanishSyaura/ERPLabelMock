@@ -2037,6 +2037,8 @@ model DocumentSetting {
   website        String?  @db.VarChar(120)
   /// Small PNG / JPEG logo as a data URL (max ~300 KB).
   logo           String?  @db.MediumText
+  /// Whole letterhead as one PNG / JPEG picture (data URL); printed instead of logo, name and address.
+  letterhead     String?  @db.MediumText
   updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime(3)
   updatedById    String?  @map("updated_by") @db.Char(36)
 

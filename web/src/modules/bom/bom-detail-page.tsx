@@ -2,7 +2,7 @@ import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { Navigate, useParams, useSearchParams } from "react-router";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Paged, Tabs } from "@/components/common";
 import { Badge, Button, Card, LinkButton } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -11,16 +11,64 @@ import { useAuth } from "@/stores/auth";
 import { fileUrl, rev, useArtworkRevisions, useBom, useBomHistory, useComponentRevisions, type BomDetail, type ComponentLine, type ComponentRevision, type LineChange } from "./api";
 import { detailText } from "./artwork-details";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
+import { FactRows } from "./card-fields";
 import { AddSonCodesDialog, EditArtworkDialog, EditSonCodeDialog, NoteConfirmDialog } from "./bom-dialogs";
 
-type Tab = "master-card" | "artwork" | "components" | "usage" | "history";
+export type PartCodeView = "artwork" | "components" | "history";
 
+/** Old tabs of this page → the tab of the label's page that holds them now. */
+const CARD_TAB: Record<string, string> = { components: "components", usage: "orders", history: "history", "master-card": "card" };
+
+/**
+ * One page per label (user request 2026-12-23): a Part Code with a Master Card opens as the
+ * Artwork and Component Codes tabs of it. Only a Part Code without one has this page.
+ */
 export function BomDetailPage() {
   const { id = "" } = useParams();
+  const [params] = useSearchParams();
   const bom = useBom(id);
   if (bom.isPending) return <LoadingState />;
   if (bom.error) return <ErrorState error={bom.error} onRetry={() => void bom.refetch()} />;
-  return <Detail bom={bom.data} />;
+  if (bom.data.finishedPart) return <Navigate to={`/bom/master-card/${bom.data.finishedPart.productId}?mc=${CARD_TAB[params.get("tab") ?? ""] ?? "artwork"}`} replace />;
+  return <WithoutCard bom={bom.data} />;
+}
+
+function WithoutCard({ bom }: { bom: BomDetail }) {
+  const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const raw = params.get("tab");
+  const tab: PartCodeView = raw === "components" || raw === "history" ? raw : "artwork";
+  const active = bom.status === "ACTIVE";
+  return (
+    <>
+      <PageHeader title={bom.labelDescription} crumbs={[{ label: "Master Card", to: "/bom" }, { label: bom.fatherCode }]} />
+      <div className="edge lift mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-warning-soft px-4 py-3 text-warning">
+        <div className="min-w-0">
+          <p className="font-bold">No Master Card yet</p>
+          <p className="text-sm">{active ? "Create it from this Part Code: its artwork and Component Codes are used as they are." : "Activate the Part Code first."}</p>
+        </div>
+        {active && can("bom.product.manage") && can("bom.material.manage") && <LinkButton to={`/bom/new-product?parent=${bom.id}`}>Create Master Card</LinkButton>}
+      </div>
+      <Tabs<PartCodeView>
+        value={tab}
+        onChange={(t) => setParams(withParams({ tab: t === "artwork" ? null : t }), { replace: true })}
+        tabs={[
+          { id: "artwork", label: "Artwork" },
+          { id: "components", label: `Component Codes (${bom.components.length})` },
+          { id: "history", label: "History" },
+        ]}
+      />
+      <PartCodePanel bom={bom} view={tab} />
+    </>
+  );
+}
+
+/** The Part Code tabs of the label's page. */
+export function PartCodeTab({ bomId, view }: { bomId: string; view: PartCodeView }) {
+  const bom = useBom(bomId);
+  if (bom.isPending) return <LoadingState />;
+  if (bom.error) return <ErrorState error={bom.error} onRetry={() => void bom.refetch()} />;
+  return <PartCodePanel bom={bom.data} view={view} />;
 }
 
 type Dialog =
@@ -32,84 +80,67 @@ type Dialog =
   | { kind: "restoreArtwork"; revisionNo: number }
   | { kind: "restoreComponents"; revisionNo: number };
 
-function Detail({ bom }: { bom: BomDetail }) {
+function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
   const { can } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) || "artwork";
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const close = () => setDialog(null);
   const active = bom.status === "ACTIVE";
   const compRev = bom.componentRevision?.revisionNo ?? 0;
-  const newCard = `/bom/new-product?parent=${bom.id}`;
-  const canCreateCard = active && can("bom.product.manage") && can("bom.material.manage");
 
   return (
-    <>
-      <PageHeader
-        title={bom.fatherCode}
-        description={bom.labelDescription}
-        crumbs={[{ label: "Master Card", to: "/bom" }, { label: bom.fatherCode }]}
-        actions={
-          <>
-            {bom.finishedPart ? <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}`}>Open Master Card</LinkButton> : canCreateCard && <LinkButton variant="primary" to={newCard}>Create Master Card</LinkButton>}
-            {can("bom.status") && (
-              <Button onClick={() => setDialog({ kind: "status" })} variant={active ? "secondary" : "primary"}>
-                {active ? "Deactivate" : "Activate"}
-              </Button>
-            )}
-            {(can("bom.edit") || can("bom.artwork.upload")) && (
-              <Button icon={<Pencil className="size-4" />} onClick={() => setDialog({ kind: "artwork" })}>
-                Edit artwork
-              </Button>
-            )}
-          </>
-        }
-      />
-
+    <div className="space-y-5">
       {!active && (
-        <div className="mb-4 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
+        <div className="rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
           This Part Code is inactive: it can't be used for new Production Job Orders. History is kept.
         </div>
       )}
 
-      {/* Section A – Artwork Information */}
-      <Card title="Artwork Information" className="mb-4">
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-          <ArtworkPreview file={bom.artwork.file} />
-          <dl className="grid content-start gap-x-4 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]">
-            <Info label="Part Code">
-              <span className="font-semibold">{bom.fatherCode}</span>
-            </Info>
-            <Info label="Label Description">{bom.labelDescription}</Info>
-            <Info label="Material Code / Specification">{bom.artwork.materials.length ? bom.artwork.materials.map((m, i) => <span key={i} className="block">{m}</span>) : "—"}</Info>
-            <Info label="Color (quantity)">{bom.artwork.colourCount ?? "—"}</Info>
-            <Info label="Measurement (H x W)">{bom.artwork.labelHeightMm !== null ? `${bom.artwork.labelHeightMm} mm x ${bom.artwork.labelWidthMm} mm` : "—"}</Info>
-            <Info label="Artwork File">{bom.artwork.file.originalName}</Info>
-            <Info label="Current Revision">
-              <span className="flex flex-wrap gap-1.5">
-                <Badge tone="primary">Artwork {rev(bom.artwork.revisionNo)}</Badge>
-                <Badge tone="info">{compRev ? `BOM ${rev(compRev)}` : "No component list yet"}</Badge>
-              </span>
-            </Info>
-            <Info label="Status">
-              <Badge tone={active ? "success" : "neutral"}>{active ? "Active" : "Inactive"}</Badge>
-            </Info>
-            <Info label="Created">
-              {formatDateTime(bom.createdAt)} · {bom.createdBy}
-            </Info>
-            <Info label="Last Updated">
-              {formatDateTime(bom.updatedAt)} · {bom.updatedBy}
-            </Info>
-          </dl>
-        </div>
-      </Card>
+      {view === "artwork" && (
+        <>
+          <Card
+            title="Artwork"
+            actions={
+              <div className="flex flex-wrap gap-2">
+                {can("bom.status") && (
+                  <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "status" })}>
+                    {active ? "Deactivate Part Code" : "Activate Part Code"}
+                  </Button>
+                )}
+                {(can("bom.edit") || can("bom.artwork.upload")) && (
+                  <Button size="sm" icon={<Pencil className="size-4" />} onClick={() => setDialog({ kind: "artwork" })}>
+                    Edit artwork
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            <div className="grid gap-6 lg:grid-cols-2">
+              <ArtworkPreview file={bom.artwork.file} />
+              <FactRows
+                items={[
+                  { label: "Part Code", value: bom.fatherCode },
+                  { label: "Artwork Rev", value: rev(bom.artwork.revisionNo) },
+                  { label: "Label Description", value: bom.labelDescription },
+                  { label: "Material", value: bom.artwork.materials.length ? bom.artwork.materials.map((m, i) => <span key={i} className="block">{m}</span>) : null },
+                  { label: "Color (quantity)", value: bom.artwork.colourCount },
+                  { label: "Measurement (H × W)", value: bom.artwork.labelHeightMm !== null ? `${bom.artwork.labelHeightMm} × ${bom.artwork.labelWidthMm} mm` : null },
+                  { label: "Created", value: `${formatDateTime(bom.createdAt)} · ${bom.createdBy ?? "—"}` },
+                  { label: "Last Updated", value: `${formatDateTime(bom.updatedAt)} · ${bom.updatedBy ?? "—"}` },
+                ]}
+              />
+            </div>
+          </Card>
+          <Heading>Artwork revisions</Heading>
+          <ArtworkRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreArtwork", revisionNo: n })} />
+        </>
+      )}
 
-      {/* Section B – BOM Component List */}
+      {view === "components" && (
+        <>
       <Card
-        className="mb-6"
         title={
           <span>
-            BOM Component List <span className="font-normal text-muted">· {bom.components.length} Component Code{bom.components.length === 1 ? "" : "s"}</span>
+            Component Codes <span className="font-normal text-muted">· {compRev ? `BOM ${rev(compRev)}` : "no revision yet"}</span>
           </span>
         }
         actions={
@@ -145,46 +176,11 @@ function Detail({ bom }: { bom: BomDetail }) {
         )}
       </Card>
 
-      <Tabs<Tab>
-        value={tab}
-        onChange={(t) => setParams(withParams({ tab: t === "artwork" ? null : t }), { replace: true })}
-        tabs={[
-          { id: "artwork", label: "Artwork revisions" },
-          { id: "master-card", label: bom.finishedPart ? `Master Card · ${bom.finishedPart.code}` : "Master Card" },
-          { id: "components", label: "BOM revisions" },
-          { id: "usage", label: "Production usage" },
-          { id: "history", label: "History" },
-        ]}
-      />
-      {tab === "master-card" &&
-        (bom.finishedPart ? (
-          <Card>
-            <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-sm">
-                <p className="font-medium">Part code {bom.finishedPart.code}</p>
-                <p className="text-muted">{bom.finishedPart.currentCardRevNo ? `Master Card ${rev(bom.finishedPart.currentCardRevNo)} is released for production.` : "No Master Card released yet."} Open it to edit, revise or release the card.</p>
-              </div>
-              <LinkButton variant="primary" to={`/bom/master-card/${bom.finishedPart.productId}`}>
-                Open Master Card
-              </LinkButton>
-            </div>
-          </Card>
-        ) : (
-          <Card>
-            <div className="flex flex-col items-start gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-muted">This Part Code has no Master Card yet. {active ? "Create it from here: the artwork and Component Codes above are used as they are." : "Activate the Part Code first."}</p>
-              {canCreateCard && (
-                <LinkButton variant="primary" to={newCard}>
-                  Create Master Card
-                </LinkButton>
-              )}
-            </div>
-          </Card>
-        ))}
-      {tab === "artwork" && <ArtworkRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreArtwork", revisionNo: n })} />}
-      {tab === "components" && <ComponentRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreComponents", revisionNo: n })} />}
-      {tab === "usage" && <ProductionUsage bom={bom} />}
-      {tab === "history" && <History bomId={bom.id} />}
+          <Heading>BOM revisions</Heading>
+          <ComponentRevisions bom={bom} onRestore={(n) => setDialog({ kind: "restoreComponents", revisionNo: n })} />
+        </>
+      )}
+      {view === "history" && <History bomId={bom.id} />}
 
       {dialog?.kind === "artwork" && <EditArtworkDialog bom={bom} onClose={close} />}
       {dialog?.kind === "add" && <AddSonCodesDialog bom={bom} onClose={close} />}
@@ -233,16 +229,11 @@ function Detail({ bom }: { bom: BomDetail }) {
           onClose={close}
         />
       )}
-    </>
+    </div>
   );
 }
 
-const Info = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="contents">
-    <dt className="text-muted">{label}</dt>
-    <dd className="min-w-0 break-words">{children}</dd>
-  </div>
-);
+const Heading = ({ children }: { children: ReactNode }) => <h2 className="font-display text-base font-semibold tracking-tight">{children}</h2>;
 
 function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCodeId" | "materialId" | "status" | "materialActive"> & Partial<ComponentLine>)[]; actions?: (l: ComponentLine) => ReactNode }) {
   return (
@@ -253,12 +244,10 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
         <thead className="bg-surface-2 text-xs font-medium text-muted">
           <tr>
             <th className="px-4 py-2">Component Code</th>
-            <th className="px-3 py-2">Component / Material Code</th>
-            <th className="px-3 py-2">Component / Material Description</th>
+            <th className="px-3 py-2">Material</th>
             <th className="px-3 py-2 text-right">Required Qty</th>
             <th className="px-3 py-2">Unit</th>
             <th className="hidden px-3 py-2 md:table-cell">Remarks</th>
-            {actions && <th className="px-3 py-2">Status</th>}
             {actions && <th className="px-4 py-2" />}
           </tr>
         </thead>
@@ -266,9 +255,9 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
           {shown.map((l) => (
             <tr key={l.sonCode}>
               <td className="px-4 py-2 font-medium whitespace-nowrap">{l.sonCode}</td>
-              <td className="px-3 py-2 whitespace-nowrap">{l.materialCode}</td>
               <td className="px-3 py-2">
-                {l.materialDescription}
+                <span className="block font-medium">{l.materialCode}</span>
+                <span className="text-muted">{l.materialDescription}</span>
                 {l.materialActive === false && (
                   <Badge tone="warning" className="ml-2">
                     Material inactive
@@ -278,11 +267,6 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
               <td className="px-3 py-2 text-right tabular-nums">{l.quantity ?? <span className="text-muted">—</span>}</td>
               <td className="px-3 py-2">{l.uom ?? <span className="text-muted">—</span>}</td>
               <td className="hidden max-w-xs px-3 py-2 text-muted md:table-cell">{l.remarks ?? "—"}</td>
-              {actions && (
-                <td className="px-3 py-2">
-                  <Badge tone="success">Active</Badge>
-                </td>
-              )}
               {actions && <td className="px-4 py-2">{actions(l as ComponentLine)}</td>}
             </tr>
           ))}
@@ -445,28 +429,15 @@ function RevisionLines({ bomId, revisionNo }: { bomId: string; revisionNo: numbe
   );
 }
 
-/** Orders belong to the Master Card of the part that owns this Part Code. */
-function ProductionUsage({ bom }: { bom: BomDetail }) {
-  return (
-    <Card>
-      <EmptyState
-        title={bom.finishedPart ? `Orders for ${bom.finishedPart.code} are on its Master Card` : "No orders can use this Part Code yet"}
-        description={bom.finishedPart ? "Each order keeps the exact artwork and BOM revisions it was created with." : "It needs a finished-good part with a released Master Card first."}
-        action={bom.finishedPart && <LinkButton to={`/bom/master-card/${bom.finishedPart.productId}?mc=orders`}>See orders</LinkButton>}
-      />
-    </Card>
-  );
-}
-
 function History({ bomId }: { bomId: string }) {
   const h = useBomHistory(bomId);
   if (h.isPending) return <LoadingState />;
   if (h.error) return <ErrorState error={h.error} onRetry={() => void h.refetch()} />;
   return (
-    <div className="rounded-md edge bg-surface">
-      <ul className="divide-y divide-line">
+    <Card title="Part Code history">
+      <ul className="-my-3 divide-y divide-line">
         {h.data.map((row) => (
-          <li key={row.id} className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:gap-4">
+          <li key={row.id} className="flex flex-col gap-1 py-3 text-sm sm:flex-row sm:gap-4">
             <span className="shrink-0 text-xs text-muted sm:w-40">{formatDateTime(row.occurredAt)}</span>
             <span className="min-w-0 flex-1">
               <span className="font-medium">{humanize(row.action)}</span> <span className="text-muted">by {row.userName ?? "system"}</span>
@@ -475,6 +446,6 @@ function History({ bomId }: { bomId: string }) {
           </li>
         ))}
       </ul>
-    </div>
+    </Card>
   );
 }

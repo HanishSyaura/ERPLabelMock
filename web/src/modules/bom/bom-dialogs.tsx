@@ -18,7 +18,7 @@ import { ReasonCodeSelect, type ReasonOption } from "@/modules/planning/reason-s
 /** Refresh every BOM query (list, detail, revisions, history). */
 function useBomMutation<V, R>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSettled: () => qc.invalidateQueries({ queryKey: ["boms"] }) });
+  return useMutation({ mutationFn: fn, onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ["boms"] }), qc.invalidateQueries({ queryKey: ["products"] })]) });
 }
 
 /** Field errors go to the form; everything else to a toast. Returns the ApiError for special codes. */

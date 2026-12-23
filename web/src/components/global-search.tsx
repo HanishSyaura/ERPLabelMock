@@ -3,6 +3,7 @@ import { Route, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { searchFlows } from "@/config/user-flows";
+import { SHOW_SAMPLE } from "@/config/features";
 import { api, qs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Spinner } from "./ui";
@@ -31,7 +32,7 @@ export function GlobalSearch() {
     const t = setTimeout(() => setDebounced(q.trim()), 220);
     return () => clearTimeout(t);
   }, [q]);
-  const records = useQuery({ queryKey: ["dashboard", "find", debounced], queryFn: () => api.get<Hit[]>(`/dashboard/find${qs({ q: debounced })}`), enabled: debounced.length >= 2 });
+  const records = useQuery({ queryKey: ["dashboard", "find", debounced], queryFn: () => api.get<Hit[]>(`/dashboard/find${qs({ q: debounced })}`), select: (hits) => hits.filter((h) => SHOW_SAMPLE || h.type !== "Sample request"), enabled: debounced.length >= 2 });
   const flows = useMemo(() => searchFlows(q.trim()).slice(0, 5), [q]);
   const list: Hit[] = useMemo(
     () => [...flows.map((f) => ({ type: "Flow", label: f.label, detail: f.summary, path: `/flows/${f.id}` })), ...(debounced.length >= 2 ? (records.data ?? []) : [])],

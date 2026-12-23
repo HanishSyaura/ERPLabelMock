@@ -1,10 +1,11 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { Prisma } from "../../generated/prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
 import { body, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
+import { DAY_KEY, dayRange } from "../../lib/day";
 import { requireUser } from "../../middleware/context";
 import { normQty } from "./bom.rules";
 import { activeCustomer, codeContains, customerOfArtNo, partCodeOf, peekArtNo } from "./art-no";
@@ -72,16 +73,31 @@ const listSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   q: z.string().trim().max(100).optional(),
   status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
-  /** with = linked to a product, without = no product yet. */
-  product: z.enum(["with", "without"]).optional(),
+  /** with / without = linked to a product or not; ready = released, unreleased = never released, draft = has a draft. */
+  product: z.enum(["with", "without", "ready", "unreleased", "draft"]).optional(),
   /** Customer code of the Customer Master. */
   customer: z.string().trim().max(20).optional(),
   partCode: z.string().trim().max(40).optional(),
   label: z.string().trim().max(100).optional(),
+  /** Material Code or description, or Component Code. */
+  material: z.string().trim().max(100).optional(),
+  endUser: z.string().trim().max(100).optional(),
+  uom: z.string().trim().max(10).optional(),
+  artworkRev: z.coerce.number().int().min(1).max(100_000).optional(),
+  updatedFrom: z.string().regex(DAY_KEY, "Enter a date").optional(),
+  updatedTo: z.string().regex(DAY_KEY, "Enter a date").optional(),
   sort: z
     .enum(["fatherCode:asc", "fatherCode:desc", "labelDescription:asc", "labelDescription:desc", "updatedAt:asc", "updatedAt:desc"])
     .default("updatedAt:desc"),
 });
+
+const CARD_FILTER = {
+  with: { isNot: null },
+  without: { is: null },
+  ready: { is: { currentCardRevNo: { gt: 0 } } },
+  unreleased: { is: { currentCardRevNo: 0 } },
+  draft: { is: { cards: { some: { status: "DRAFT" } } } },
+} satisfies Record<string, Prisma.BomWhereInput["product"]>;
 
 export function bomRoutes(deps: Deps) {
   const r = Router();
@@ -107,6 +123,19 @@ export function bomRoutes(deps: Deps) {
     };
   }
 
+  /** End user on the card of each product: the released revision, or the newest one when none is released. */
+  async function endUsers(productIds?: string[]) {
+    if (productIds && !productIds.length) return new Map<string, string>();
+    const rows = await db.$queryRaw<{ productId: string; endUser: string | null }[]>`
+      SELECT c.product_id AS productId, JSON_UNQUOTE(JSON_EXTRACT(c.spec, '$.endUser')) AS endUser
+      FROM master_card_revisions c JOIN products p ON p.id = c.product_id
+      WHERE c.revision_no = IF(p.current_card_rev_no > 0, p.current_card_rev_no, (SELECT MAX(x.revision_no) FROM master_card_revisions x WHERE x.product_id = p.id))
+      ${productIds ? Prisma.sql`AND c.product_id IN (${Prisma.join(productIds)})` : Prisma.empty}`;
+    // A JSON null reads as the word "null".
+    return new Map(rows.flatMap((r) => (r.endUser && r.endUser !== "null" ? [[r.productId, r.endUser] as const] : [])));
+  }
+  const withEndUser = async (term: string) => [...(await endUsers())].filter(([, name]) => name.toLowerCase().includes(term.toLowerCase())).map(([id]) => id);
+
   // ----- list ---------------------------------------------------------------
   r.get("/", requirePermission("bom.view"), async (req, res) => {
     const q = query(req, listSchema);
@@ -115,10 +144,17 @@ export function bomRoutes(deps: Deps) {
       AND: [
         ...(q.customer ? [await ofCustomer(q.customer)] : []),
         ...(q.partCode ? [codeContains(q.partCode)] : []),
-        ...(q.label ? [{ labelDescription: { contains: q.label } }] : []),
+        ...(q.label ? [{ OR: [{ labelDescription: { contains: q.label } }, { product: { is: { name: { contains: q.label } } } }] }] : []),
+        ...(q.material ? [{ sonCodes: { some: { status: "ACTIVE" as const, OR: [{ sonCode: { contains: q.material } }, { material: { is: { OR: [{ code: { contains: q.material } }, { description: { contains: q.material } }] } } }] } } }] : []),
+        // Inactive as the list shows it: the Part Code or its finished good.
+        ...(q.status === "INACTIVE" ? [{ OR: [{ status: "INACTIVE" as const }, { product: { is: { status: "INACTIVE" as const } } }] }] : []),
+        ...(q.status === "ACTIVE" ? [{ status: "ACTIVE" as const }, { OR: [{ product: { is: null } }, { product: { is: { status: "ACTIVE" as const } } }] }] : []),
+        ...(q.endUser ? [{ product: { is: { id: { in: await withEndUser(q.endUser) } } } }] : []),
+        ...(q.uom ? [{ product: { is: { uom: q.uom } } }] : []),
+        ...(q.product ? [{ product: CARD_FILTER[q.product] }] : []),
       ],
-      ...(q.status ? { status: q.status } : {}),
-      ...(q.product === "with" ? { product: { isNot: null } } : q.product === "without" ? { product: { is: null } } : {}),
+      ...(q.artworkRev ? { currentArtworkRevNo: q.artworkRev } : {}),
+      ...(q.updatedFrom || q.updatedTo ? { updatedAt: { ...(q.updatedFrom ? { gte: dayRange(q.updatedFrom).start } : {}), ...(q.updatedTo ? { lt: dayRange(q.updatedTo).end } : {}) } } : {}),
       ...(q.q
         ? {
             OR: [
@@ -137,26 +173,30 @@ export function bomRoutes(deps: Deps) {
         orderBy: { [field]: dir },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
-        include: { product: { select: { id: true, productCode: true, name: true, customerName: true, status: true, currentCardRevNo: true, cards: { where: { status: "DRAFT" }, select: { revisionNo: true } } } } },
+        include: { product: { select: { id: true, productCode: true, name: true, customerName: true, uom: true, status: true, currentCardRevNo: true, cards: { where: { status: "DRAFT" }, select: { revisionNo: true } } } } },
       }),
     ]);
     const ids = rows.map((b) => b.id);
-    const [artworks, sonCounts, names] = await Promise.all([
+    const [artworks, sons, customers, endUserOf, names] = await Promise.all([
       rows.length
         ? db.bomArtworkRevision.findMany({
             where: { OR: rows.map((b) => ({ bomId: b.id, revisionNo: b.currentArtworkRevNo })) },
             include: { file: true },
           })
         : [],
-      db.bomSonCode.groupBy({ by: ["bomId"], where: { bomId: { in: ids }, status: "ACTIVE" }, _count: { _all: true } }),
+      db.bomSonCode.findMany({ where: { bomId: { in: ids }, status: "ACTIVE" }, orderBy: { sonCode: "asc" }, select: { bomId: true, sonCode: true, material: { select: { code: true, description: true } } } }),
+      db.customer.findMany({ select: { code: true, name: true } }),
+      endUsers(rows.flatMap((b) => (b.product ? [b.product.id] : []))),
       userNames(rows.map((b) => b.updatedById)),
     ]);
     const artworkOf = new Map(artworks.map((a) => [a.bomId, a]));
-    const countOf = new Map(sonCounts.map((c) => [c.bomId, c._count._all]));
+    // Longest code first: "A-B-00001" belongs to customer "A-B", not "A".
+    customers.sort((a, b) => b.code.length - a.code.length);
     res.json(
       ok(
         rows.map((b) => {
           const art = artworkOf.get(b.id);
+          const used = sons.filter((s) => s.bomId === b.id);
           return {
             id: b.id,
             fatherCode: partCodeOf(b),
@@ -164,7 +204,9 @@ export function bomRoutes(deps: Deps) {
             status: b.status,
             artworkRevision: b.currentArtworkRevNo,
             componentRevision: b.currentComponentRevNo,
-            sonCount: countOf.get(b.id) ?? 0,
+            customerName: b.product?.customerName ?? customers.find((c) => b.fatherCode.startsWith(`${c.code}-`))?.name ?? null,
+            sonCount: used.length,
+            materials: used.map((s) => ({ sonCode: s.sonCode, code: s.material.code, description: s.material.description })),
             artworkFile: art ? fileView(art.file) : null,
             updatedAt: b.updatedAt,
             updatedBy: names.get(b.updatedById) ?? null,
@@ -174,6 +216,8 @@ export function bomRoutes(deps: Deps) {
                   productCode: b.product.productCode,
                   name: b.product.name,
                   customerName: b.product.customerName,
+                  uom: b.product.uom,
+                  endUser: endUserOf.get(b.product.id) ?? null,
                   status: b.product.status,
                   currentCardRevNo: b.product.currentCardRevNo,
                   draftRevNo: b.product.cards[0]?.revisionNo ?? null,
