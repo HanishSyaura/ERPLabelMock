@@ -1,7 +1,7 @@
 import { Check, House, LayoutGrid, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
-import { AREAS, areaOfModule, canSeePage, DASHBOARD, locateNav, MODULES_PATH, NAV_MODULES, type Area, type NavModule } from "@/config/navigation";
+import { AREAS, areaOfPath, canSeePage, DASHBOARD, MODULES_PATH, NAV_MODULES, type Area, type NavModule } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { PopLabel, PopMenu } from "./pop-menu";
@@ -31,7 +31,7 @@ export function ModuleSwitcher() {
   const { pathname } = useLocation();
   const modules = useVisibleModules();
   const home = pathname === MODULES_PATH;
-  const here = home ? null : (areaOfModule(locateNav(pathname)?.module.id ?? "")?.id ?? (pathname === DASHBOARD.path ? "mes" : null));
+  const here = home ? null : (areaOfPath(pathname)?.id ?? (pathname === DASHBOARD.path ? "mes" : null));
   const close = () => setAnchor(null);
   const Icon = home ? House : LayoutGrid;
 

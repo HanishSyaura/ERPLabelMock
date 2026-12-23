@@ -1,7 +1,7 @@
 import { ChevronDown, KeyRound, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router";
-import { areaOfModule, locateNav, MODULES_PATH } from "@/config/navigation";
+import { areaOfPath, locateNav, MODULES_PATH } from "@/config/navigation";
 import { recordRecentPage } from "@/lib/recent-pages";
 import { cn } from "@/lib/utils";
 import { NotificationBell } from "@/modules/notifications/bell";
@@ -117,7 +117,7 @@ export function AppShell() {
   }, [userId, pageId]);
   // The area on screen gives the app its colour (index.css): the colour of the menu shown, so one
   // for all of MES with the Whiteboard and journeys. Neutral on the Modules page; none outside the shell (sign-in, handheld).
-  const moduleId = launcher ? "home" : ((nav && areaOfModule(nav.module.id)?.id) ?? "mes");
+  const moduleId = launcher ? "home" : (areaOfPath(pathname)?.id ?? "mes");
   useLayoutEffect(() => {
     document.documentElement.dataset.module = moduleId;
     return () => void delete document.documentElement.dataset.module;

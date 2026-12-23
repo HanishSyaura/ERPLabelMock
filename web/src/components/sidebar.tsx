@@ -1,7 +1,7 @@
 import { AlignJustify, ChevronDown, LayoutGrid, LayoutList, PanelLeftClose, PanelLeftOpen, ScanLine, Search, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { AREAS, areaOfModule, DASHBOARD, locateNav, type Area, type NavModule, type NavPage } from "@/config/navigation";
+import { AREAS, areaOfPath, DASHBOARD, locateNav, type Area, type NavModule, type NavPage } from "@/config/navigation";
 import { recentPages } from "@/lib/recent-pages";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
@@ -72,7 +72,7 @@ export function Sidebar({ collapsed, onCollapse, onNavigate }: { collapsed?: boo
   const visible = useVisibleModules();
   const { can, session } = useAuth();
   const { pathname } = useLocation();
-  const area = areaOfModule(locateNav(pathname)?.module.id ?? "") ?? AREAS.find((a) => a.id === "mes")!;
+  const area = areaOfPath(pathname) ?? AREAS.find((a) => a.id === "mes")!;
   const [sort, setSort] = useKept<Sort>("mes.menu.sort", ["menu", "recent", "alpha"], "menu");
   const [view, setView] = useKept<View>("mes.menu.view", ["list", "compact", "grid"], "list");
   const [q, setQ] = useState<string | null>(null);

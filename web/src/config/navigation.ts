@@ -12,7 +12,7 @@ import {
   Cog,
   LayoutTemplate,
   Package,
-  Scissors,
+  Stamp,
   ScrollText,
   Users,
   Settings,
@@ -198,7 +198,7 @@ export interface Area {
 export const AREAS: Area[] = [
   { id: "core", label: "Core", summary: "Parts, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
     { id: "parts", label: "Parts & Units", icon: Package, pages: ["part-master", "part-group-master", "part-category-master", "unit-of-measure"] },
-    { id: "tooling", label: "Tooling", icon: Scissors, pages: ["die-cut-master", "print-tool-master"] },
+    { id: "tooling", label: "Print Tooling", icon: Stamp, pages: ["print-tool-master"] },
     { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
     { id: "quality", label: "QC & Reason Codes", icon: ClipboardCheck, pages: ["defect-master", "inspection-template", "reason-code", "colour-standard-master"] },
     { id: "partners", label: "Customers & Suppliers", icon: Users, pages: ["customer-master", "end-user-master", "supplier-master"] },
@@ -216,6 +216,9 @@ export const AREAS: Area[] = [
 ];
 export const MODULES_PATH = "/modules";
 export const areaOfModule = (moduleId: string) => AREAS.find((a) => a.modules.includes(moduleId));
+
+/** Area of the page on screen; a master data page that is not in the menu (Die Cut Master) is still Core. */
+export const areaOfPath = (pathname: string) => areaOfModule(locateNav(pathname)?.module.id ?? (pathname.startsWith("/master-data/") ? "master-data" : ""));
 
 export const DASHBOARD = { label: "Production Whiteboard", path: "/", icon: LayoutDashboard };
 export const JOURNEYS = { label: "User Journeys", path: "/flows", icon: Route };
