@@ -1,5 +1,5 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Loader2, Plus, Trash2 } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { PageHeader, SearchInput } from "@/components/common";
@@ -11,21 +11,20 @@ import { rev, useUoms, type BomRow } from "@/modules/bom/api";
 import { ArtworkThumb } from "@/modules/bom/artwork";
 import { allowanceText, BOM_QTY_WARNING, groupQty, needParts, requirementQuery, validQty } from "@/modules/bom/material-need";
 import { useProduct, useProducts } from "@/modules/bom/product-api";
-import { PRIORITIES, useRoutines } from "./api";
-import type { MrsTemplate } from "./ops-api";
+import { PRIORITIES, useRoutines, type PjoDetail } from "./api";
 
 /**
  * New Production Job Order as one journey, start to end:
  *   1 Product      finished-good part with a released Master Card (or a Part Code without a part)
- *   2 Order        quantity, customer PO, required date, priority
- *   3 Job Orders   split the order for the shopfloor (route from the Master Card)
- *   4 Material     MRS per Job Order: QPA × quantity + waste allowance, calculated by the server from the Master Card
- *   5 Review       release now or keep as draft, then create
+ *   2 Order        quantity, customer PO, required date, priority (route from the Master Card)
+ *   3 Material     what the MRS will ask for: QPA × quantity + waste allowance, from the Master Card
+ *   4 Review       release now (makes the MRS and sends it to the WMS) or keep as draft, then create
  *   Done           what was created and what happens next on the floor
+ * The order is one job (user request 2026-12-23). An order from Sales is made by its sales order.
  * Everything is created through the normal APIs, one call after another; if
  * one fails, what was already created stays and the screen says so.
  */
-type StepId = "product" | "order" | "jobs" | "material" | "review" | "done";
+type StepId = "product" | "order" | "material" | "review" | "done";
 
 interface Pick {
   bomId: string;
@@ -35,17 +34,11 @@ interface Pick {
   artworkFile: BomRow["artworkFile"];
   cardRev: number | null;
 }
-interface JobRow {
-  quantity: string;
-  plannedDate: string;
-}
 interface Created {
   label: string;
   ref: string;
   to: string;
 }
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 export function NewPjoJourneyPage() {
   const { can } = useAuth();
@@ -56,11 +49,8 @@ export function NewPjoJourneyPage() {
   const [step, setStep] = useState<StepId>("product");
   const [pick, setPick] = useState<Pick | null>(null);
   const [order, setOrder] = useState({ orderQty: "", uom: "PCS", customerRef: "", requiredDate: "", priority: "NORMAL", remarks: "" });
-  const [jobs, setJobs] = useState<JobRow[]>([{ quantity: "", plannedDate: today() }]);
   const [routineId, setRoutineId] = useState("");
   const [releaseOrder, setReleaseOrder] = useState(can("planning.pjo.release"));
-  const [releaseJobs, setReleaseJobs] = useState(can("planning.jo.release"));
-  const [raiseMrs, setRaiseMrs] = useState(can("planning.mrs.issue"));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [running, setRunning] = useState<string | null>(null);
   const [created, setCreated] = useState<Created[]>([]);
@@ -71,18 +61,8 @@ export function NewPjoJourneyPage() {
   const card = pick?.productId ? product.data?.released ?? null : null;
   const [skipped, setSkipped] = useState<string[]>([]);
   const orderQty = Number(order.orderQty) || 0;
-  const needs = useQueries({
-    queries: jobs.map((j) => ({ ...requirementQuery(pick?.productId ?? "", card?.id ?? "", j.quantity.trim(), order.uom), enabled: step === "material" && !!card && validQty(j.quantity) })),
-  });
-  const needError = needs.find((n) => n.error)?.error;
-  const jobTotal = jobs.reduce((s, j) => s + (Number(j.quantity) || 0), 0);
-  const mrsPossible = !!card && releaseOrder;
+  const need = useQuery({ ...requirementQuery(pick?.productId ?? "", card?.id ?? "", order.orderQty.trim(), order.uom), enabled: step === "material" && !!card && validQty(order.orderQty) });
 
-  // Job Orders default to the whole order.
-  useEffect(() => {
-    if (jobs.length === 1 && !jobs[0]!.quantity && order.orderQty) setJobs([{ ...jobs[0]!, quantity: order.orderQty }]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order.orderQty]);
   useEffect(() => {
     if (product.data) setOrder((o) => ({ ...o, uom: product.data!.uom }));
   }, [product.data]);
@@ -94,18 +74,12 @@ export function NewPjoJourneyPage() {
     if (s === "order") {
       if (!(orderQty > 0)) e.orderQty = "Enter the order quantity";
       if (!order.uom) e.uom = "Choose a unit";
-    }
-    if (s === "jobs") {
-      jobs.forEach((j, i) => {
-        if (!(Number(j.quantity) > 0)) e[`job.${i}`] = "Enter a quantity";
-      });
-      if (jobTotal > orderQty) e.jobs = `Job Orders total ${jobTotal.toLocaleString()} but the order is ${orderQty.toLocaleString()}`;
       if (pick && !pick.productId && !routineId) e.routine = "Choose the routine (this Part Code has no Master Card)";
       if (pick?.productId && card && !card.routine && !routineId) e.routine = "The Master Card has no routine; choose one";
     }
     return e;
   };
-  const ORDER: StepId[] = ["product", "order", "jobs", "material", "review", "done"];
+  const ORDER: StepId[] = ["product", "order", "material", "review", "done"];
   const index = ORDER.indexOf(step);
   const go = (to: StepId) => {
     const target = ORDER.indexOf(to);
@@ -123,14 +97,13 @@ export function NewPjoJourneyPage() {
     setStep(to);
   };
   const stepState = (s: StepId): JourneyStep["state"] => {
-    if (step === "done") return s === "material" && !(raiseMrs && mrsPossible) ? "skipped" : "done";
+    if (step === "done") return s === "material" && !(card && releaseOrder) ? "skipped" : "done";
     if (s === "material" && !card) return "skipped";
     return undefined;
   };
   const steps: JourneyStep<StepId>[] = [
     { id: "product", label: "Product", hint: "What to make", state: stepState("product") },
     { id: "order", label: "Order", hint: "Qty, PO, date", state: stepState("order") },
-    { id: "jobs", label: "Job Orders", hint: "Split for the floor", state: stepState("jobs") },
     { id: "material", label: "Material", hint: "MRS from QPA", state: stepState("material") },
     { id: "review", label: "Review", hint: "Release & create", state: stepState("review") },
     { id: "done", label: "Done", hint: "Next on the floor", state: step === "done" && !failure ? "done" : failure ? "error" : undefined },
@@ -161,31 +134,13 @@ export function NewPjoJourneyPage() {
       push({ label: "Production Job Order", ref: p.pjoNo, to: `/planning/production-job-order/${p.id}` });
       if (releaseOrder) {
         setRunning(`Releasing ${p.pjoNo} (freezes the Master Card)…`);
-        await api.post(`/planning/production-job-orders/${p.id}/release`);
-      }
-      for (const [i, j] of jobs.entries()) {
-        setRunning(`Creating Job Order ${i + 1} of ${jobs.length}…`);
-        const wo = await api.post<{ id: string; woNo: string }>("/planning/work-orders", {
-          pjoId: p.id,
-          quantity: j.quantity,
-          plannedDate: j.plannedDate || null,
-          ...(routineId ? { routineId } : {}),
-        });
-        push({ label: `Job Order ${i + 1}`, ref: wo.woNo, to: `/planning/job-order/${wo.id}` });
-        if (releaseOrder && releaseJobs) await api.post(`/planning/work-orders/${wo.id}/release`);
-        if (releaseOrder && raiseMrs && card) {
-          setRunning(`Raising the MRS for ${wo.woNo}…`);
-          const tpl = await api.get<MrsTemplate>(`/material/work-orders/${wo.id}/mrs-template`);
-          const lines = tpl.lines.filter((l) => Number(l.suggestedQty) > 0).map((l) => ({ sonCodeId: l.sonCodeId, requestedQty: l.suggestedQty! }));
-          const open = tpl.lines.filter((l) => l.suggestedQty === null);
-          if (open.length) setSkipped((s) => [...s, `${wo.woNo}: no quantity calculated for ${open.map((l) => l.materialCode).join(", ")} (${open[0]!.need?.formula ?? "not on the Master Card"}). Request it from the MRS page.`]);
-          if (lines.length) {
-            const m = await api.post<{ id: string; mrsNo: string }>("/material/requisitions", { workOrderId: wo.id, lines });
-            push({ label: `MRS for ${wo.woNo}`, ref: m.mrsNo, to: `/planning/material-requisition-sheet/${m.id}` });
-          }
-        }
+        await api.post(`/planning/production-job-orders/${p.id}/release`, routineId ? { routineId } : {});
+        const { material } = await api.get<PjoDetail>(`/planning/production-job-orders/${p.id}`);
+        for (const m of material.mrs) push({ label: "MRS, sent to the WMS", ref: m.mrsNo, to: `/planning/material-requisition-sheet/${m.id}` });
+        if (material.notRequested.length) setSkipped([`No quantity could be worked out for ${material.notRequested.join(", ")}. Request it from the MRS page.`]);
       }
       await qc.invalidateQueries({ queryKey: ["planning"] });
+      void qc.invalidateQueries({ queryKey: ["wms"] });
       setStep("done");
     } catch (e) {
       setFailure(e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : String(e));
@@ -199,7 +154,7 @@ export function NewPjoJourneyPage() {
     <>
       <PageHeader
         title="New Production Job Order"
-        description="Choose what to make, then the quantity, Job Orders and material."
+        description="Choose what to make, then the quantity and material. An order from Sales is made by its sales order, not here."
         crumbs={[{ label: "Planning" }, { label: "Production Job Order", to: "/planning/production-job-order" }, { label: "New" }]}
       />
       <Card className="mb-4">
@@ -238,41 +193,6 @@ export function NewPjoJourneyPage() {
             </Field>
             <Field label="Remarks" className="sm:col-span-2">{(p) => <Textarea {...p} rows={2} value={order.remarks} onChange={(e) => setOrder((o) => ({ ...o, remarks: e.target.value }))} />}</Field>
           </div>
-        </Card>
-      )}
-
-      {step === "jobs" && pick && (
-        <Card title="Split into Job Orders">
-          <p className="mb-3 text-sm text-muted">
-            Each Job Order is a shopfloor batch with its own barcode. Total {jobTotal.toLocaleString()} of {orderQty.toLocaleString()} {order.uom}
-            {jobTotal < orderQty ? ` · ${(orderQty - jobTotal).toLocaleString()} left for later Job Orders` : ""}.
-          </p>
-          <ul className="space-y-2">
-            {jobs.map((j, i) => (
-              <li key={i} className="grid items-end gap-2 sm:grid-cols-[2rem_1fr_1fr_auto]">
-                <span className="pb-2.5 text-sm font-semibold">{i + 1}.</span>
-                <Field label={`Quantity (${order.uom})`} error={errors[`job.${i}`]}>{(p) => <Input {...p} inputMode="decimal" value={j.quantity} onChange={(e) => setJobs((l) => l.map((x, k) => (k === i ? { ...x, quantity: e.target.value } : x)))} />}</Field>
-                <Field label="Planned date">{(p) => <Input {...p} type="date" value={j.plannedDate} onChange={(e) => setJobs((l) => l.map((x, k) => (k === i ? { ...x, plannedDate: e.target.value } : x)))} />}</Field>
-                <Button variant="ghost" icon={<Trash2 className="size-4" />} disabled={jobs.length === 1} aria-label="Remove Job Order" onClick={() => setJobs((l) => l.filter((_, k) => k !== i))} />
-              </li>
-            ))}
-          </ul>
-          {errors.jobs && <p className="mt-2 text-sm text-danger">{errors.jobs}</p>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button icon={<Plus className="size-4" />} onClick={() => setJobs((l) => [...l, { quantity: orderQty > jobTotal ? String(orderQty - jobTotal) : "", plannedDate: today() }])}>
-              Add Job Order
-            </Button>
-            {orderQty > 0 && jobs.length > 1 && (
-              <Button
-                onClick={() => {
-                  const each = Math.floor(orderQty / jobs.length);
-                  setJobs((l) => l.map((x, k) => ({ ...x, quantity: String(k === l.length - 1 ? orderQty - each * (l.length - 1) : each) })));
-                }}
-              >
-                Split evenly
-              </Button>
-            )}
-          </div>
           <div className="mt-5 border-t border-line pt-4">
             <p className="mb-2 text-sm font-semibold">Process route</p>
             {card?.routine && !routineId ? (
@@ -281,7 +201,7 @@ export function NewPjoJourneyPage() {
               </p>
             ) : null}
             {(!card?.routine || routineId) && (
-              <Field label="Routine" error={errors.routine} hint={pick.productId ? "Overrides the Master Card routine for these Job Orders." : "This Part Code has no Master Card, so choose the route."}>
+              <Field label="Routine" error={errors.routine} hint={pick.productId ? "Overrides the Master Card routine for this order." : "This Part Code has no Master Card, so choose the route."}>
                 {(p) => (
                   <Select {...p} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
                     <option value="">{card?.routine ? "Use the Master Card routine" : "Choose…"}</option>
@@ -308,26 +228,22 @@ export function NewPjoJourneyPage() {
       {step === "material" && (
         <Card title="Material (MRS)">
           {!card ? (
-            <p className="text-sm text-muted">No Master Card, so no QPA to calculate material from. Raise the MRS from the Job Order later.</p>
+            <p className="text-sm text-muted">No Master Card, so no QPA to calculate material from. Raise the MRS on the MRS page later.</p>
           ) : (
             <>
-              <Checkbox label="Raise an MRS for each Job Order (needs the order released in the next step)" checked={raiseMrs} disabled={!can("planning.mrs.issue")} onChange={(e) => setRaiseMrs(e.target.checked)} />
+              <p className="text-sm">The MRS is made and sent to the WMS when the order is released.</p>
               <p className="mt-2 text-xs text-muted">
-                Requested quantity = QPA from Master Card {rev(card.revisionNo)} × Job Order quantity, rounded up
-                {needs[0]?.data?.allowance.length ? `, + waste allowance (${allowanceText(needs[0].data.allowance)}). Setup is needed once for each Job Order.` : ". This card has no waste allowance."} The store issues against it.
+                Requested quantity = QPA from Master Card {rev(card.revisionNo)} × order quantity, rounded up
+                {need.data?.allowance.length ? `, + waste allowance (${allowanceText(need.data.allowance)}).` : ". This card has no waste allowance."}
               </p>
-              {needError && <p className="mt-2 text-sm text-danger">{needError.message}</p>}
+              {need.error && <p className="mt-2 text-sm text-danger">{need.error.message}</p>}
               <div className="relative mt-3 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="text-xs text-muted">
                     <tr>
                       <th className="px-2 py-2">Material</th>
                       <th className="px-2 py-2 text-right">QPA</th>
-                      {jobs.map((j, i) => (
-                        <th key={i} className="px-2 py-2 text-right whitespace-nowrap">
-                          JO {i + 1} ({Number(j.quantity || 0).toLocaleString()})
-                        </th>
-                      ))}
+                      <th className="px-2 py-2 text-right whitespace-nowrap">For {orderQty.toLocaleString()} {order.uom}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -343,11 +259,11 @@ export function NewPjoJourneyPage() {
                           {l.qpa ?? "—"} {l.uom}
                           {l.source === "BOM" && <p className="max-w-56 text-xs whitespace-normal text-warning">{BOM_QTY_WARNING}</p>}
                         </td>
-                        {jobs.map((_, i) => {
-                          const n = needs[i]?.data?.lines.find((x) => x.sonCode === l.sonCode);
+                        {[0].map((i) => {
+                          const n = need.data?.lines.find((x) => x.sonCode === l.sonCode);
                           return (
                             <td key={i} className="px-2 py-2 text-right tabular-nums" title={n?.formula}>
-                              {!n ? (needs[i]?.isFetching ? "…" : "—") : n.total === null ? <span className="text-xs text-warning">{n.formula}</span> : <span className="whitespace-nowrap">{groupQty(n.total)} {l.uom}</span>}
+                              {!n ? (need.isFetching ? "…" : "—") : n.total === null ? <span className="text-xs text-warning">{n.formula}</span> : <span className="whitespace-nowrap">{groupQty(n.total)} {l.uom}</span>}
                               {needParts(n) && <p className="text-xs text-muted">{needParts(n)}</p>}
                             </td>
                           );
@@ -376,15 +292,11 @@ export function NewPjoJourneyPage() {
               {order.customerRef && ` · PO ${order.customerRef}`}
               {order.requiredDate && ` · required ${order.requiredDate}`} · {order.priority.toLowerCase()} priority
             </dd>
-            <dt className="text-muted">Job Orders</dt>
-            <dd>{jobs.map((j, i) => `${i + 1}: ${Number(j.quantity).toLocaleString()} on ${j.plannedDate || "—"}`).join(" · ")}</dd>
             <dt className="text-muted">Route</dt>
             <dd>{routineId ? routines.data?.find((r) => r.id === routineId)?.code : (card?.routine?.code ?? "—")}</dd>
           </dl>
           <div className="mt-5 space-y-2 border-t border-line pt-4">
-            <Checkbox label="Release the order now (freezes the Master Card, artwork and BOM revisions)" checked={releaseOrder} disabled={!can("planning.pjo.release")} onChange={(e) => setReleaseOrder(e.target.checked)} />
-            <Checkbox label="Release the Job Orders to the shopfloor" checked={releaseOrder && releaseJobs} disabled={!releaseOrder || !can("planning.jo.release")} onChange={(e) => setReleaseJobs(e.target.checked)} />
-            <Checkbox label="Raise the MRS for each Job Order" checked={mrsPossible && raiseMrs} disabled={!mrsPossible || !can("planning.mrs.issue")} onChange={(e) => setRaiseMrs(e.target.checked)} />
+            <Checkbox label="Release the order now (freezes the Master Card, artwork and BOM revisions, puts it on the shopfloor and sends its MRS to the WMS)" checked={releaseOrder} disabled={!can("planning.pjo.release")} onChange={(e) => setReleaseOrder(e.target.checked)} />
             {!releaseOrder && <p className="text-xs text-muted">Kept as a draft: release it from the Production Job Order page when ready.</p>}
           </div>
           {running && (
@@ -424,9 +336,8 @@ export function NewPjoJourneyPage() {
           </Card>
           <NextJourney
             items={[
-              { label: "Issue material", detail: "The store issues the MRS lines (by lot when the part needs IQC).", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
-              { label: "Run the Job Orders", detail: "Operators scan the Job Order barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
-              { label: "Complete the Job Orders", detail: "When the last process is done, confirm the Job Order complete." },
+              { label: "Issue material", detail: "The WMS checks and books the stock, then the store issues the booked lots.", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
+              { label: "Run the job", detail: "Operators scan the order's barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/production-job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "OQC", detail: "Offer the finished labels to QC; a passed lot is released.", action: <Link to="/qc/oqc-check-in-out" className="text-xs text-primary hover:underline">OQC</Link> },
               { label: "Shipping labels", detail: "Print carton labels for the released quantity.", action: <Link to="/qc/shipping-label" className="text-xs text-primary hover:underline">Labels</Link> },
               { label: "Complete the order", detail: "Close the Production Job Order from its page (Completion card)." },
@@ -441,11 +352,11 @@ export function NewPjoJourneyPage() {
             Back
           </Button>
           <span className="text-xs text-muted">
-            Step {index + 1} of 5 · {steps[index]!.label}
+            Step {index + 1} of 4 · {steps[index]!.label}
           </span>
           <div className="flex-1" />
           {step === "review" ? (
-            <Button variant="primary" loading={!!running} disabled={!can("planning.pjo.create") || !can("planning.jo.create")} onClick={() => void create()}>
+            <Button variant="primary" loading={!!running} disabled={!can("planning.pjo.create")} onClick={() => void create()}>
               Create {releaseOrder ? "and release" : "as draft"}
             </Button>
           ) : (

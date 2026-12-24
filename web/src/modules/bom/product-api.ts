@@ -157,6 +157,8 @@ export interface CardView {
     id: string;
     revisionNo: number;
     labelDescription: string;
+    /** Round label: H and W are its diameter. */
+    round: boolean;
     file: FileInfo;
     current: boolean;
     approval: ApprovalView;

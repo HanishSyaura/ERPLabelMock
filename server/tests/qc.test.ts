@@ -48,7 +48,7 @@ beforeEach(async () => {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#00a" } }).png().toBuffer();
   const file = (await admin.upload("l.png", png).expect(201)).body.data.file.id;
   const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Mango juice front" }).expect(201)).body.data.id;
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   const wo = (await admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 1000, processIds: [print] }).expect(201)).body.data;
   await admin.post(`/planning/work-orders/${wo.id}/release`).expect(200);
@@ -122,9 +122,9 @@ describe("OQC and shipping labels", () => {
     const tpl = (await w.admin.post("/qc/label-templates", { code: "CTN-100", name: "Carton 100 x 75", widthMm: 100, heightMm: 75, fields: ["customerRef", "fatherCode", "woNo", "lotNo", "qty", "cartonNo"], barcode: "CODE128", barcodeField: "labelNo" }).expect(201)).body.data.id;
     const ready = (await w.insp.get("/qc/labels/ready").expect(200)).body.data;
     expect(ready.map((x: { remainingQty: string }) => x.remainingQty).sort()).toEqual(["380", "600"]);
-    await w.insp.post("/qc/labels", { inspectionId: a.id, templateId: tpl, totalQty: 601, qtyPerCarton: 250 }).expect(422);
-    await w.insp.post("/qc/labels", { inspectionId: b.id, templateId: tpl, totalQty: 10, qtyPerCarton: 10 }).expect(422);
-    const gen = (await w.insp.post("/qc/labels", { inspectionId: a.id, templateId: tpl, totalQty: 600, qtyPerCarton: 250 }).expect(201)).body.data;
+    await w.insp.post("/qc/labels", { inspectionId: a.id, templateId: tpl, totalQty: 601, qtyPerCarton: 250, destination: "STOCK" }).expect(422);
+    await w.insp.post("/qc/labels", { inspectionId: b.id, templateId: tpl, totalQty: 10, qtyPerCarton: 10, destination: "STOCK" }).expect(422);
+    const gen = (await w.insp.post("/qc/labels", { inspectionId: a.id, templateId: tpl, totalQty: 600, qtyPerCarton: 250, destination: "STOCK" }).expect(201)).body.data;
     expect(gen.cartons).toBe(3);
     const labels = (await w.insp.get(`/qc/inspections/${a.id}`).expect(200)).body.data.labels;
     expect(labels.map((l: { qty: string }) => l.qty)).toEqual(["250", "250", "100"]);
@@ -172,7 +172,7 @@ describe("Shipping Label page", () => {
     expect(s.heldLots.map((l: { id: string }) => l.id).sort()).toEqual([b2, c].sort());
 
     // Partly labelled still counts as ready; print one, void one, leave one.
-    const ids = (await w.insp.post("/qc/labels", { inspectionId: a, templateId: tpl, totalQty: 300, qtyPerCarton: 100 }).expect(201)).body.data.ids;
+    const ids = (await w.insp.post("/qc/labels", { inspectionId: a, templateId: tpl, totalQty: 300, qtyPerCarton: 100, destination: "STOCK" }).expect(201)).body.data.ids;
     expect(await summary(w.insp)).toMatchObject({ ready: 0, toPrint: 3 });
     await w.insp.post("/qc/labels/print", { ids: [ids[0]] }).expect(200);
     await w.insp.post(`/qc/labels/${ids[1]}/void`, { reason: "Wrong carton" }).expect(200);
@@ -197,7 +197,7 @@ describe("Shipping Label page", () => {
     const tpl = await template();
     const old = await oqc(100);
     await w.insp.post(`/qc/inspections/${old}/check-out`, good).expect(200);
-    await w.insp.post("/qc/labels", { inspectionId: old, templateId: tpl, totalQty: 60, qtyPerCarton: 60 }).expect(201);
+    await w.insp.post("/qc/labels", { inspectionId: old, templateId: tpl, totalQty: 60, qtyPerCarton: 60, destination: "STOCK" }).expect(201);
     const { id: _id, inspNo: _no, createdAt: _c, updatedAt: _u, checks, ...row } = await t.db.qcInspection.findUniqueOrThrow({ where: { id: old } });
     const { id: _l, labelNo: _ln, createdAt: _lc, data, ...label } = await t.db.shippingLabel.findFirstOrThrow({ where: { inspectionId: old } });
     for (let i = 0; i < 51; i++) {
@@ -269,11 +269,11 @@ describe("label templates", () => {
     const lot = (await w.insp.post("/qc/oqc", { workOrderId: w.woId, qty: 100 }).expect(201)).body.data;
     const out = await w.insp.post(`/qc/inspections/${lot.id}/check-out`, { results: [{ index: 0, pass: true }, { index: 1, value: 50 }] });
     expect(out.status).toBe(200);
-    await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: m1.id, totalQty: 100, qtyPerCarton: 50 }).expect(422);
+    await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: m1.id, totalQty: 100, qtyPerCarton: 50, destination: "STOCK" }).expect(422);
     const look = { title: "Fragile", footer: null, showLogo: false, showCompany: true, hideEmpty: true, barcodeText: false, fields: { qty: { size: "fullLarge", caption: "Qty" } } };
     const ship = (await a.post("/qc/label-templates", { code: "S1", name: "Carton", widthMm: 100, heightMm: 75, fields: ["woNo", "artworkRevision", "qty", "cartonNo"], barcode: "CODE128", barcodeField: "labelNo", options: look }).expect(201)).body.data;
     expect(ship.isDefault).toBe(true);
-    const gen = await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: ship.id, totalQty: 100, qtyPerCarton: 50 });
+    const gen = await w.insp.post("/qc/labels", { inspectionId: lot.id, templateId: ship.id, totalQty: 100, qtyPerCarton: 50, destination: "STOCK" });
     expect(gen.status).toBe(201);
     const ids = gen.body.data.ids;
     await a.patch(`/qc/label-templates/${ship.id}`, { options: { ...look, title: "Changed" } }).expect(200);

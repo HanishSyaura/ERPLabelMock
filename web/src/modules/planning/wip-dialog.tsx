@@ -37,7 +37,7 @@ export function WipDialog({
       description={w ? [w.pjo.labelDescription, w.pjo.customerRef].filter(Boolean).join(", ") : undefined}
       footer={
         <>
-          <LinkButton to={`/planning/job-order/${workOrderId}`}>Open Job Order page</LinkButton>
+          <LinkButton to={`/planning/job-order/${workOrderId}`}>Open Production Job Order</LinkButton>
           <Button variant="primary" onClick={onClose}>
             Close
           </Button>
@@ -81,6 +81,7 @@ function nowText(w: WoView, cuts: BoardInterruption[]) {
   if (!p) return "Every process is finished.";
   const on = p.assignedMachine ? ` on ${p.assignedMachine.code}` : "";
   const made = `${formatQty(p.quantities.good)} of ${formatQty(p.quantities.target)} ${w.uom}`;
+  if (w.startBlockers.length) return w.startBlockers.map((b) => b.message).join(" ");
   if (p.status === "PENDING") return `Waiting to start ${p.process.name}${on}.`;
   if (p.status === "RUNNING") return `${p.process.name} is running${on}: ${made} made so far.`;
   if (!p.cutQueue) return `${p.process.name} is paused at ${made}.`;

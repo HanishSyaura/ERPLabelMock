@@ -9,9 +9,9 @@ import { dayLabel, localDay, shiftDay, useDaily, type DailyJob } from "./ops-api
 
 type Section = "planned" | "inProgress" | "completed";
 const SECTIONS: { id: Section; label: string; empty: string }[] = [
-  { id: "planned", label: "Planned", empty: "No released Job Orders waiting to start." },
-  { id: "inProgress", label: "In Progress", empty: "No Job Orders in production right now." },
-  { id: "completed", label: "Completed", empty: "No Job Orders were completed on this day." },
+  { id: "planned", label: "Planned", empty: "No released orders waiting to start." },
+  { id: "inProgress", label: "In Progress", empty: "No orders in production right now." },
+  { id: "completed", label: "Completed", empty: "No orders were completed on this day." },
 ];
 
 /** Progress of a Job Order through its route: "2 / 3 steps" plus a thin bar. */
@@ -31,10 +31,9 @@ function StepProgress({ r }: { r: DailyJob }) {
 
 const jobCell = (r: DailyJob) => (
   <div className="min-w-0">
-    <p className="font-medium whitespace-nowrap">{r.woNo}</p>
+    <p className="font-medium whitespace-nowrap">{r.pjo.pjoNo}</p>
     <p className="text-xs whitespace-nowrap text-muted">
-      {r.pjo.pjoNo}
-      {r.pjo.customerRef ? ` · ${r.pjo.customerRef}` : ""}
+      {[r.woNo !== r.pjo.pjoNo && r.woNo, r.pjo.customerRef].filter(Boolean).join(" · ")}
     </p>
   </div>
 );
@@ -64,7 +63,7 @@ const stepCell = (r: DailyJob) =>
 function columnsFor(section: Section, today: string): Column<DailyJob>[] {
   if (section === "planned")
     return [
-      { key: "job", header: "Job Order", cell: jobCell },
+      { key: "job", header: "Production Job Order", cell: jobCell },
       { key: "label", header: "Part Code / Label", cell: labelCell },
       { key: "qty", header: "Quantity", className: "text-right", cell: qtyCell },
       {
@@ -88,7 +87,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
     ];
   if (section === "inProgress")
     return [
-      { key: "job", header: "Job Order", cell: jobCell },
+      { key: "job", header: "Production Job Order", cell: jobCell },
       { key: "label", header: "Part Code / Label", hideOnMobile: true, cell: labelCell },
       { key: "step", header: "Current step / machine", cell: stepCell },
       { key: "progress", header: "Progress", cell: (r) => <StepProgress r={r} /> },
@@ -121,7 +120,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
       },
     ];
   return [
-    { key: "job", header: "Job Order", cell: jobCell },
+    { key: "job", header: "Production Job Order", cell: jobCell },
     { key: "label", header: "Part Code / Label", cell: labelCell },
     {
       key: "fin",
@@ -139,7 +138,7 @@ function columnsFor(section: Section, today: string): Column<DailyJob>[] {
 }
 
 /**
- * Daily jobs (Job Order › Daily jobs tab): Job Orders pulled straight from
+ * Daily jobs (Production Job Order › Daily jobs tab): Job Orders pulled straight from
  * released Production Job Orders – waiting to start, in production, and
  * completed on the day.
  */
@@ -185,7 +184,7 @@ export function DailyJobsTab() {
               ["Planned", sum.planned, "Released, not started"],
               ["In progress", sum.inProgress, `${sum.running} running${sum.onHold ? ` · ${sum.onHold} on hold` : ""}`],
               ["Completed", sum.completed, dayLabel(date)],
-              ["Output recorded", daily.data ? [...daily.data.inProgress, ...daily.data.completed].filter((r) => r.outputToday.good !== "0").length : 0, "Job Orders with output on the day"],
+              ["Output recorded", daily.data ? [...daily.data.inProgress, ...daily.data.completed].filter((r) => r.outputToday.good !== "0").length : 0, "Jobs with output on the day"],
             ] as const
           ).map(([label, n, hint]) => (
             <div key={label} className="min-w-0 rounded-md edge bg-surface p-3">
@@ -217,8 +216,8 @@ export function DailyJobsTab() {
         error={daily.error}
         onRetry={() => void daily.refetch()}
         onRowClick={(r) => navigate(`/planning/job-order/${r.id}`)}
-        toolbar={<SearchInput value={search} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, customer ref, Part Code" />}
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{search ? "No Job Orders match your search." : SECTIONS.find((s) => s.id === section)!.empty}</p>}
+        toolbar={<SearchInput value={search} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Part Code" />}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{search ? "No orders match your search." : SECTIONS.find((s) => s.id === section)!.empty}</p>}
       />
     </>
   );

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { MaterialNeed, MaterialRequirement } from "@/modules/bom/material-need";
+import { formatQty } from "@/lib/utils";
+import type { BookedLot, WmsStatus, WmsView } from "@/modules/wms/api";
 import type { PjoStatus, Priority, WoStatus } from "./api";
 
 /** Daily Job Information, MRS movements, Production Order Complete Utility. */
@@ -65,6 +67,8 @@ export interface MrsRow {
   id: string;
   mrsNo: string;
   status: MrsStatus;
+  /** null = not sent to the WMS. */
+  wmsStatus: WmsStatus | null;
   workOrder: { id: string; woNo: string; status: WoStatus };
   pjoNo: string;
   fatherCode: string;
@@ -97,6 +101,8 @@ export interface MrsDetail {
   id: string;
   mrsNo: string;
   status: MrsStatus;
+  wmsStatus: WmsStatus | null;
+  wms: WmsView | null;
   remarks: string | null;
   createdAt: string;
   createdBy: string | null;
@@ -136,11 +142,11 @@ export interface CompletionRow {
   closureOverride: boolean;
 }
 export interface CompletionCheck {
-  pjo: { id: string; pjoNo: string; status: PjoStatus; orderQty: string; uom: string; customerRef: string | null; fatherCode: string; labelDescription: string };
+  pjo: { id: string; pjoNo: string; status: PjoStatus; splitJobs: boolean; orderQty: string; uom: string; customerRef: string | null; fatherCode: string; labelDescription: string };
   blockers: string[];
   warnings: string[];
   goodOutput: string;
-  jobOrders: { id: string; woNo: string; status: WoStatus; quantity: string; finalGood: string }[];
+  jobOrders: { id: string; woNo: string; status: WoStatus; quantity: string; finalGood: string; processesDone: boolean }[];
   materials: { mrsId: string; mrsNo: string; status: MrsStatus; woNo: string; lines: Omit<MrsLineView, "id" | "lineNo" | "sonCode" | "materialId">[] }[];
   closure: { closedAt: string; closedBy: string | null; note: string | null; override: boolean; wmsReceiptRef: string | null } | null;
 }
@@ -186,17 +192,28 @@ export interface IqcLot {
   uom: string;
   supplier: string | null;
 }
+export interface LineLots {
+  requireIqc: boolean;
+  lots: IqcLot[];
+  /** Lots the WMS booked for the line; null = the WMS doesn't handle this MRS. */
+  booked: BookedLot[] | null;
+}
 export const useLineLots = (lineId: string | null) =>
   useQuery({
     queryKey: ["planning", "line-lots", lineId],
-    queryFn: () => api.get<{ requireIqc: boolean; lots: IqcLot[] }>(`/material/lines/${lineId}/lots`),
+    queryFn: () => api.get<LineLots>(`/material/lines/${lineId}/lots`),
     enabled: !!lineId,
     staleTime: 30_000,
   });
 
 /** What the lot typed means before it is issued (the server checks it again). */
-export function lotNote(lot: string, data: { requireIqc: boolean; lots: IqcLot[] } | undefined): { tone: "ok" | "warn" | "bad"; text: string } | null {
+export function lotNote(lot: string, data: LineLots | undefined, type: MovementType = "ISSUE"): { tone: "ok" | "warn" | "bad"; text: string } | null {
   const v = lot.trim();
+  if (data?.booked && type === "ISSUE") {
+    if (!data.booked.length) return { tone: "bad", text: "The WMS has not booked this material yet." };
+    const text = `Booked: ${data.booked.map((b) => `${b.lotRef} (${formatQty(b.qty)})`).join(", ")}`;
+    return { tone: v ? (data.booked.some((b) => b.lotRef === v) ? "ok" : "bad") : data.booked.length > 1 ? "warn" : "ok", text };
+  }
   if (!data || !v) return data?.requireIqc ? { tone: "bad", text: "This part requires IQC: pick a lot that passed IQC." } : null;
   const seen = data.lots.filter((l) => l.lotRef === v);
   if (seen.some((l) => l.issuable)) return { tone: "ok", text: `Passed IQC (${seen.find((l) => l.issuable)!.inspectionNo})` };

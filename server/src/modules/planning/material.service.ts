@@ -5,6 +5,7 @@ import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import { cardRequirement } from "../bom/product.service";
+import { moveStock, releaseMrs, sendToWms } from "../wms/stock.service";
 import type { Actor } from "./orders.service";
 
 /**
@@ -164,7 +165,26 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
   await audit(tx, a, "MRS_CREATED", "material_requisition", mrs.id, mrsNo, {
     next: { woNo: wo.woNo, lines: input.lines.map((l) => ({ sonCode: bySon.get(l.sonCodeId)!.materialCode, requested: q(l.requestedQty) })) },
   });
+  // One job per order: the WMS gets the request at once. Orders split into Job Orders send it by hand.
+  if (!wo.pjo.splitJobs) await sendToWms(tx, a, mrs, now);
   return mrs;
+}
+
+/** The MRS of an order that is not split, made at its release from what the Master Card works out. */
+export async function autoMrs(tx: Tx, a: Actor, workOrderId: string, remarks: string, now: Date) {
+  const tpl = await mrsTemplate(tx, workOrderId);
+  // A line that can't be worked out is left for the planner; the order's page names it.
+  const lines = tpl.lines.filter((l) => l.suggestedQty && Number(l.suggestedQty) > 0).map((l) => ({ sonCodeId: l.sonCodeId, requestedQty: l.suggestedQty! }));
+  return lines.length ? createMrs(tx, a, { workOrderId, remarks, lines }, now) : null;
+}
+
+/** An MRS that was not sent to the WMS when it was made. */
+export async function requestFromWms(tx: Tx, a: Actor, id: string, now: Date) {
+  const mrs = await lockMrs(tx, id);
+  if (mrs.wmsStatus) throw errors.rule("MRS_SENT", `${mrs.mrsNo} was already sent to the WMS.`);
+  if (mrs.status !== "OPEN" && mrs.status !== "PARTIALLY_ISSUED") throw errors.rule("MRS_CLOSED", `${mrs.mrsNo} has nothing left to request.`);
+  await sendToWms(tx, a, mrs, now);
+  await audit(tx, a, "MRS_SENT_TO_WMS", "material_requisition", id, mrs.mrsNo, { next: { wmsStatus: "REQUESTED" } });
 }
 
 async function lockMrs(tx: Tx, id: string) {
@@ -174,13 +194,14 @@ async function lockMrs(tx: Tx, id: string) {
   return mrs;
 }
 
-export async function cancelMrs(tx: Tx, a: Actor, id: string, reason: string | null) {
+export async function cancelMrs(tx: Tx, a: Actor, id: string, reason: string | null, now: Date) {
   const mrs = await lockMrs(tx, id);
   if (mrs.status === "CANCELLED" || mrs.status === "CLOSED") throw errors.rule("MRS_CLOSED", `${mrs.mrsNo} is already ${mrs.status.toLowerCase()}.`);
   if (await tx.materialTransaction.count({ where: { mrsId: id } })) throw errors.rule("MRS_HAS_MOVEMENTS", "Material has already moved on this MRS. Return what is unused instead of cancelling.");
   if (!reason) throw errors.validation([{ path: "reason", message: "Give the reason for cancelling" }]);
   await tx.materialRequisition.update({ where: { id }, data: { status: "CANCELLED", updatedById: a.user.id } });
   await audit(tx, a, "MRS_CANCELLED", "material_requisition", id, mrs.mrsNo, { previous: { status: mrs.status }, next: { status: "CANCELLED" }, remarks: reason });
+  await releaseMrs(tx, a, id, `${mrs.mrsNo} cancelled: ${reason}`, now);
 }
 
 export interface MovementInput {
@@ -217,8 +238,6 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
       throw errors.validation([{ path: "qty", message: `Only ${q(remainingToIssue)} ${line.uom} remains to issue. Use MRS Additional Issued for more.` }]);
     }
   }
-  const warnings: string[] = [];
-  if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") warnings.push(...(await checkIssueLot(tx, line.materialId, input.lotRef)));
   if (type === "ADDITIONAL_ISSUE" && !remainingToIssue.isZero()) {
     throw errors.rule("ISSUE_FIRST", `Issue the remaining ${q(remainingToIssue)} ${line.uom} of the request first; additional issue is for material beyond the MRS.`);
   }
@@ -245,6 +264,16 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
     if (input.machineId && !(await tx.machine.findUnique({ where: { id: input.machineId } }))) throw errors.validation([{ path: "machineId", message: "Choose a machine" }]);
   }
 
+  const warnings: string[] = [];
+  let lotRef = input.lotRef?.trim() || null;
+  const viaWms = mrs.wmsStatus && (type === "ISSUE" || type === "ADDITIONAL_ISSUE" || type === "RETURN");
+  if (viaWms) lotRef = await moveStock(tx, a, mrs.mrsNo, line, type, qty, lotRef, now);
+  if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") {
+    const notes = await checkIssueLot(tx, line.materialId, lotRef);
+    // The lot is known in the WMS stock: that IQC never saw it is no typing mistake.
+    if (!viaWms) warnings.push(...notes);
+  }
+
   const txnNo = await nextNumber(tx, TXN_SEQUENCE[type], now);
   const txn = await tx.materialTransaction.create({
     data: {
@@ -256,7 +285,7 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
       materialId: line.materialId,
       qty,
       uom: line.uom,
-      lotRef: input.lotRef ?? null,
+      lotRef,
       wmsRef: input.wmsRef ?? null,
       reasonCodeId: reason?.id ?? null,
       machineId: type === "SCRAP" ? (input.machineId ?? null) : null,
@@ -270,7 +299,7 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
   const updated = await tx.mrsLine.update({ where: { id: line.id }, data: { [field[type]]: { increment: qty } } });
   if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") await recomputeMrsStatus(tx, mrs.id, a.user.id);
   await audit(tx, a, `MATERIAL_${type}`, "material_requisition", mrs.id, `${mrs.mrsNo} / ${txnNo}`, {
-    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef: input.lotRef ?? null, wmsRef: input.wmsRef ?? null, reason: reason?.code ?? null, process: processName },
+    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef, wmsRef: input.wmsRef ?? null, reason: reason?.code ?? null, process: processName },
     remarks: input.remarks ?? null,
   });
   return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated), warnings };

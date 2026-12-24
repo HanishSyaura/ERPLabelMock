@@ -10,6 +10,7 @@ import type { CardSpec } from "../bom/product.service";
 import { jobCardSpec, withCardTargets } from "./checks";
 import type { TemplateItem } from "./masters.routes";
 import { holdRollsForOqc, releaseRollsForOqc } from "./hold-propagation";
+import { iqcDecided } from "../wms/stock.service";
 
 /**
  * IQC / OQC inspections.
@@ -212,7 +213,7 @@ export async function checkOut(tx: Tx, a: Actor, id: string, input: CheckOutInpu
   if (insp.type === "OQC") {
     if (failed) await holdRollsForOqc(tx, a, insp, now);
     else await releaseRollsForOqc(tx, a, insp, now);
-  }
+  } else await iqcDecided(tx, a, insp, status, reject, now);
   await audit(tx, a, `${insp.type}_CHECKED_OUT`, id, insp.inspNo, {
     next: { result: failed ? "FAIL" : "PASS", good: q(insp.qty.minus(reject)), reject: q(reject), defects: input.defects.length, failedChecks: recorded.filter((c) => c.pass === false).length },
   });
@@ -232,6 +233,7 @@ export async function dispose(tx: Tx, a: Actor, id: string, disposition: QcDispo
   const deviation = deviationId ? await usableDeviation(tx, deviationId, insp.workOrderId, now) : null;
   await tx.qcInspection.update({ where: { id }, data: { disposition, dispositionNote: note, dispositionAt: now, dispositionById: a.user.id, status, deviationId: deviation?.id ?? null } });
   if (insp.type === "OQC" && status === "ACCEPTED") await releaseRollsForOqc(tx, a, insp, now);
+  if (insp.type === "IQC") await iqcDecided(tx, a, insp, status, null, now);
   await audit(tx, a, `${insp.type}_DISPOSITION`, id, insp.inspNo, { previous: { status: insp.status }, next: { status, disposition, deviation: deviation?.devNo ?? null }, remarks: note });
   return { status };
 }

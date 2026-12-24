@@ -10,6 +10,7 @@ import { recordAudit } from "../audit/audit.service";
 import { checkStatedReject, prepareWaste, wasteAudit, type PreparedWaste, type WasteLine } from "./waste";
 import { rejectHold, rejectView } from "./reject-limit";
 import { firstArticleState } from "../qc/process-inspection.service";
+import { startBlockers } from "../planning/start-gate";
 import { checkReasonCode, checkReasonId } from "../planning/reasons";
 import { closeRequested, cutQueueBlocker, markResumed, markStopped, openInterruptions, retarget } from "./cut-queue.service";
 import { lockedElsewhere, plannedMachines, stepCategoryId } from "./machine-lock";
@@ -141,13 +142,14 @@ export async function machineBlockers(db: DbOrTx, machine: Machine & { categoryI
  * Which route step of this Work Order can run on this machine, or why not.
  * Returns the step (lowest eligible seq) plus blockers when none qualifies.
  */
-export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: Machine, user: AuthUser, now?: Date) {
+export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: Machine, user: AuthUser, now: Date) {
   const blockers: Blocker[] = [...(await machineBlockers(db, machine, user))];
   if (wo.status === "PLANNED") blockers.push({ code: "WO_NOT_RELEASED", message: `${wo.woNo} is not released for production yet.` });
   else if (wo.status === "ON_HOLD") blockers.push({ code: "WO_ON_HOLD", message: `${wo.woNo} is on hold${wo.holdReason ? `: ${wo.holdReason}` : ""}.` });
   else if (!WORKABLE_WO.has(wo.status)) blockers.push({ code: "WO_CLOSED", message: `${wo.woNo} is ${wo.status.toLowerCase()}.` });
 
   const steps = await route(db, wo.id);
+  if (WORKABLE_WO.has(wo.status)) blockers.push(...(await startBlockers(db, wo, steps, now)));
   const supported = new Set((await db.machineCategoryProcess.findMany({ where: { categoryId: machine.categoryId } })).map((c) => c.processId));
   const processes = new Map((await db.process.findMany({ where: { id: { in: steps.map((s) => s.processId) } }, select: { id: true, name: true, rejectWarnPct: true, rejectApprovalPct: true } })).map((p) => [p.id, p]));
   const processNames = new Map([...processes.values()].map((p) => [p.id, p.name]));
@@ -285,7 +287,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
   if (!first.step) throw errors.rule(first.blockers[0]!.code, first.blockers[0]!.message, { blockers: first.blockers });
   // Lock the chosen step and re-check under the lock.
   await lockProcess(tx, first.step.id);
-  const { step, blockers } = await workOrderEligibility(tx, wo, machine, a.user);
+  const { step, blockers } = await workOrderEligibility(tx, wo, machine, a.user, now);
   if (!step || step.id !== first.step.id) throw errors.rule(blockers[0]?.code ?? "CONFLICT", blockers[0]?.message ?? "The Job Order changed. Scan it again.");
 
   const qty = processQuantities(wo, await route(tx, wo.id), step);

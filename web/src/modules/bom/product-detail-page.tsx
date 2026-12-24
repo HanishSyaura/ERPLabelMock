@@ -30,7 +30,7 @@ import { rev, useBom } from "./api";
 import { ArtworkThumb } from "./artwork";
 import { usePart } from "@/modules/master-data/api";
 import { packingErrors, PartClassAndPacking, PartUom, partValues, type PartValues } from "./part-details";
-import { cardColour, cardMaterial, detailValues } from "./artwork-details";
+import { cardColour, cardMaterial, detailValues, measurementText } from "./artwork-details";
 import { useRoutines } from "@/modules/planning/api";
 import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
 import { CARD_GRID, CardField, cardFields, ColourQuantity, DieCutEntries, FactRows, HeaderEntries, NotEntered, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
@@ -222,7 +222,7 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
   );
 }
 
-const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} × ${s.labelWidthMm ?? "—"} mm` : null);
+const measurement = (s: CardSpec, round?: boolean) => (s.labelHeightMm || s.labelWidthMm ? measurementText(s.labelHeightMm, s.labelWidthMm, round) : null);
 
 /** What the label is, at a glance: artwork, codes, status, who it is for and who signed the card. */
 function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
@@ -232,7 +232,7 @@ function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
     { label: "Customer", value: p.customerName ? `${p.customerName}${s.customerCode && s.customerCode !== p.customerName ? ` (${s.customerCode})` : ""}` : s.customerCode },
     { label: "End User", value: s.endUser },
     { label: "Customer Part Code", value: s.customerPartCode },
-    { label: "Measurement (H × W)", value: measurement(s) },
+    { label: "Measurement (H × W)", value: measurement(s, card?.artwork.round) },
   ];
   return (
     <section className="edge lift mb-5 min-w-0 overflow-hidden rounded-lg bg-surface">

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs } from "@/lib/api";
 import type { FileInfo } from "@/modules/bom/api";
 import type { RejectLimit } from "@/modules/shopfloor/reject";
+import type { WmsStatus } from "@/modules/wms/api";
 
 export type RecordStatus = "ACTIVE" | "INACTIVE";
 export type MachineStatus = "AVAILABLE" | "RUNNING" | "IDLE" | "BREAKDOWN" | "MAINTENANCE" | "OFFLINE";
@@ -106,6 +107,15 @@ export interface PjoRow {
   uom: string;
   allocatedQty: string;
   jobOrderCount: number;
+  /** Orders from before 2026-12-23: several Job Orders made by hand. */
+  splitJobs: boolean;
+  salesOrderRef: string | null;
+  estimatedStart: string | null;
+  estimatedEnd: string | null;
+  estimateNote: string | null;
+  job: { status: WoStatus; currentProcess: string | null; processCount: number; completedProcesses: number } | null;
+  /** Material at the WMS; null = nothing requested there. */
+  material: WmsStatus | null;
   requiredDate: string | null;
   priority: Priority;
   createdAt: string;
@@ -129,6 +139,14 @@ export interface PjoDetail {
   releasedAt: string | null;
   createdAt: string;
   allocatedQty: string;
+  splitJobs: boolean;
+  salesOrder: { id: string; soNo: string } | null;
+  /** Processes of the Master Card's routine; null = chosen at release. */
+  route: string[] | null;
+  estimate: { start: string | null; end: string | null; note: string | null; at: string | null };
+  plan: { runNo: string; start: string; end: string } | null;
+  /** `notRequested` = materials of a released order that no MRS asks for. */
+  material: { waiting: string | null; mrs: { id: string; mrsNo: string; status: string; wmsStatus: WmsStatus | null }[]; notRequested: string[] };
   masterCard: { productCode: string; revisionNo: number; newerAvailable: boolean } | null;
   product: { id: string; productCode: string; name: string; currentCardRevNo: number } | null;
   bom: {
@@ -206,10 +224,14 @@ export interface WoView {
   releasedAt: string | null;
   completedAt: string | null;
   completionNote: string | null;
+  /** Why the first Check In has to wait. */
+  startBlockers: { code: "WAITING_FOR_MATERIAL" | "NOT_PLANNED_YET"; message: string }[];
+  earlyStart: { at: string; by: string | null; note: string | null } | null;
   pjo: {
     id: string;
     pjoNo: string;
     kind: "PRODUCTION" | "SAMPLE";
+    splitJobs: boolean;
     sample: SampleLink | null;
     status: PjoStatus;
     customerRef: string | null;
@@ -291,7 +313,7 @@ export const useMachines = (p: { q?: string; status?: string; categoryId?: strin
   useQuery({ queryKey: ["planning", "machines", p], queryFn: () => api.get<Machine[]>(`/planning/machines${qs(p)}`) });
 export const useDevices = (enabled = true) => useQuery({ queryKey: ["planning", "devices"], queryFn: () => api.get<Device[]>("/planning/handheld-devices"), enabled });
 export const useRoutines = () => useQuery({ queryKey: ["shopfloor", "routines"], queryFn: () => api.get<Routine[]>("/shopfloor/routines") });
-export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage }) =>
+export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage; jobStatus?: string; due?: string; completedFrom?: string }) =>
   useQuery({ queryKey: ["planning", "pjos", p], queryFn: () => api.list<PjoRow>(`/planning/production-job-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const usePjo = (id: string) => useQuery({ queryKey: ["planning", "pjos", "detail", id], queryFn: () => api.get<PjoDetail>(`/planning/production-job-orders/${id}`) });
 export const useWorkOrders = (p: { page: number; q?: string; status?: string; pjoId?: string; due?: string; completedFrom?: string }) =>
@@ -304,7 +326,7 @@ export function usePlanningMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ["planning"] }), qc.invalidateQueries({ queryKey: ["shopfloor"] })]),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ["planning"] }), qc.invalidateQueries({ queryKey: ["shopfloor"] }), qc.invalidateQueries({ queryKey: ["wms"] })]),
   });
 }
 

@@ -27,6 +27,8 @@ import { handheldRoutes } from "./modules/shopfloor/handheld.routes";
 import { handoverRoutes } from "./modules/shopfloor/handover.routes";
 import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
 import { rollRoutes } from "./modules/shopfloor/rolls.routes";
+import { salesRoutes } from "./modules/sales/sales.routes";
+import { wmsRoutes } from "./modules/wms/wms.routes";
 import { sampleRoutes } from "./modules/sample/sample.routes";
 import { setupRoutes } from "./modules/shopfloor/setup.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
@@ -128,6 +130,8 @@ export function createApp(deps: Deps) {
     ["/shopfloor/handovers", handoverRoutes(deps)],
     ["/rolls", rollRoutes(deps)],
     ["/samples", sampleRoutes(deps)],
+    ["/sales", salesRoutes(deps)],
+    ["/wms", wmsRoutes(deps)],
     ["/maintenance", maintenanceRoutes(deps)],
     ["/ink/formulas", inkFormulaRoutes(deps)],
     ["/ink", inkRoutes(deps)],

@@ -2,8 +2,9 @@ import { errors } from "../../lib/errors";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { D, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
+import { releaseMrs } from "../wms/stock.service";
 import { lineBalances } from "./material.service";
-import type { Actor } from "./orders.service";
+import { completeWorkOrder, type Actor } from "./orders.service";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
@@ -14,11 +15,11 @@ import { BOM_CODE, partCodeOf } from "../bom/art-no";
  */
 
 export interface CompletionCheck {
-  pjo: { id: string; pjoNo: string; status: string; orderQty: string; uom: string; customerRef: string | null; fatherCode: string; labelDescription: string };
+  pjo: { id: string; pjoNo: string; status: string; splitJobs: boolean; orderQty: string; uom: string; customerRef: string | null; fatherCode: string; labelDescription: string };
   blockers: string[];
   warnings: string[];
   goodOutput: string;
-  jobOrders: { id: string; woNo: string; status: string; quantity: string; finalGood: string }[];
+  jobOrders: { id: string; woNo: string; status: string; quantity: string; finalGood: string; processesDone: boolean }[];
   materials: {
     mrsId: string;
     mrsNo: string;
@@ -34,7 +35,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
     include: {
       bom: { select: BOM_CODE },
       artworkRevision: { select: { labelDescription: true } },
-      workOrders: { orderBy: { woNo: "asc" }, include: { processes: { orderBy: { seq: "asc" } } } },
+      workOrders: { orderBy: { woNo: "asc" }, include: { processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } } } },
     },
   });
   if (!pjo) throw errors.notFound("Production Job Order");
@@ -52,10 +53,15 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
   else if (pjo.status !== "RELEASED") blockers.push("Only released orders can be completed.");
   if (running) blockers.push(`${running} machine session(s) are still running on its Job Orders. Operators must Check Out first.`);
   const open = pjo.workOrders.filter((w) => !["COMPLETED", "CANCELLED"].includes(w.status));
-  for (const w of open) blockers.push(`${w.woNo} is ${w.status.toLowerCase().replace(/_/g, " ")}. Complete or cancel it first.`);
-  const completed = pjo.workOrders.filter((w) => w.status === "COMPLETED");
+  // One job (not split): it is completed together with the order, once every process is done.
+  const single = pjo.splitJobs ? undefined : open.find((w) => w.status !== "PLANNED");
+  const notDone = single?.processes.filter((p) => p.status !== "COMPLETED") ?? [];
+  if (single?.status === "ON_HOLD") blockers.push(`${pjo.pjoNo} is on hold. Release the hold first.`);
+  if (notDone.length) blockers.push(`Not every process is completed yet: ${notDone.map((p) => p.process.name).join(", ")}.`);
+  for (const w of open) if (w !== single) blockers.push(`${w.woNo} is ${w.status.toLowerCase().replace(/_/g, " ")}. Complete or cancel it first.`);
+  const completed = pjo.workOrders.filter((w) => w.status === "COMPLETED" || (w === single && !notDone.length));
   if (pjo.workOrders.length && !completed.length && !open.length) blockers.push("No Job Order was completed. Cancel the order instead.");
-  if (!pjo.workOrders.length) blockers.push("The order has no Job Orders.");
+  if (!pjo.workOrders.length && (pjo.splitJobs || pjo.status === "RELEASED")) blockers.push("The order has no Job Orders.");
   // Finished output still under QC is unresolved: the order can't close around it.
   for (const i of oqcOpen.filter((x) => x.status !== "REWORK"))
     blockers.push(`OQC ${i.inspNo} is ${i.status === "IN_INSPECTION" ? "still being inspected" : "on QC hold waiting for a disposition"}. Finish it first.`);
@@ -77,6 +83,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
       id: pjo.id,
       pjoNo: pjo.pjoNo,
       status: pjo.status,
+      splitJobs: pjo.splitJobs,
       orderQty: q(pjo.orderQty),
       uom: pjo.uom,
       customerRef: pjo.customerRef,
@@ -86,7 +93,7 @@ export async function completionCheck(db: DbOrTx, pjoId: string): Promise<Comple
     blockers,
     warnings,
     goodOutput: q(good),
-    jobOrders: pjo.workOrders.map((w) => ({ id: w.id, woNo: w.woNo, status: w.status, quantity: q(w.quantity), finalGood: q(finalGood(w)) })),
+    jobOrders: pjo.workOrders.map((w) => ({ id: w.id, woNo: w.woNo, status: w.status, quantity: q(w.quantity), finalGood: q(finalGood(w)), processesDone: w.processes.every((p) => p.status === "COMPLETED") })),
     materials: mrs.map((m) => ({
       mrsId: m.id,
       mrsNo: m.mrsNo,
@@ -121,6 +128,8 @@ export async function completePjo(tx: Tx, a: Actor, pjoId: string, input: { note
     if (!input.canOverride) throw errors.forbidden("Completing with exceptions needs the override permission.");
     if (!input.note) throw errors.validation([{ path: "note", message: "Give the reason for completing with exceptions" }]);
   }
+  const { splitJobs } = await tx.productionJobOrder.findUniqueOrThrow({ where: { id: pjoId }, select: { splitJobs: true } });
+  if (!splitJobs) for (const w of check.jobOrders) if (!["COMPLETED", "CANCELLED"].includes(w.status)) await completeWorkOrder(tx, a, w.id, input.note, now);
   await tx.productionJobOrder.update({
     where: { id: pjoId },
     data: { status: "CLOSED", closedAt: now, closedById: a.user.id, closureNote: input.note, closureOverride: check.warnings.length > 0, wmsReceiptRef: input.wmsReceiptRef ?? null, updatedById: a.user.id },
@@ -129,6 +138,7 @@ export async function completePjo(tx: Tx, a: Actor, pjoId: string, input: { note
   for (const m of toClose) {
     await tx.materialRequisition.update({ where: { id: m.mrsId }, data: { status: "CLOSED", closedAt: now, updatedById: a.user.id } });
     await recordAudit(tx, a.ctx, { module: "planning", action: "MRS_CLOSED", entityType: "material_requisition", entityId: m.mrsId, recordRef: m.mrsNo, previous: { status: m.status }, next: { status: "CLOSED" }, remarks: `Closed by completing ${check.pjo.pjoNo}` });
+    await releaseMrs(tx, a, m.mrsId, `${check.pjo.pjoNo} completed`, now);
   }
   await recordAudit(tx, a.ctx, {
     module: "planning",

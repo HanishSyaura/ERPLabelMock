@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { DAY_KEY, dayRange } from "../../lib/day";
 import { requireUser } from "../../middleware/context";
@@ -41,6 +41,7 @@ const details = {
   colourCount: z.number().int("Enter a whole number").min(0, "Enter 0 to 20").max(20, "Enter 0 to 20").nullable().optional(),
   labelHeightMm: sizeMm,
   labelWidthMm: sizeMm,
+  labelRound: z.boolean().optional(),
 };
 
 const createSchema = z.object({ ...details, fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, customerCode: z.string({ message: "Choose the customer" }).trim().min(1, "Choose the customer").max(20), changeNote: note });
@@ -414,7 +415,7 @@ export function bomRoutes(deps: Deps) {
 
   r.patch("/:id/son-codes/:sonId", requirePermission("bom.son.edit"), async (req, res) => {
     const { id, sonId } = params(req, sonParam);
-    const input = body(req, editSchema);
+    const input = changes(req, editSchema);
     await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     const result = await db.$transaction((tx) => svc.editSonCode(tx, actor(req), id, sonId, input));
     res.json(ok(result));

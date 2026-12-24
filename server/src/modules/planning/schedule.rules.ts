@@ -4,6 +4,7 @@ import { consume, type WorkWindow } from "./calendar.rules";
 /**
  * Finite-capacity forward scheduling (pure, no database).
  *
+ * 0. A Job Order waiting for material is left out until it is ready; the next one takes its place.
  * 1. Kept operations go first, in their old order: steps running now (on
  *    their machine, from now), cut queues that stop a running step (the urgent
  *    step, then the rest of the stopped one with a new setup) and steps of the
@@ -90,6 +91,8 @@ export interface JobInput {
   uom: string;
   /** Millimetres of web per unit (from the Master Card die spec), for PCS → metres. */
   webMmPerUnit: number | null;
+  /** Can't start for want of material: not planned, with this reason. */
+  waitingFor?: string | null;
   steps: StepInput[];
 }
 
@@ -140,7 +143,7 @@ export interface PlannedOp {
   frozen: boolean;
 }
 
-export type UnscheduledReason = "NO_MACHINE" | "NO_RATE" | "UNIT_MISMATCH" | "BEYOND_HORIZON" | "PREVIOUS_STEP";
+export type UnscheduledReason = "NO_MACHINE" | "NO_RATE" | "UNIT_MISMATCH" | "BEYOND_HORIZON" | "PREVIOUS_STEP" | "WAITING_FOR_MATERIAL";
 
 export interface Unscheduled {
   workOrderId: string;
@@ -214,8 +217,13 @@ export function buildSchedule(input: ScheduleInput): ScheduleResult {
   const unscheduled: Unscheduled[] = [];
   const stepEnd = new Map<string, Date>(); // woProcessId -> end
   const failed = new Set<string>(); // woProcessIds not scheduled
-  const jobs = dispatchOrder(input.jobs, input.urgentWorkOrderId);
   const open = (j: JobInput) => [...j.steps].sort((a, b) => a.seq - b.seq).filter((s) => !s.completed && s.remainingQty > 0);
+  const all = dispatchOrder(input.jobs, input.urgentWorkOrderId);
+  const jobs = all.filter((j) => !j.waitingFor);
+  for (const j of all) {
+    const first = j.waitingFor && open(j)[0];
+    if (first) unscheduled.push({ workOrderId: j.workOrderId, woNo: j.woNo, woProcessId: first.woProcessId, process: first.processName, reason: "WAITING_FOR_MATERIAL", detail: j.waitingFor! });
+  }
 
   const dieOf = new Map(input.jobs.flatMap((j) => j.steps.map((s) => [s.woProcessId, s.dieId ?? null] as const)));
   /** Kept operations queue up in their old order; dispatched ones may fill idle time before them. */
@@ -464,7 +472,7 @@ export function buildSchedule(input: ScheduleInput): ScheduleResult {
   for (const list of byMachine.values()) list.sort((a, b) => a.start.getTime() - b.start.getTime()).forEach((op, i) => (op.seq = i + 1));
 
   const badJobs = new Set(unscheduled.map((u) => u.workOrderId));
-  const jobPlans: JobPlan[] = jobs.map((job) => {
+  const jobPlans: JobPlan[] = all.map((job) => {
     const ends = ops.filter((o) => o.workOrderId === job.workOrderId).map((o) => o.end.getTime());
     const plannedEnd = badJobs.has(job.workOrderId) || !ends.length ? null : new Date(Math.max(...ends));
     return {
