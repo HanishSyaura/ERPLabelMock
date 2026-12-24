@@ -366,7 +366,10 @@ export const useMachines = (p: { q?: string; status?: string; categoryId?: strin
   useQuery({ queryKey: ["planning", "machines", p], queryFn: () => api.get<Machine[]>(`/planning/machines${qs(p)}`) });
 export const useDevices = (enabled = true) => useQuery({ queryKey: ["planning", "devices"], queryFn: () => api.get<Device[]>("/planning/handheld-devices"), enabled });
 export const useRoutines = () => useQuery({ queryKey: ["shopfloor", "routines"], queryFn: () => api.get<Routine[]>("/shopfloor/routines") });
-export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage | "started"; floor?: string; jobStatus?: string; due?: string; completedFrom?: string; completedOn?: string }) =>
+/** Filters of the Production Job Order list, one per column, in the order of its columns; the server applies them. */
+export const PJO_FILTERS = ["pjoNo", "customer", "salesOrder", "customerPo", "partCode", "label", "qtyFrom", "qtyTo", "startFrom", "startTo", "endFrom", "endTo", "requiredFrom", "requiredTo", "priority", "processId", "material", "artworkRev", "bomRev"] as const;
+export type PjoFilter = (typeof PJO_FILTERS)[number];
+export const usePjos = (p: Partial<Record<PjoFilter, string>> & { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage | "started"; floor?: string; jobStatus?: string; due?: string; completedFrom?: string; completedOn?: string }) =>
   useQuery({ queryKey: ["planning", "pjos", p], queryFn: () => api.list<PjoRow>(`/planning/production-job-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const usePjo = (id: string) => useQuery({ queryKey: ["planning", "pjos", "detail", id], queryFn: () => api.get<PjoDetail>(`/planning/production-job-orders/${id}`) });
 export const useWorkOrders = (p: { page: number; q?: string; status?: string; pjoId?: string; due?: string; completedFrom?: string }) =>

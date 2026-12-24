@@ -219,7 +219,7 @@ Run typecheck, test and build before declaring work done.
   Instruction show only when a card has them; Part Code and Art No are shown once.
 - **List filters (2026-12-23, user request):** one separate labelled `Filter` (`components/table-tools.tsx`) per column of a list, all filtered by
   the server. The Master Card list (`LABEL_FILTERS`) has them in the order of its columns: artwork with revision, Part Code, Label Description, Customer,
-  End User, UOM, Material Used, Status, Updated.
+  End User, UOM, Material Used, Status, Updated. The Production Job Order list too (`PJO_FILTERS`, 2026-12-24; they count in the numbers on its tabs).
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
@@ -261,7 +261,8 @@ Run typecheck, test and build before declaring work done.
 - **Zora UI concepts (2026-12-23, user request):** header: `ModuleSwitcher` ("Go to"), date and time, notifications as a
   dropdown (All / Unread, Mark all read; a row stays unread until opened), `HelpButton` (the user journeys; they are not in the sidebar, user request). Sidebar
   (`components/sidebar.tsx`): search, order, list / compact / grid, collapse, all kept per browser; Core and Configuration
-  group their pages in `sections` of `AREAS` (a new master page = add its id there). Every list with a toolbar (or
+  group their pages in `sections` of `AREAS` (a new master page = add its id there);
+  Sales and WMS list every page directly, one section per page, no sub-list (2026-12-24, user request). Every list with a toolbar (or
   `tools`) gets the grid tools in `DataTable`: `splitToolbar()` puts search left, choices with an "All" option
   (first option value "") behind Filter, what follows the `flex-1` spacer right; Columns, Download (CSV as on screen; a
   server-paged list gives its page), full screen, row numbers with ticks (`selectable={false}` when a table has its own),
@@ -392,7 +393,7 @@ Run typecheck, test and build before declaring work done.
   `reasonCodeId` (`checkReasonId()`) next to the required words. Never hard-code a reason list.
 - **End-user review fixes (2026-12-17, plan "End-user review fixes"):** lot at issue only via
   `checkIssueLot()` (held IQC lot never, unknown lot warns); Check In material warnings via
-  `materialWarnings()` (never block); measurement targets from the job's Master Card only via
+  `materialWarnings()` (the first Check In: see Material before Check In); measurement targets from the job's Master Card only via
   `withCardTargets()` (`qc/checks.ts`); IQC / OQC accept number frozen on the inspection; colour
   readings judged on the frozen revision (`judgeReadings(…, frozen)`); a lookup with unpicked
   text never saves (`FormDialog`).
@@ -501,6 +502,11 @@ Run typecheck, test and build before declaring work done.
   after full issue + reason; return / reject / scrap ≤ out on line).
   `material_transactions` are append-only. Completing a PJO goes through
   `completePjo()` (blockers, override + reason for warnings, closes MRS).
+- **Material before Check In (2026-12-24, user decision):** the first Check In of a Job Order is refused (`ISSUE_MATERIAL_FIRST`, `issueFirstBlocker()` in
+  `session.service.ts`) until every material on its MRS has something issued; a part of the quantity is enough, the rest is a warning. Not for a sample, a started
+  job or a split order without an MRS; it never takes the job off the machine's list or the schedule. The material is scanned on the handheld Job Order screen and in the
+  production journey (`handheld/job-material.tsx`: EPC, lot or Material Code), saved by the normal issue route. Operators, supervisors and the store have `shopfloor.material.issue`;
+  making or cancelling an MRS stays `planning.mrs.issue`.
 - **Same rules for desktop and handheld:** one backend service per action;
   handheld screens are separate mobile-first UI over the same API.
 - **Handheld look and logic (2026-12-24, user request: match the web):** `web/src/modules/handheld`. Every screen is built from `ui.tsx`

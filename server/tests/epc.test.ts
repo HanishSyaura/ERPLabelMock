@@ -183,3 +183,12 @@ describe("Finding and voiding", () => {
     await expect(t.db.epcTag.delete({ where: { id: a!.id } })).rejects.toThrow();
   });
 });
+
+describe("Material of a Job Order on the floor", () => {
+  it("lets the operator scan a unit and issue it to the job", async () => {
+    const [u] = (await receive()).units;
+    expect((await op.get(`/epc/scan/${u!.epcNo}`).expect(200)).body.data).toMatchObject({ materialCode: "PP-80", lotRef: "L-1", remaining: "100" });
+    await op.post(`/material/lines/${mrs.face}/issue`, { qty: 100, epcNo: u!.epcNo, lotRef: "L-1", clientTxnId: txn() }).expect(201);
+    expect(await tag(u!.epcNo)).toMatchObject({ remaining: "0", status: "ISSUED" });
+  });
+});

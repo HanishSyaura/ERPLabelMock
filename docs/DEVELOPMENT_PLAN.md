@@ -474,7 +474,9 @@ switches or values a person sets, none is shipped.
   raw material and packaging (untick when not needed).
 - **Check In without material (`materialWarnings()`):** no MRS / lines not issued =
   a warning on the handheld and the Check In result, never a block (material may
-  come from the line side).
+  come from the line side). *Changed 2026-12-24 (user decision):* before the first Check In
+  every material on the MRS needs at least one lot issued (`issueFirstBlocker()`); the rest
+  of the quantity stays a warning.
 - **Checks against the Master Card (`withCardTargets()`, qc/checks.ts):** a
   measurement may take its target from a card field (label width, height, gaps,
   core, roll diameter, labels per roll) with − / + tolerances; limits come from the

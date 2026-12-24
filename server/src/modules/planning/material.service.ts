@@ -66,6 +66,27 @@ export function lineView(l: MrsLine & { sonCode?: { sonCode: string } | null }) 
   };
 }
 
+/** MRS material of a Job Order for its handheld screen, with the lots the WMS booked (null = the WMS does not handle this MRS). */
+export async function jobMaterial(db: DbOrTx, workOrderId: string) {
+  const lines = await db.mrsLine.findMany({
+    where: { mrs: { workOrderId, status: { not: "CANCELLED" } } },
+    orderBy: [{ mrs: { mrsNo: "asc" } }, { lineNo: "asc" }],
+    include: { mrs: { select: { mrsNo: true, wmsStatus: true } }, bookings: { orderBy: { lot: { receivedAt: "asc" } }, select: { qty: true, lot: { select: { lotRef: true } } } } },
+  });
+  return lines.map((l) => ({
+    lineId: l.id,
+    mrsId: l.mrsId,
+    mrsNo: l.mrs.mrsNo,
+    materialCode: l.materialCode,
+    materialDescription: l.materialDescription,
+    uom: l.uom,
+    requested: q(l.requestedQty),
+    issued: q(l.issuedQty),
+    remainingToIssue: q(lineBalances(l).remainingToIssue),
+    booked: l.mrs.wmsStatus ? l.bookings.map((b) => ({ lotRef: b.lot.lotRef, qty: q(b.qty) })) : null,
+  }));
+}
+
 /** Up to the decimals of the unit (UoM Master); a unit not in the master keeps its decimals. */
 export const roundUp = (v: Prisma.Decimal, decimals: number | undefined) => (decimals === undefined ? v : v.toDecimalPlaces(decimals, Prisma.Decimal.ROUND_UP));
 

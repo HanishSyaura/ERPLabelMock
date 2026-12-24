@@ -497,7 +497,8 @@ try {
     const lbl = await post<{ ids: string[] }>("/qc/labels", { inspectionId: o1.id, templateId: ctnLabel, totalQty: 24000, qtyPerCarton: 4000, destination: "DELIVERY" });
     await post("/qc/labels/print", { ids: lbl.ids });
     const j2 = await jo(p1.id, 30000, 1);
-    await mrsFor(j2.id, 30).then((m) => post(`/material/lines/${m.lines[0]!.id}/issue`, { qty: Number(m.lines[0]!.requested), lotRef: "AD-24-1192", clientTxnId: txn() }));
+    // Every material has to be issued before the first Check In.
+    for (const [i, l] of (await mrsFor(j2.id, 30)).lines.entries()) await post(`/material/lines/${l.id}/issue`, { qty: Number(l.requested), lotRef: i ? null : "AD-24-1192", clientTxnId: txn() });
     await run(j2.id, "FP-02", 30000, 200);
     await post("/shopfloor/check-in", { machineId: mach["DC-02"], workOrderId: j2.id, clientTxnId: txn() }); // running now
 

@@ -42,7 +42,6 @@ function LabelStatus({ b }: { b: BomRow }) {
   );
 }
 
-/** Typed filter: searches shortly after the last key. */
 function LabelList() {
   const { can } = useAuth();
   const navigate = useNavigate();

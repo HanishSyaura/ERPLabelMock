@@ -100,6 +100,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("shopfloor", "Handheld", "shopfloor.device.manage", "Assign handheld devices to machines"),
   p("shopfloor", "Material", "shopfloor.mrs.return", "MRS Return"),
   p("shopfloor", "Material", "shopfloor.mrs.reject", "MRS Reject"),
+  p("shopfloor", "Material", "shopfloor.material.issue", "Scan and issue the MRS material of a Job Order on the handheld"),
   p("shopfloor", "Material", "shopfloor.scrap.record", "Scrap Bad Material"),
   p("shopfloor", "Handheld", "shopfloor.handheld", "Use the handheld scanning screens"),
 
@@ -214,6 +215,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "shopfloor.output.record",
       "shopfloor.breakdown.report",
       "shopfloor.machine.change",
+      "shopfloor.material.issue",
       "shopfloor.scrap.record",
       "shopfloor.handover.view",
       "planning.jo.view",
@@ -235,6 +237,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       ...all("wms."),
       "planning.epc.view",
       "planning.epc.manage",
+      "shopfloor.material.issue",
       "shopfloor.mrs.return",
       "shopfloor.mrs.reject",
       "qc.iqc.view",

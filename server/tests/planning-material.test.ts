@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addDays, dayKey } from "../src/lib/day";
+import { addDays, dateColumn, dayKey } from "../src/lib/day";
 import { D } from "../src/lib/qty";
 import { roundUp } from "../src/modules/planning/material.service";
 import { setupDb } from "./db-helpers";
@@ -89,6 +89,57 @@ describe("PJO stages and progress", () => {
   const list = async (query: string) => (await w.planner.get(`/planning/production-job-orders?${query}`).expect(200)).body;
   const ids = async (query: string) => (await list(query)).data.map((p: { id: string }) => p.id);
 
+  it("filters the order list by each column", async () => {
+    const start = new Date(`${today()}T04:00:00Z`);
+    const p = await t.db.productionJobOrder.update({
+      where: { id: w.pjoId },
+      data: { customerRef: "Fresh Valley Sdn Bhd", salesOrderRef: "SO2600000001", customerPoRef: "PO-77", priority: "HIGH", requiredDate: dateColumn(addDays(today(), 3)), estimatedStart: start, estimatedEnd: new Date(start.getTime() + 86_400_000) },
+      include: { bom: true, artworkRevision: true, componentRevision: true },
+    });
+    const d = (n: number) => addDays(today(), n);
+    const cases: [match: string, other: string][] = [
+      [`pjoNo=${p.pjoNo.slice(-6)}`, "pjoNo=NOPE"],
+      ["customer=valley", "customer=cosmetics"],
+      ["salesOrder=0001", "salesOrder=0002"],
+      ["customerPo=PO-77", "customerPo=PO-78"],
+      ["partCode=A012", "partCode=B999"],
+      ["label=mango", "label=apple"],
+      ["qtyFrom=1000&qtyTo=1000", "qtyFrom=1001"],
+      ["qtyTo=1000", "qtyTo=999"],
+      [`startFrom=${d(0)}&startTo=${d(0)}`, `startFrom=${d(1)}`],
+      [`endFrom=${d(1)}&endTo=${d(1)}`, `endTo=${d(0)}`],
+      [`requiredFrom=${d(3)}&requiredTo=${d(3)}`, `requiredTo=${d(2)}`],
+      ["priority=HIGH", "priority=LOW"],
+      [`artworkRev=${p.artworkRevision.revisionNo}`, "artworkRev=99"],
+      [`bomRev=${p.componentRevision!.revisionNo}`, "bomRev=99"],
+      ["material=NONE", "material=READY"],
+    ];
+    for (const [match, other] of cases) {
+      expect(await ids(match), match).toEqual([w.pjoId]);
+      expect(await ids(other), other).toEqual([]);
+    }
+    // Together they narrow, and the tabs count the same orders.
+    expect(await ids("customer=valley&priority=LOW")).toEqual([]);
+    expect((await list("customer=cosmetics")).meta.stages.planned).toBe(0);
+    await w.planner.get("/planning/production-job-orders?requiredFrom=soon").expect(422);
+  });
+
+  it("filters by the worst material status and by the current process", async () => {
+    const [a, b] = [await newMrs(), await newMrs(10, 1)];
+    await t.db.materialRequisition.update({ where: { id: a.id }, data: { wmsStatus: "READY" } });
+    await t.db.materialRequisition.update({ where: { id: b.id }, data: { wmsStatus: "SHORT" } });
+    expect((await list("material=SHORT")).data[0]).toMatchObject({ id: w.pjoId, material: "SHORT" });
+    expect(await ids("material=READY")).toEqual([]);
+    expect(await ids("material=NONE")).toEqual([]);
+
+    const [print, slit] = (await t.db.workOrderProcess.findMany({ where: { workOrderId: w.wo.id }, orderBy: { seq: "asc" } })).map((s) => s.processId);
+    expect(await ids(`processId=${print}`)).toEqual([w.pjoId]);
+    expect(await ids(`processId=${slit}`)).toEqual([]);
+    await t.db.workOrderProcess.update({ where: { id: w.printStep }, data: { status: "COMPLETED" } });
+    expect(await ids(`processId=${print}`)).toEqual([]);
+    expect(await ids(`processId=${slit}`)).toEqual([w.pjoId]);
+  });
+
   it("moves an order through Planned, In Progress, To finish and Completed with its shopfloor progress", async () => {
     let r = await list("stage=planned");
     expect(r.data[0]).toMatchObject({ id: w.pjoId, stage: "planned", progress: null });
@@ -167,8 +218,9 @@ describe("Material Requisition Sheet and movements", () => {
     const line = await t.db.mrsLine.findUniqueOrThrow({ where: { id: m.face } });
     expect(line.additionalQty.toString()).toBe("10");
     expect(await t.db.materialTransaction.count({ where: { type: "ADDITIONAL_ISSUE" } })).toBe(1);
-    // Operators can't issue.
-    await w.operator.post(`/material/lines/${m.face}/issue`, { qty: 1, clientTxnId: txn() }).expect(403);
+    // Operators issue what an MRS asks for, but never more and never make or cancel an MRS.
+    await w.operator.post(`/material/lines/${m.face}/additional-issue`, { qty: 1, reasonCodeId: extra, clientTxnId: txn() }).expect(403);
+    await w.operator.post(`/material/requisitions/${m.id}/cancel`, { reason: "No" }).expect(403);
   });
 
   it("return, reject and scrap never exceed what is out on the line; transactions are append-only", async () => {
@@ -222,6 +274,8 @@ describe("Production Order Complete Utility", () => {
   it("blocks while Job Orders are open, then needs an override for warnings and closes the MRS", async () => {
     const m = await newMrs();
     await w.material.post(`/material/lines/${m.face}/issue`, { qty: 100, clientTxnId: txn() }).expect(201);
+    // Every material has something issued before the first Check In; the rest of the ink stays open.
+    await w.material.post(`/material/lines/${m.ink}/issue`, { qty: 1, clientTxnId: txn() }).expect(201);
 
     const blocked = (await w.sup.get(`/planning/completion/${w.pjoId}`).expect(200)).body.data;
     expect(blocked.blockers[0]).toContain(`${w.wo.woNo} is released`);
@@ -292,19 +346,32 @@ describe("Require IQC", () => {
 });
 
 describe("Check In without material", () => {
-  it("warns, never blocks, while the Job Order's material is not issued", async () => {
+  it("waits until every material on the MRS has something issued; the rest is a warning", async () => {
     const scan = async () => (await w.admin.get(`/shopfloor/work-orders/by-number/${w.wo.woNo}?machineId=${w.machines.fx1}`).expect(200)).body.data.eligibility;
     expect((await scan()).warnings).toEqual([expect.objectContaining({ code: "NO_MRS" })]);
     const m = await newMrs();
-    expect((await scan()).warnings).toEqual([expect.objectContaining({ code: "MATERIAL_NOT_ISSUED", message: expect.stringContaining("No material has been issued") })]);
-    const lines = await t.db.mrsLine.findMany({ where: { mrsId: m.id } });
-    for (const l of lines) await w.material.post(`/material/lines/${l.id}/issue`, { qty: l.requestedQty.toString(), clientTxnId: txn() }).expect(201);
+    const lines = await t.db.mrsLine.findMany({ where: { mrsId: m.id }, orderBy: { lineNo: "asc" } });
+    const checkIn = () => w.admin.post("/shopfloor/check-in", { machineId: w.machines.fx1, workOrderId: w.wo.id, clientTxnId: txn() });
+    const issue = (l: (typeof lines)[number], qty: number) => w.operator.post(`/material/lines/${l.id}/issue`, { qty, clientTxnId: txn() }).expect(201);
+    expect(await scan()).toMatchObject({ canStart: false, issueFirst: true, warnings: [], blockers: [{ code: "ISSUE_MATERIAL_FIRST" }] });
+    // Still offered on the machine, so the operator can open it and scan the material.
+    expect((await w.admin.get(`/shopfloor/machines/${w.machines.fx1}/eligible-work-orders`).expect(200)).body.data).toMatchObject([{ id: w.wo.id, issueFirst: true }]);
+    expect((await checkIn().expect(422)).body.code).toBe("ISSUE_MATERIAL_FIRST");
+    await issue(lines[0]!, 1);
+    const view = (await w.admin.get(`/shopfloor/work-orders/by-number/${w.wo.woNo}?machineId=${w.machines.fx1}`).expect(200)).body.data;
+    expect(view.eligibility.blockers[0].message).toContain(lines[1]!.materialCode);
+    expect(view.eligibility.blockers[0].message).not.toContain(lines[0]!.materialCode);
+    expect(view.material).toMatchObject([{ lineId: lines[0]!.id, issued: "1", booked: null }, { lineId: lines[1]!.id, issued: "0" }]);
+    await issue(lines[1]!, 1);
+    expect(await scan()).toMatchObject({ canStart: true, issueFirst: false, warnings: [{ code: "MATERIAL_NOT_ISSUED" }] });
+    for (const l of lines) await issue(l, Number(l.requestedQty) - 1);
     expect((await scan()).warnings).toEqual([]);
     await w.material.post(`/material/lines/${lines[0]!.id}/return`, { qty: 1, clientTxnId: txn() }).expect(201);
     expect((await scan()).warnings).toEqual([]);
+    await checkIn().expect(201);
   });
 
-  it("starts anyway and says so", async () => {
+  it("starts without an MRS and says so", async () => {
     const r = (await w.admin.post("/shopfloor/check-in", { machineId: w.machines.fx1, workOrderId: w.wo.id, clientTxnId: txn() }).expect(201)).body.data;
     expect(r.warnings).toEqual([expect.stringContaining("No MRS")]);
   });

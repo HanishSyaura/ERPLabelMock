@@ -79,7 +79,7 @@ export function epcRoutes(deps: Deps) {
   });
 
   /** A scanned label (the whole EPC). `mrsId`: also what of it is out on that requisition. */
-  r.get("/scan/:code", requireAnyPermission("planning.epc.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"), async (req, res) => {
+  r.get("/scan/:code", requireAnyPermission("planning.epc.view", "planning.mrs.issue", "shopfloor.material.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"), async (req, res) => {
     const { code } = params(req, z.object({ code: z.string().trim().min(1).max(60) }));
     const { mrsId } = query(req, z.object({ mrsId: z.uuid().optional() }));
     const x = await db.epcTag.findUnique({ where: { epcNo: code }, include });

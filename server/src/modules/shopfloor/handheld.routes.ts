@@ -15,7 +15,7 @@ import { openStops } from "./downtime.service";
  * keeps its own route, rules and permission.
  */
 const HANDHELD = requirePermission("shopfloor.handheld");
-const MATERIAL = ["planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"];
+const MATERIAL = ["planning.mrs.issue", "shopfloor.material.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"];
 
 export function handheldRoutes(deps: Deps) {
   const r = Router();
