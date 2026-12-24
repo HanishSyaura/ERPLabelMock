@@ -99,6 +99,16 @@ describe("quotation", () => {
     await op.get("/sales/orders").expect(403);
   });
 
+  it("Sales makes a new Part Code from the quotation form and quotes it", async () => {
+    const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#08f" } }).png().toBuffer();
+    const fileId = (await sales.upload("label.png", png).expect(201)).body.data.file.id;
+    const next = (await sales.get("/boms/next-part-code?customerCode=A012").expect(200)).body.data.partCode;
+    const bom = (await sales.post("/boms", { customerCode: "A012", fileId, labelDescription: "New from quotation" }).expect(201)).body.data;
+    expect(bom.fatherCode).toBe(next);
+    const [card] = await transfer(await quotation([bom.id]));
+    expect(card).toMatchObject({ partCode: next, created: true });
+  });
+
   it("transfers to one draft Master Card per Part Code, never a second one, without prices", async () => {
     const [a, b] = [await partCode("Round lid label"), await partCode("Side label", { labelRound: false, labelHeightMm: 30, labelWidthMm: 50 })];
     const draft = (await sales.post("/sales/quotations", quoteBody([a.id])).expect(201)).body.data.id;

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, FilePlus2, RefreshCw, ShoppingCart } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, useBlocker, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ConfirmDialog,
   ErrorState,
@@ -19,7 +19,7 @@ import {
   Input,
   Select,
 } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, qs } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
@@ -71,6 +71,7 @@ export function ProductDetailPage() {
 export function MasterCardPanel({ productId }: { productId: string }) {
   const { can } = useAuth();
   const toast = useToast();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const raw = params.get("mc");
   const product = useProduct(productId);
@@ -122,6 +123,12 @@ export function MasterCardPanel({ productId }: { productId: string }) {
         actions={
           <>
             {shown && <PrintDocumentButton type="MASTER_CARD" id={p.id} />}
+            {/* Only a released card can be ordered. The Part Code starts with its customer's code. */}
+            {can("sales.order.manage") && p.status === "ACTIVE" && p.released && (
+              <Button icon={<ShoppingCart className="size-4" />} onClick={() => navigate(`/sales/order/new${qs({ customer: p.productCode.replace(/-\d+$/, ""), bomId: p.fatherCode.id })}`)}>
+                New sales order
+              </Button>
+            )}
             {manage && p.status === "ACTIVE" && (p.released || p.samples.length > 0) && !p.draft && (
               <Button variant="primary" icon={<FilePlus2 className="size-4" />} loading={start.isPending} onClick={startDraft}>
                 New revision

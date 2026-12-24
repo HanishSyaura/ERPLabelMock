@@ -129,7 +129,7 @@ export function QuotationDetailPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const quotation = useQuotation(id);
-  const [dialog, setDialog] = useState<"issue" | "transfer" | "cancel" | null>(null);
+  const [dialog, setDialog] = useState<"issue" | "cancel" | null>(null);
   const [reason, setReason] = useState("");
   const revise = useMutation({
     mutationFn: () => api.post<{ id: string }>(`/sales/quotations/${id}/revise`),
@@ -137,11 +137,23 @@ export function QuotationDetailPage() {
     onError: (e) => toast.error(e),
     onSettled: () => qc.invalidateQueries({ queryKey: ["sales"] }),
   });
+  /** Makes the draft Master Cards and opens the first one, ready to edit (user request 2026-12-24). */
+  const transfer = useMutation({
+    mutationFn: () => api.post<{ partCode: string; productId: string; created: boolean }[]>(`/sales/quotations/${id}/transfer`),
+    onSuccess: (r) => {
+      const made = r.filter((c) => c.created);
+      const open = made[0] ?? r[0];
+      toast.success(made.length > 1 ? `${made.length} draft Master Cards made: ${made.map((c) => c.partCode).join(", ")}.` : made.length ? `Draft Master Card ${made[0]!.partCode} made.` : "Every Part Code already has its Master Card.");
+      // The draft form is for who may edit Master Cards; others see the card.
+      if (open) navigate(`/bom/master-card/${open.productId}${can("bom.product.manage") ? "?mc=edit" : ""}`);
+    },
+    onError: (e) => toast.error(e),
+    onSettled: () => Promise.all(["sales", "boms", "products", "notifications"].map((k) => qc.invalidateQueries({ queryKey: [k] }))),
+  });
   if (quotation.isPending) return <LoadingState />;
   if (quotation.error) return <ErrorState error={quotation.error} onRetry={() => void quotation.refetch()} />;
   const x = quotation.data;
   const manage = can("sales.quotation.manage");
-  const toMake = new Set(x.items.filter((i) => !i.masterCard || i.masterCard.state === "NONE").map((i) => i.partCode)).size;
   const close = () => setDialog(null);
   return (
     <>
@@ -157,12 +169,12 @@ export function QuotationDetailPage() {
               {x.status === "DRAFT" && <Button onClick={() => navigate(`${LIST}/${x.id}/edit`)}>Edit</Button>}
               {x.status === "DRAFT" && <Button variant="primary" onClick={() => setDialog("issue")}>Issue</Button>}
               {x.status === "ISSUED" && can("sales.order.manage") && <Button onClick={() => navigate(`/sales/order/new?customerId=${x.customerId}`)}>New sales order</Button>}
-              {x.status === "ISSUED" && <Button variant="primary" icon={<Send className="size-4" />} onClick={() => setDialog("transfer")}>Transfer to Master Card</Button>}
+              {x.status === "ISSUED" && <Button variant="primary" icon={<Send className="size-4" />} loading={transfer.isPending} onClick={() => transfer.mutate()}>Transfer to Master Card</Button>}
             </>
           )
         }
       />
-      <DemoNote>{x.status === "ISSUED" ? "Transfer to Master Card sends the Part Codes to the MES. Prices stay here." : "This window stands in for the Sales module."}</DemoNote>
+      <DemoNote>{x.status === "ISSUED" ? "Transfer to Master Card makes the draft Master Card and opens it. Prices stay here." : "This window stands in for the Sales module."}</DemoNote>
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card title="Customer">
           <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[8rem_1fr]">
@@ -197,25 +209,6 @@ export function QuotationDetailPage() {
       {dialog === "issue" && (
         <FormDialog title={`Issue ${quotationRef(x)}?`} confirmLabel="Issue" onSave={() => api.post(`/sales/quotations/${id}/issue`)} done="Quotation issued." refresh={["sales"]} onClose={close}>
           {() => <p className="text-sm sm:col-span-2">It can't be edited afterwards. To change a price, make a new revision.{x.revisionNo ? " The revision before it is replaced." : ""}</p>}
-        </FormDialog>
-      )}
-      {dialog === "transfer" && (
-        <FormDialog
-          title="Transfer to Master Card?"
-          confirmLabel="Transfer"
-          onSave={() => api.post<{ created: boolean }[]>(`/sales/quotations/${id}/transfer`)}
-          done={(r) => {
-            const n = r.filter((c) => c.created).length;
-            return n ? `${n} draft Master Card${n === 1 ? "" : "s"} made for Engineering.` : "Every Part Code already has its Master Card.";
-          }}
-          refresh={["sales", "boms", "products"]}
-          onClose={close}
-        >
-          {() => (
-            <p className="text-sm sm:col-span-2">
-              {toMake ? `${toMake} draft Master Card${toMake === 1 ? " is" : "s are"} made with the material, colour, measurement and form. Engineering completes and releases ${toMake === 1 ? "it" : "them"}.` : "Every Part Code here already has its Master Card. Nothing changes on them."} No price is sent.
-            </p>
-          )}
         </FormDialog>
       )}
       {dialog === "cancel" && (
