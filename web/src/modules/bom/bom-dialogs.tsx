@@ -92,12 +92,25 @@ export function PartCodeDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function NewFatherCodeDialog({ onClose, onCreated, top }: { onClose: () => void; onCreated?: (b: { id: string; fatherCode: string; labelDescription: string }) => void; top?: ReactNode }) {
+export function NewFatherCodeDialog({
+  onClose,
+  onCreated,
+  top,
+  customer = "",
+  intro = "Key in before creating the quotation.",
+}: {
+  onClose: () => void;
+  onCreated?: (b: { id: string; fatherCode: string; labelDescription: string; customerCode: string }) => void;
+  top?: ReactNode;
+  /** Customer code to start with, when the page that opens the window already has one. */
+  customer?: string;
+  intro?: string;
+}) {
   const toast = useToast();
   const navigate = useNavigate();
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [description, setDescription] = useState("");
-  const [customerCode, setCustomerCode] = useState("");
+  const [customerCode, setCustomerCode] = useState(customer);
   const [details, setDetails] = useState(NEW_ARTWORK_DETAILS);
   const next = useNextPartCode(customerCode);
   const { error, handle } = useErrorRouting();
@@ -109,7 +122,7 @@ export function NewFatherCodeDialog({ onClose, onCreated, top }: { onClose: () =
     create.mutate(undefined, {
       onSuccess: (bom) => {
         toast.success(`Part Code ${bom.fatherCode} created.`);
-        if (onCreated) onCreated({ ...bom, labelDescription: description.trim() });
+        if (onCreated) onCreated({ ...bom, labelDescription: description.trim(), customerCode });
         else navigate(`/bom/${bom.id}`);
       },
       onError: handle,
@@ -122,7 +135,7 @@ export function NewFatherCodeDialog({ onClose, onCreated, top }: { onClose: () =
       onClose={onClose}
       size="lg"
       title="New Part Code"
-      description="Key in before creating the quotation."
+      description={intro}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
