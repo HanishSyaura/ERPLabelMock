@@ -578,6 +578,21 @@ ink, NCR / CAPA and deviation. Each step is the real page, dialog or handheld fo
 record carries the journey (sample request, NCR, deviation) the step shown follows the record.
 The manual maintenance journey is now "Take a machine out of use".
 
+## Handheld redesign delivered (2026-12-24, user request "match the web, improve what you can")
+
+- **Logic:** a retry with changed figures is refused instead of answered with the first result
+  (`SAVED_EARLIER`); IQC / OQC, roll, handover and machine-change writes are retry-safe; a session that runs
+  out keeps the form; a lost refresh no longer closes a form; requests give up after 20 s; "today" on
+  a machine is the working day of the Shift Calendar. `server/tests/shopfloor.test.ts`.
+- **Look:** MES colour, logo, fonts, cards and badges of the web, light and dark; one set of parts (`ui.tsx`).
+- **Workflow:** one scan field on the start screen for every barcode and a few buttons, the lists one step in;
+  Output and Check Out always at the bottom, the rest under More; review before Check Out; Back goes
+  back one step and asks before entries are lost; notifications open the handheld screen; an IQC lot left
+  halfway is found again under Waiting lots.
+- **Device:** installable (`handheld.webmanifest`; needs HTTPS or localhost), warning while the server can't be reached,
+  sound and vibration (can be turned off), two columns on a tablet.
+- **Not built, waits for the user's decision:** badge / PIN sign-in; saving on the device while offline.
+
 ## Business rules that need confirmation
 
 The brief says not to invent these. Until answered, later phases are designed

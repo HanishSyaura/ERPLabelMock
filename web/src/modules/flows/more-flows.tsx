@@ -7,7 +7,7 @@ import type { SystemFlow } from "@/config/user-flows";
 import { api, qs } from "@/lib/api";
 import { formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { StopForm, StopNotice } from "@/modules/handheld/handheld-app";
+import { StopForm, StopNotice } from "@/modules/handheld/forms";
 import type { WoView } from "@/modules/planning/api";
 import { ApproveRejectDialog } from "@/modules/planning/approve-reject-dialog";
 import { JourneyView } from "@/modules/planning/order-pages";

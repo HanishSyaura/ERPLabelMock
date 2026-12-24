@@ -1,16 +1,19 @@
 import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronRight, Hand, MoveRight, Play, Unlock } from "lucide-react";
+import { Disc3, Hand, MoveRight, Play, Unlock } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Badge, Spinner, type Tone } from "@/components/ui";
-import { api, ApiError, qs } from "@/lib/api";
-import { cn, formatDate, formatQty } from "@/lib/utils";
+import { Badge, Button, Spinner, type Tone } from "@/components/ui";
+import { api, qs } from "@/lib/api";
+import { formatDate, formatQty } from "@/lib/utils";
 import { useInspectionTemplates } from "@/modules/qc/api";
 import { useAuth } from "@/stores/auth";
-import { Alert, FormScreen, QtyInput, TextInput, TxButton, TxError, useTransaction, type Session } from "./handheld-app";
-import { ModuleBand } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { ScanBox } from "./scan-box";
+import { TxButton, TxError, useTransaction } from "./transaction";
+import type { Session } from "./types";
+import { Actions, Alert, allowLeave, Big, CheckCard, FormScreen, NumberInput, Panel, PassTiles, QtyInput, RowButton, TextInput, Tile } from "./ui";
+import { useSteps } from "./use-params";
 
 /*
  * Floor work on the handheld besides output: first article and in-process
@@ -19,17 +22,7 @@ import { ScanBox } from "./scan-box";
  */
 
 type Answer = { pass?: boolean; value?: string };
-const toNumber = (v?: string) => (v?.trim() ? Number(v.replace(",", ".")) : null);
-
-const OkTiles = ({ label, value, onChange }: { label: string; value?: boolean; onChange: (v: boolean) => void }) => (
-  <div className="mt-2 grid grid-cols-2 gap-2">
-    {[true, false].map((v) => (
-      <button key={String(v)} type="button" aria-pressed={value === v} aria-label={`${label}: ${v ? "OK" : "not OK"}`} onClick={() => onChange(v)} className={cn("h-14 rounded-md edge text-lg font-semibold", value !== v ? "bg-surface" : v ? "bg-success-fill text-on-fill" : "bg-danger-fill text-on-fill")}>
-        {v ? "OK" : "Not OK"}
-      </button>
-    ))}
-  </div>
-);
+const toNumber = (v?: string) => (v?.trim() ? Number(v) : null);
 
 /* ---------- First article / in-process inspection ---------- */
 export function InspectForm({ session, onCancel, onDone }: { session: Session; onCancel: () => void; onDone: (title: string, lines: string[], ok: boolean) => void }) {
@@ -58,12 +51,12 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
       },
     );
   return (
-    <FormScreen title={kind === "FIRST_ARTICLE" ? "First article" : "In-process check"} subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Kind of inspection">
+    <FormScreen title={kind === "FIRST_ARTICLE" ? "First article" : "In-process check"} subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel} dirty={Object.keys(answers).length > 0 || !!remarks || photos.length > 0}>
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Kind of inspection">
         {(["FIRST_ARTICLE", "IN_PROCESS"] as const).map((k) => (
-          <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={cn("min-h-14 rounded-md edge p-2 text-base font-semibold", kind === k ? "bg-action text-on-fill" : "bg-surface")}>
+          <Tile key={k} on={kind === k} onClick={() => setKind(k)} className="text-center">
             {k === "FIRST_ARTICLE" ? "First article" : "In-process check"}
-          </button>
+          </Tile>
         ))}
       </div>
       {templates.isPending && <Spinner />}
@@ -72,9 +65,9 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
           <legend className="mb-2 text-base font-semibold">Check list</legend>
           <div className="grid gap-2">
             {list.map((t) => (
-              <button key={t.id} type="button" aria-pressed={template?.id === t.id} onClick={() => (setTemplateId(t.id), setAnswers({}))} className={cn("min-h-14 rounded-md edge px-3 text-left text-base font-medium", template?.id === t.id ? "bg-primary-soft" : "bg-surface")}>
+              <Tile key={t.id} on={template?.id === t.id} onClick={() => (setTemplateId(t.id), setAnswers({}))}>
                 {t.name}
-              </button>
+              </Tile>
             ))}
           </div>
         </fieldset>
@@ -86,31 +79,27 @@ export function InspectForm({ session, onCancel, onDone }: { session: Session; o
           const set = (patch: Answer) => setAnswers((all) => ({ ...all, [i]: { ...all[i], ...patch } }));
           const limits = [c.cardField && c.target ? `target ${c.target}` : null, c.min != null ? `min ${c.min}` : null, c.max != null ? `max ${c.max}` : null].filter(Boolean).join(", ");
           return (
-            <li key={i} className="rounded-md edge bg-surface p-3">
-              <p className="text-lg font-semibold">
-                {c.label}
-                {c.required && <span className="ml-1 text-danger">*</span>}
-              </p>
-              {limits && <p className="text-base text-muted">{limits}{c.unit ? ` ${c.unit}` : ""}</p>}
+            <CheckCard key={i} label={c.label} required={c.required} limits={limits && `${limits}${c.unit ? ` ${c.unit}` : ""}`}>
               {c.kind === "MEASURE" ? (
-                <label className="mt-2 flex items-center gap-2">
-                  <input inputMode="decimal" aria-label={c.label} value={a.value ?? ""} onChange={(e) => set({ value: e.target.value })} className="input h-14 w-full min-w-0 text-lg" />
-                  {c.unit && <span className="text-lg">{c.unit}</span>}
-                </label>
+                <div className="mt-2">
+                  <NumberInput aria-label={c.label} value={a.value ?? ""} onChange={(value) => set({ value })} unit={c.unit} negative />
+                </div>
               ) : (
-                <OkTiles label={c.label} value={a.pass} onChange={(v) => set({ pass: v })} />
+                <PassTiles label={c.label} value={a.pass} onChange={(pass) => set({ pass })} />
               )}
-            </li>
+            </CheckCard>
           );
         })}
       </ol>
-      <TextInput label="Note" value={remarks} onChange={setRemarks} />
+      <TextInput label="Note (optional)" value={remarks} onChange={setRemarks} />
       <PhotoPicker files={photos} onChange={setPhotos} large />
       <p className="text-sm text-muted">Colour readings are recorded on the In-Process Inspection page.</p>
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" onClick={save}>
-        Save result
-      </TxButton>
       <TxError tx={tx} onRetry={save} />
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" onClick={save}>
+          Save result
+        </TxButton>
+      </Actions>
     </FormScreen>
   );
 }
@@ -132,7 +121,7 @@ export function RollsForm({ session, onCancel, onDone }: { session: Session; onC
       onDone(`${r.rolls.length} roll${r.rolls.length === 1 ? "" : "s"} registered`, [r.rolls.map((x) => x.rollNo).join(", "), "Write the roll numbers on the cores."]),
     );
   return (
-    <FormScreen title="Register rolls" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
+    <FormScreen title="Register rolls" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel} dirty={!!qty || !!location}>
       {job.isPending && <Spinner />}
       {job.error && <Alert tone="danger">{(job.error as Error).message}</Alert>}
       {step && (
@@ -143,10 +132,12 @@ export function RollsForm({ session, onCancel, onDone }: { session: Session; onC
       <QtyInput label="Quantity on each roll" value={qty} onChange={setQty} unit={session.workOrder.uom} autoFocus />
       <QtyInput label="Number of rolls" value={count} onChange={(v) => setCount(v.replace(/\D/g, ""))} unit="rolls" />
       <TextInput label="Where they go (optional)" value={location} onChange={setLocation} hint="Warehouse / location, e.g. WIP/A1" />
-      <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!step || !qty} onClick={save}>
-        Register rolls
-      </TxButton>
       <TxError tx={tx} onRetry={save} />
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!step || !Number(qty) || !Number(count)} onClick={save}>
+          Register rolls
+        </TxButton>
+      </Actions>
     </FormScreen>
   );
 }
@@ -174,7 +165,7 @@ export function InkIssueForm({ session, onCancel, onDone }: { session: Session; 
       onDone("Ink issued", [`${formatQty(qty)} ${picked.uom} of ${picked.batchNo} (${picked.name}) to ${session.workOrder.woNo}.`]),
     );
   return (
-    <FormScreen title="Issue ink to this job" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel}>
+    <FormScreen title="Issue ink to this job" subtitle={`${session.workOrder.woNo}, ${session.process.name}`} onCancel={onCancel} dirty={!!picked}>
       {!picked ? (
         <>
           <ScanBox label="Scan the ink batch label, or type its number or colour" placeholder="e.g. INK-2026-00001" onScan={setSearch} />
@@ -182,34 +173,44 @@ export function InkIssueForm({ session, onCancel, onDone }: { session: Session; 
           {batches.data?.length === 0 && <Alert tone="info">No ink batch with ink left{search ? ` matches “${search}”` : ""}.</Alert>}
           <div className="grid gap-2">
             {batches.data?.map((b) => (
-              <button key={b.id} type="button" disabled={b.expired} onClick={() => setPicked(b)} className="flex min-h-16 items-center gap-3 rounded-md edge bg-surface p-3 text-left disabled:opacity-60">
-                <span className="min-w-0 flex-1">
-                  <span className="block text-lg font-semibold">{b.batchNo}</span>
-                  <span className="block text-base">{b.name}{b.colour ? `, ${b.colour.code}` : ""}</span>
-                  <span className="block text-sm text-muted">
+              <RowButton
+                key={b.id}
+                disabled={b.expired}
+                onClick={() => setPicked(b)}
+                title={b.batchNo}
+                sub={
+                  <>
+                    <span className="block text-base text-text">
+                      {b.name}
+                      {b.colour ? `, ${b.colour.code}` : ""}
+                    </span>
                     {formatQty(b.balanceQty)} {b.uom} left{b.expiryDate ? `, use by ${formatDate(b.expiryDate)}` : ""}
-                  </span>
-                </span>
-                {b.expired ? <Badge tone="danger">Expired</Badge> : <ChevronRight className="size-6 text-muted" />}
-              </button>
+                  </>
+                }
+                aside={b.expired && <Badge tone="danger">Expired</Badge>}
+              />
             ))}
           </div>
         </>
       ) : (
         <>
-          <div className="rounded-md edge bg-surface p-3">
+          <Panel className="gap-0 space-y-0 p-3">
             <p className="text-lg font-semibold">{picked.batchNo}</p>
             <p className="text-base">{picked.name}</p>
-            <p className="text-sm text-muted">{formatQty(picked.balanceQty)} {picked.uom} left</p>
-          </div>
+            <p className="text-sm text-muted">
+              {formatQty(picked.balanceQty)} {picked.uom} left
+            </p>
+          </Panel>
           <QtyInput label="Quantity taken to the press" value={qty} onChange={setQty} unit={picked.uom} autoFocus />
-          <TxButton tx={tx} size="xl" variant="primary" className="w-full" disabled={!qty} onClick={save}>
-            Issue ink
-          </TxButton>
-          <TxError tx={tx} onRetry={save} />
-          <button type="button" className="btn btn-ghost w-full" onClick={() => (setPicked(null), setQty(""))}>
+          <Button size="lg" className="w-full" onClick={() => (setPicked(null), setQty(""), tx.clear())}>
             Choose another batch
-          </button>
+          </Button>
+          <TxError tx={tx} onRetry={save} />
+          <Actions>
+            <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!Number(qty)} onClick={save}>
+              Issue ink
+            </TxButton>
+          </Actions>
         </>
       )}
     </FormScreen>
@@ -223,8 +224,8 @@ export function JobTools({ workOrderId }: { workOrderId: string }) {
   if (!tools.data?.length) return null;
   const notReady = tools.data.filter((t) => t.state !== "READY").length;
   return (
-    <details className="rounded-md edge bg-surface p-3">
-      <summary className="cursor-pointer text-base font-semibold">
+    <details className="rounded-box border border-edge bg-base-100 p-3">
+      <summary className="min-h-11 cursor-pointer content-center text-base font-semibold">
         Print tools for this label ({tools.data.length}){notReady ? `, ${notReady} not ready` : ""}
       </summary>
       <ul className="mt-2 divide-y divide-line">
@@ -259,116 +260,112 @@ interface Roll {
 }
 const ROLL_STATUS: Record<Roll["status"], [string, Tone]> = { OPEN: ["Open", "success"], HOLD: ["On hold", "danger"], SPLIT: ["Split", "neutral"], MERGED: ["Joined", "neutral"], USED: ["Used", "neutral"] };
 
+type RollAction = "MOVE" | "HOLD" | "RELEASE" | "USE";
+
 export function HandheldRolls() {
+  const listPath = useListPath("production");
   const navigate = useNavigate();
   const { can } = useAuth();
-  const [roll, setRoll] = useState<Roll | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [action, setAction] = useState<"MOVE" | "HOLD" | "RELEASE" | "USE" | null>(null);
-  const [location, setLocation] = useState("");
-  const [note, setNote] = useState("");
+  const steps = useSteps();
+  const code = steps.params.get("code") ?? "";
+  const action = steps.params.get("do") as RollAction | null;
   const [done, setDone] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<ApiError | null>(null);
-
-  const find = async (c: string) => {
-    setBusy(true);
-    setError(null);
+  const found = useQuery({ queryKey: ["hh", "roll", code], queryFn: () => api.get<Roll[]>(`/rolls${qs({ q: code, page: 1, pageSize: 5 })}`), enabled: !!code });
+  const rows = found.data;
+  const roll = rows?.find((r) => r.rollNo.toUpperCase() === code.toUpperCase()) ?? (rows?.length === 1 ? rows[0] : undefined);
+  const scan = (c: string) => {
     setDone(null);
-    setRoll(null);
-    try {
-      const rows = await api.get<Roll[]>(`/rolls${qs({ q: c.trim(), page: 1, pageSize: 5 })}`);
-      const exact = rows.find((r) => r.rollNo.toUpperCase() === c.trim().toUpperCase()) ?? (rows.length === 1 ? rows[0] : undefined);
-      if (exact) setRoll(exact);
-      else setError(rows.length ? "More than one roll matches. Scan the roll label." : `No roll ${c}.`);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Scan failed.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    if (!roll || !action) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await api.post(`/rolls/${roll.id}/action`, { action, location: action === "MOVE" ? location.trim() || null : null, note: note.trim() || null });
-      const words = { MOVE: `moved to ${location.trim() || "no location"}`, HOLD: "put on hold", RELEASE: "released", USE: "used by the next process" };
-      setDone(`${roll.rollNo} ${words[action]}.`);
-      setAction(null);
-      setNote("");
-      setLocation("");
-      await find(roll.rollNo);
-    } catch (e) {
-      setSaveError(e instanceof ApiError ? e : new ApiError(0, "UNKNOWN", "Something went wrong."));
-    } finally {
-      setSaving(false);
-    }
+    if (c.toUpperCase() === code.toUpperCase()) void found.refetch();
+    else steps.open({ code: c, do: null }, !!code);
   };
   const manage = can("shopfloor.roll.manage");
-  const buttons: { a: "MOVE" | "HOLD" | "RELEASE" | "USE"; label: string; icon: typeof Play; show: boolean }[] = roll
+  const buttons: { a: RollAction; label: string; icon: typeof Play; show: boolean }[] = roll
     ? [
-        { a: "MOVE", label: "Move", icon: MoveRight, show: roll.status === "OPEN" || roll.status === "HOLD" },
         { a: "USE", label: "Use on next process", icon: Play, show: roll.status === "OPEN" },
+        { a: "MOVE", label: "Move", icon: MoveRight, show: roll.status === "OPEN" || roll.status === "HOLD" },
         { a: "HOLD", label: "Hold", icon: Hand, show: roll.status === "OPEN" },
         { a: "RELEASE", label: "Release", icon: Unlock, show: roll.status === "HOLD" },
       ]
     : [];
 
+  if (roll && manage && buttons.some((b) => b.show && b.a === action))
+    return (
+      <RollActionForm
+        key={action}
+        roll={roll}
+        action={action!}
+        onCancel={() => steps.back("do")}
+        onDone={(text) => {
+          allowLeave();
+          setDone(text);
+          steps.back("do");
+          void found.refetch();
+        }}
+      />
+    );
   return (
-    <div className="space-y-4">
-      <ModuleBand module="production" title="Rolls" onBack={() => navigate("/hh/module/production")} />
-      <ScanBox label="Scan the roll label, or type the roll number" placeholder="e.g. ROL-2026-000001" onScan={(c) => void find(c)} busy={busy} autoFocus />
-      {error && <Alert tone="danger">{error}</Alert>}
-      {done && (
-        <div role="status" className="alert alert-success text-base">
-          <CheckCircle2 className="size-5" /> {done}
-        </div>
-      )}
+    <div className="mx-auto w-full max-w-xl space-y-4">
+      <ScreenTitle icon={Disc3} title="Rolls" onBack={() => navigate(listPath)} />
+      <ScanBox label="Scan the roll label" placeholder="e.g. ROL-2026-000001" onScan={scan} busy={found.isFetching} />
+      {found.error && !rows && <Alert tone="danger">{(found.error as Error).message}</Alert>}
+      {rows && !roll && <Alert tone="danger">{rows.length ? "More than one roll matches. Scan the roll label." : `No roll ${code}.`}</Alert>}
+      {done && <Alert tone="success">{done}</Alert>}
       {roll && (
-        <section className="space-y-3 rounded-md edge bg-surface p-4">
+        <Panel>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-2xl font-bold">{roll.rollNo}</p>
-              <p className="text-base">{roll.workOrder.woNo}, {roll.process}</p>
+              <p className="font-display text-2xl font-semibold tracking-tight break-words">{roll.rollNo}</p>
+              <p className="text-base">
+                {roll.workOrder.woNo}, {roll.process}
+              </p>
               <p className="line-clamp-2 text-sm text-muted">{roll.labelDescription}</p>
             </div>
             <Badge tone={ROLL_STATUS[roll.status][1]}>{ROLL_STATUS[roll.status][0]}</Badge>
           </div>
-          <p className="text-lg">
-            <span className="font-bold">{formatQty(roll.qty)}</span> {roll.uom}
-            {roll.location ? `, at ${roll.location}` : ", no location"}
-          </p>
-          {manage && !action && (
+          <Big label={roll.location ? `At ${roll.location}` : "No location"} value={roll.qty} unit={roll.uom} strong />
+          {manage && (
             <div className="grid gap-2">
-              {buttons.filter((b) => b.show).map((b) => (
-                <button key={b.a} type="button" onClick={() => setAction(b.a)} className={cn("btn btn-xl h-14 justify-start", b.a === "HOLD" ? "btn-error btn-soft" : b.a === "USE" ? "btn-primary" : "")}>
-                  <b.icon className="size-6" /> {b.label}
-                </button>
-              ))}
+              {buttons
+                .filter((b) => b.show)
+                .map((b) => (
+                  <Button key={b.a} size="xl" variant={b.a === "USE" ? "primary" : "secondary"} icon={<b.icon className="size-6" />} onClick={() => (setDone(null), steps.open({ do: b.a }))}>
+                    {b.label}
+                  </Button>
+                ))}
             </div>
           )}
-          {action && (
-            <div className="space-y-3">
-              {action === "MOVE" && <TextInput label="New location" value={location} onChange={setLocation} hint="Warehouse / location, e.g. WIP/A2" />}
-              <TextInput label={action === "HOLD" ? "Why is it held? (optional)" : "Note (optional)"} value={note} onChange={setNote} />
-              {saveError && (
-                <Alert tone="danger">
-                  <p>{saveError.message}</p>
-                  {saveError.issues.map((i) => <p key={i.path}>• {i.message}</p>)}
-                </Alert>
-              )}
-              <button type="button" className="btn btn-primary btn-xl h-14 w-full" disabled={saving} onClick={() => void save()}>
-                {saving && <span className="loading loading-spinner" />} Save
-              </button>
-              <button type="button" className="btn btn-ghost w-full" onClick={() => (setAction(null), setSaveError(null))}>
-                Cancel
-              </button>
-            </div>
-          )}
-        </section>
+        </Panel>
       )}
     </div>
+  );
+}
+
+const ROLL_ACTION: Record<RollAction, { title: string; save: string }> = {
+  MOVE: { title: "Move the roll", save: "Save the new place" },
+  HOLD: { title: "Hold the roll", save: "Put on hold" },
+  RELEASE: { title: "Release the roll", save: "Release" },
+  USE: { title: "Use the roll on the next process", save: "Mark as used" },
+};
+function RollActionForm({ roll, action, onCancel, onDone }: { roll: Roll; action: RollAction; onCancel: () => void; onDone: (text: string) => void }) {
+  const [location, setLocation] = useState("");
+  const [note, setNote] = useState("");
+  const tx = useTransaction();
+  const save = () =>
+    tx.run(`/rolls/${roll.id}/action`, { action, location: action === "MOVE" ? location.trim() || null : null, note: note.trim() || null }, () =>
+      onDone(`${roll.rollNo} ${{ MOVE: `moved to ${location.trim()}`, HOLD: "put on hold", RELEASE: "released", USE: "used by the next process" }[action]}.`),
+    );
+  // The server asks for these too.
+  const missing = (action === "MOVE" && !location.trim()) || (action === "HOLD" && !note.trim());
+  return (
+    <FormScreen title={ROLL_ACTION[action].title} subtitle={`${roll.rollNo}, ${formatQty(roll.qty)} ${roll.uom}`} onCancel={onCancel} dirty={!!location || !!note}>
+      {action === "MOVE" && <TextInput label="New location" value={location} onChange={setLocation} hint="Warehouse / location, e.g. WIP/A2" />}
+      <TextInput label={action === "HOLD" ? "Why is it held?" : "Note (optional)"} value={note} onChange={setNote} />
+      <TxError tx={tx} onRetry={save} />
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={missing} onClick={save}>
+          {ROLL_ACTION[action].save}
+        </TxButton>
+      </Actions>
+    </FormScreen>
   );
 }

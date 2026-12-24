@@ -1,24 +1,28 @@
-import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, ClipboardCheck, Minus, Plus, X } from "lucide-react";
+import { ClipboardCheck, Minus, PackageCheck, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Spinner } from "@/components/ui";
-import { api, ApiError, qs } from "@/lib/api";
-import { cn } from "@/lib/utils";
-import { useAuth } from "@/stores/auth";
+import { Badge, Button, Spinner } from "@/components/ui";
+import { api, qs } from "@/lib/api";
+import { cn, formatQty } from "@/lib/utils";
 import { SUPPLIER_NAMES_LIST, SupplierNameOptions, useMasterHint } from "@/modules/master-data/reference-pickers";
 import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCandidates, type Disposition, type InspectionDetail, type QcType } from "@/modules/qc/api";
-import { Alert, BackLink, Centered, ErrorPanel, QtyInput, ResultPanel, TextInput } from "./handheld-app";
-import { ModuleBand } from "./handheld-home";
+import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
+import { useAuth } from "@/stores/auth";
+import { useToast } from "@/stores/toast";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { ScanBox } from "./scan-box";
+import { TxButton, TxError, useTransaction } from "./transaction";
+import { Actions, Alert, allowLeave, Big, CheckCard, ErrorPanel, FormScreen, GuardForm, Loading, NumberInput, Panel, PassTiles, QtyInput, RowButton, Section, StepBar, TextInput, Tile } from "./ui";
+import { useSteps } from "./use-params";
 
 /**
- * Quality on the handheld – same big-button format as Production and Material.
- *   IQC receive:  part → lot → Check In → checks & defects → Check Out → decide → store → done
- *   OQC:          offer a Job Order (scan / pick) or open a waiting lot → checks → Check Out → decide
+ * Quality on the handheld. Both screens start with the lots that wait (an inspection
+ * left halfway is found again there); ?do= checks a new lot in, ?insp= is one lot,
+ * shown by its status: checks and Check Out, then the result and the decision.
+ *   IQC: part → lot → Check In → checks and defects → Check Out → result, decide
+ *   OQC: offer a Job Order (scan / pick) → the same
  */
-const msg = (e: unknown) => (e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : e instanceof Error ? e.message : String(e));
 interface PartOption {
   id: string;
   code: string;
@@ -26,418 +30,281 @@ interface PartOption {
   uom: string;
   category: string | null;
 }
-
-function StepBar({ steps, current }: { steps: string[]; current: number }) {
-  return (
-    <div className="mb-4">
-      <div className="flex gap-1" aria-hidden>
-        {steps.map((s, i) => (
-          <span key={s} className={cn("h-2 flex-1 rounded-full", i < current ? "bg-success" : i === current ? "bg-success/60" : "bg-neutral-soft")} />
-        ))}
-      </div>
-      <p className="mt-1 text-sm text-muted">
-        Step {Math.min(current + 1, steps.length)} of {steps.length} · <span className="font-semibold text-text">{steps[Math.min(current, steps.length - 1)]}</span>
-      </p>
-    </div>
-  );
+interface Lot {
+  lotRef: string;
+  supplierName: string;
+  deliveryRef: string;
+  purchaseOrderRef: string;
+  qty: string;
+  sampleSize: string;
 }
+const NO_LOT: Lot = { lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "" };
+const IQC_STEPS = ["Part", "Lot", "Inspect", "Result"];
+const OQC_STEPS = ["Job Order", "Inspect", "Result"];
 
-const BigButton = (p: React.ComponentProps<typeof Button>) => <Button size="xl" className="w-full" {...p} />;
+const useInspectionDetail = (id: string) => useQuery({ queryKey: ["qc", "inspection", id], queryFn: () => api.get<InspectionDetail>(`/qc/inspections/${id}`) });
 
 // ---------------------------------------------------------------------------
-// IQC receive
+// The two screens
 // ---------------------------------------------------------------------------
-type IqcStep = "part" | "lot" | "inspect" | "decide" | "done";
-const IQC_STEPS = ["Part", "Lot", "Inspect", "Decide", "Store"];
-
 export function HandheldIqc() {
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-  const [step, setStep] = useState<IqcStep>("part");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { can } = useAuth();
+  const steps = useSteps();
   const [part, setPart] = useState<PartOption | null>(null);
-  const [lot, setLot] = useState({ lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "" });
-  const supplierHint = useMasterHint("supplierName", lot.supplierName, "Empty = the part's supplier.");
-  const [inspId, setInspId] = useState<string | null>(null);
-  const toModule = () => navigate("/hh/module/quality");
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-      await qc.invalidateQueries({ queryKey: ["qc"] });
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const index = { part: 0, lot: 1, inspect: 2, decide: 3, store: 4, done: 5 }[step];
-
-  return (
-    <>
-      <ModuleBand module="quality" title="Receive a lot (IQC)" onBack={toModule} />
-      {step !== "done" && <StepBar steps={IQC_STEPS} current={index} />}
-
-      {step === "part" && (
-        <PartFinder
-          onPick={(p) => {
-            setPart(p);
-            setStep("lot");
-          }}
-          onBack={toModule}
-        />
-      )}
-
-      {step === "lot" && part && (
-        <div className="space-y-4">
-          <BackLink onClick={() => setStep("part")} label="Change part" />
-          <PartCard part={part} />
-          <TextInput label="Lot / roll no. *" value={lot.lotRef} onChange={(v) => setLot((l) => ({ ...l, lotRef: v }))} />
-          <QtyInput label="Delivered quantity *" value={lot.qty} onChange={(v) => setLot((l) => ({ ...l, qty: v }))} unit={part.uom} />
-          <QtyInput label="Sample size" value={lot.sampleSize} onChange={(v) => setLot((l) => ({ ...l, sampleSize: v }))} unit={part.uom} />
-          <TextInput label="Supplier" list={SUPPLIER_NAMES_LIST} hint={supplierHint} value={lot.supplierName} onChange={(v) => setLot((l) => ({ ...l, supplierName: v }))} />
-          <SupplierNameOptions />
-          <TextInput label="DO / delivery ref." value={lot.deliveryRef} onChange={(v) => setLot((l) => ({ ...l, deliveryRef: v }))} />
-          <TextInput label="Purchase order no." value={lot.purchaseOrderRef} onChange={(v) => setLot((l) => ({ ...l, purchaseOrderRef: v }))} />
-          {error && <Alert tone="danger">{error}</Alert>}
-          <BigButton
-            variant="primary"
-            loading={busy}
-            disabled={!lot.lotRef.trim() || !(Number(lot.qty) > 0)}
-            onClick={() =>
-              void run(async () => {
-                const r = await api.post<{ id: string; inspNo: string }>("/qc/iqc", { materialId: part.id, lotRef: lot.lotRef, supplierName: lot.supplierName, deliveryRef: lot.deliveryRef, purchaseOrderRef: lot.purchaseOrderRef || null, qty: lot.qty, uom: part.uom, sampleSize: lot.sampleSize || null });
-                setInspId(r.id);
-                setStep("inspect");
-              })
-            }
-          >
-            Check In
-          </BigButton>
-        </div>
-      )}
-
-      {step === "inspect" && inspId && <InspectScreen type="IQC" inspId={inspId} onDone={() => setStep("decide")} />}
-
-      {step === "decide" && inspId && (
-        <DecideScreen
-          type="IQC"
-          inspId={inspId}
-          onNext={() => setStep("done")}
-          nextLabel={() => "Finish"}
-        />
-      )}
-
-      {step === "done" && inspId && (
-        <IqcDone
-          inspId={inspId}
-          onAnother={() => {
-            setPart(null);
-            setLot({ lotRef: "", supplierName: "", deliveryRef: "", purchaseOrderRef: "", qty: "", sampleSize: "" });
-            setInspId(null);
-            setStep("part");
-          }}
-          onModule={toModule}
-        />
-      )}
-    </>
-  );
+  const insp = steps.params.get("insp");
+  const doing = steps.params.get("do");
+  if (insp) return <LotScreen key={insp} type="IQC" inspId={insp} />;
+  if (can("qc.iqc.inspect")) {
+    // The part is kept in memory only: after a reload it is scanned again.
+    if (doing === "lot" && part) return <ReceiveLot part={part} onCancel={() => steps.back("do")} onCheckedIn={(id) => (allowLeave(), steps.open({ do: null, insp: id }, true))} />;
+    if (doing) return <PartFinder onPick={(p) => (setPart(p), steps.open({ do: "lot" }))} onBack={() => steps.back("do")} />;
+  }
+  return <Waiting type="IQC" />;
 }
 
-function PartFinder({ onPick, onBack }: { onPick: (p: PartOption) => void; onBack: () => void }) {
-  const [term, setTerm] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const list = useQuery({ queryKey: ["hh", "part-lookup", term], queryFn: () => api.get<PartOption[]>(`/materials/lookup${qs({ q: term })}`), enabled: term.length > 0 });
-  const scan = async (code: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const rows = await api.get<PartOption[]>(`/materials/lookup${qs({ q: code })}`);
-      const exact = rows.find((r) => r.code.toUpperCase() === code.toUpperCase());
-      if (exact) onPick(exact);
-      else if (!rows.length) setError(`No active part matches “${code}”.`);
-      else setTerm(code);
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="space-y-4">
-      <BackLink onClick={onBack} />
-      <div className="rounded-md edge bg-surface p-3">
-        <p className="mb-2 text-base font-semibold">Scan the part barcode on the delivery</p>
-        <ScanBox label="Part code" placeholder="e.g. PP-WHT-80" onScan={(c) => void scan(c)} busy={busy} />
-      </div>
-      {error && <Alert tone="danger">{error}</Alert>}
-      {term && (
-        <div className="space-y-2">
-          <p className="text-sm font-semibold text-muted">Matches for “{term}”</p>
-          {list.isPending && <Spinner />}
-          {list.data?.map((p) => (
-            <button key={p.id} onClick={() => onPick(p)} className="flex min-h-16 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2">
-              <span className="min-w-0 flex-1">
-                <span className="block text-lg font-semibold">{p.code}</span>
-                <span className="block truncate text-sm text-muted">
-                  {p.description} · {p.uom}
-                </span>
-              </span>
-              <ChevronRight className="size-6 text-muted" />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-const PartCard = ({ part }: { part: PartOption }) => (
-  <div className="rounded-xl bg-success-soft p-3">
-    <p className="text-2xl font-bold">{part.code}</p>
-    <p className="text-base">{part.description}</p>
-    <p className="text-sm text-muted">
-      {part.category ?? "Not classified"} · {part.uom}
-    </p>
-  </div>
-);
-
-function IqcDone({ inspId, onAnother, onModule }: { inspId: string; onAnother: () => void; onModule: () => void }) {
-  const insp = useInspectionDetail(inspId);
-  const i = insp.data;
-  if (!i) return <Centered><Spinner className="size-8" /></Centered>;
-  const ok = ["PASSED", "ACCEPTED"].includes(i.status);
-  const lines = [`${i.inspNo} · ${i.part?.code ?? ""}`, statusLine(i)];
-  return (
-    <div className="space-y-3">
-      <ResultPanel ok={ok || i.status === "PENDING_DISPOSITION"} title={ok ? "Lot released" : i.status === "PENDING_DISPOSITION" ? "Lot on hold" : "Lot not released"} lines={lines} onDone={onAnother} />
-      <Button size="lg" className="w-full" onClick={onModule}>
-        Back to Quality
-      </Button>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// OQC
-// ---------------------------------------------------------------------------
 export function HandheldOqc() {
   const { can } = useAuth();
+  const steps = useSteps();
+  const insp = steps.params.get("insp");
+  if (insp) return <LotScreen key={insp} type="OQC" inspId={insp} />;
+  if (steps.params.get("do") && can("qc.oqc.inspect")) return <OfferJobOrder />;
+  return <Waiting type="OQC" />;
+}
+
+const TITLE: Record<QcType, { title: string; icon: typeof PackageCheck; add: string }> = {
+  IQC: { title: "Receive a lot (IQC)", icon: PackageCheck, add: "Receive a new lot" },
+  OQC: { title: "Finished labels (OQC)", icon: ClipboardCheck, add: "Offer a Job Order to OQC" },
+};
+function Waiting({ type }: { type: QcType }) {
+  const listPath = useListPath("quality");
+  const { can } = useAuth();
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const [mode, setMode] = useState<"home" | "offer" | "inspect" | "decide" | "done">("home");
-  const [inspId, setInspId] = useState<string | null>(null);
-  const toModule = () => navigate("/hh/module/quality");
-  const open = useInspections("OQC", { page: 1, pageSize: 100, view: "open" });
-  const reset = () => {
-    setInspId(null);
-    setMode("home");
-    void qc.invalidateQueries({ queryKey: ["qc"] });
-  };
-  const steps = ["Lot", "Inspect", "Decide"];
-
+  const steps = useSteps();
+  const open = useInspections(type, { page: 1, pageSize: 100, view: "open" });
+  const t = TITLE[type];
   return (
-    <>
-      <ModuleBand module="quality" title="OQC – finished labels" onBack={mode === "home" ? toModule : reset} />
-      {mode !== "home" && mode !== "done" && <StepBar steps={steps} current={mode === "offer" ? 0 : mode === "inspect" ? 1 : 2} />}
-
-      {mode === "home" && (
-        <div className="space-y-4">
-          {can("qc.oqc.inspect") && (
-            <button onClick={() => setMode("offer")} className="flex min-h-20 w-full items-center gap-4 rounded-xl edge bg-success-soft p-3 text-left active:scale-[0.99]">
-              <span className="grid size-12 place-items-center rounded-lg bg-success-fill text-on-fill">
-                <Plus className="size-7" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-lg font-bold">Offer a Job Order to OQC</span>
-                <span className="block text-sm text-muted">Scan the Job Order of finished labels</span>
-              </span>
-              <ChevronRight className="size-6 text-muted" />
-            </button>
-          )}
-          <section className="space-y-2">
-            <h2 className="text-sm font-semibold text-muted">Waiting lots</h2>
-            {open.isPending && <Spinner />}
-            {open.error && <ErrorPanel message={(open.error as Error).message} onRetry={() => void open.refetch()} />}
-            {open.data && !open.data.data.length && <p className="rounded-xl bg-surface-2 p-4 text-base text-muted">No OQC lots are waiting.</p>}
-            {open.data?.data.map((l) => (
-              <button
-                key={l.id}
-                onClick={() => {
-                  setInspId(l.id);
-                  setMode(l.status === "IN_INSPECTION" ? "inspect" : "decide");
-                }}
-                className="flex min-h-20 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2"
-              >
-                <ClipboardCheck className="size-7 shrink-0 text-success" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-lg font-semibold">
-                    {l.inspNo} · {l.workOrder?.woNo}
-                  </span>
-                  <span className="block truncate text-sm text-muted">
-                    {l.workOrder?.fatherCode} · {Number(l.qty).toLocaleString()} {l.uom}
-                  </span>
-                  <span className={cn("mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold", l.status === "IN_INSPECTION" ? "bg-info-soft text-info" : "bg-warning-soft text-warning")}>{l.status === "IN_INSPECTION" ? "To inspect" : "Needs a disposition"}</span>
-                </span>
-                <ChevronRight className="size-6 text-muted" />
-              </button>
-            ))}
-          </section>
-        </div>
+    <div className="space-y-5">
+      <ScreenTitle icon={t.icon} title={t.title} onBack={() => navigate(listPath)} />
+      {can(`qc.${type.toLowerCase()}.inspect`) && (
+        <Button size="xl" variant="primary" className="w-full" icon={<Plus className="size-6" />} onClick={() => steps.open({ do: "new" })}>
+          {t.add}
+        </Button>
       )}
-
-      {mode === "offer" && (
-        <OfferJobOrder
-          onBack={() => setMode("home")}
-          onCheckedIn={(id) => {
-            setInspId(id);
-            setMode("inspect");
-          }}
-        />
-      )}
-      {mode === "inspect" && inspId && <InspectScreen type="OQC" inspId={inspId} onDone={() => setMode("decide")} />}
-      {mode === "decide" && inspId && <DecideScreen type="OQC" inspId={inspId} onNext={() => setMode("done")} nextLabel={() => "Finish"} />}
-      {mode === "done" && inspId && <OqcDone inspId={inspId} onDone={reset} />}
-    </>
+      <Section title="Waiting lots">
+        {open.data ? (
+          open.data.data.length ? (
+            <div className="grid gap-2 md:grid-cols-2">
+              {open.data.data.map((l) => (
+                <RowButton
+                  key={l.id}
+                  onClick={() => steps.open({ insp: l.id })}
+                  title={type === "IQC" ? `${l.part?.code ?? ""}, lot ${l.lotRef ?? ""}` : (l.workOrder?.woNo ?? l.inspNo)}
+                  sub={`${l.inspNo}, ${formatQty(l.qty)} ${l.uom}${type === "OQC" ? `, ${l.workOrder?.fatherCode ?? ""}` : ""}`}
+                  aside={<Badge tone={l.status === "IN_INSPECTION" ? "info" : "warning"}>{l.status === "IN_INSPECTION" ? "To inspect" : "To decide"}</Badge>}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="text-base text-muted">No {type} lots are waiting.</p>
+          )
+        ) : open.error ? (
+          <ErrorPanel message={(open.error as Error).message} onRetry={() => void open.refetch()} />
+        ) : (
+          <Spinner />
+        )}
+      </Section>
+    </div>
   );
 }
 
-function OfferJobOrder({ onBack, onCheckedIn }: { onBack: () => void; onCheckedIn: (id: string) => void }) {
+/** One lot, by its status. */
+function LotScreen({ type, inspId }: { type: QcType; inspId: string }) {
+  const insp = useInspectionDetail(inspId);
+  const navigate = useNavigate();
+  const i = insp.data;
+  if (!i) return insp.error ? <ErrorPanel message={(insp.error as Error).message} onRetry={() => void insp.refetch()} /> : <Loading />;
+  const steps = type === "IQC" ? IQC_STEPS : OQC_STEPS;
+  const inspecting = i.status === "IN_INSPECTION";
+  return (
+    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4">
+      <ScreenTitle icon={TITLE[type].icon} title={type === "IQC" ? `${i.part?.code ?? ""}, lot ${i.lotRef ?? ""}` : (i.workOrder?.woNo ?? i.inspNo)} sub={i.inspNo} onBack={() => navigate(`/hh/qc/${type.toLowerCase()}`)} />
+      <StepBar steps={steps} current={steps.length - (inspecting ? 2 : 1)} />
+      {inspecting ? <InspectScreen type={type} i={i} /> : <ResultScreen type={type} i={i} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// IQC: check a lot in
+// ---------------------------------------------------------------------------
+function PartFinder({ onPick, onBack }: { onPick: (p: PartOption) => void; onBack: () => void }) {
   const [term, setTerm] = useState("");
+  const list = useQuery({ queryKey: ["hh", "part-lookup", term], queryFn: () => api.get<PartOption[]>(`/materials/lookup${qs({ q: term })}`), enabled: !!term });
+  const exact = term ? list.data?.find((r) => r.code.toUpperCase() === term.toUpperCase()) : undefined;
+  useEffect(() => {
+    if (!exact) return;
+    setTerm("");
+    onPick(exact);
+    // Only when the scan found it, not when the parent draws again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exact]);
+  return (
+    <FormScreen title="Which material arrived?" onCancel={onBack}>
+      <StepBar steps={IQC_STEPS} current={0} />
+      <ScanBox label="Scan the Material Code" placeholder="e.g. PP-WHT-80" onScan={(c) => (c === term ? void list.refetch() : setTerm(c))} busy={list.isFetching} />
+      {list.error && !list.data && <Alert tone="danger">{(list.error as Error).message}</Alert>}
+      {list.data && !list.data.length && <Alert tone="danger">No active material matches “{term}”.</Alert>}
+      {!!list.data?.length && !exact && (
+        <Section title={`Matches for “${term}”`}>
+          {list.data.map((p) => (
+            <RowButton key={p.id} onClick={() => onPick(p)} title={p.code} sub={`${p.description}, ${p.uom}`} />
+          ))}
+        </Section>
+      )}
+    </FormScreen>
+  );
+}
+
+function ReceiveLot({ part, onCancel, onCheckedIn }: { part: PartOption; onCancel: () => void; onCheckedIn: (id: string) => void }) {
+  const [lot, setLot] = useState(NO_LOT);
+  const set = (k: keyof Lot) => (v: string) => setLot((l) => ({ ...l, [k]: v }));
+  const supplierHint = useMasterHint("supplierName", lot.supplierName, "Empty = the material's supplier.");
+  const qc = useQueryClient();
+  const tx = useTransaction();
+  const save = () =>
+    tx.run("/qc/iqc", { materialId: part.id, lotRef: lot.lotRef, supplierName: lot.supplierName, deliveryRef: lot.deliveryRef, purchaseOrderRef: lot.purchaseOrderRef || null, qty: lot.qty, uom: part.uom, sampleSize: lot.sampleSize || null }, (r: { id: string }) => {
+      void qc.invalidateQueries({ queryKey: ["qc"] });
+      onCheckedIn(r.id);
+    });
+  return (
+    <FormScreen title={part.code} subtitle={part.description} onCancel={onCancel} cancelLabel="Change material" dirty={Object.values(lot).some(Boolean)}>
+      <StepBar steps={IQC_STEPS} current={1} />
+      <TextInput label="Lot / roll no." value={lot.lotRef} onChange={set("lotRef")} />
+      <QtyInput label="Delivered quantity" value={lot.qty} onChange={set("qty")} unit={part.uom} />
+      <QtyInput label="Sample size (optional)" value={lot.sampleSize} onChange={set("sampleSize")} unit={part.uom} />
+      <TextInput label="Supplier (optional)" list={SUPPLIER_NAMES_LIST} hint={supplierHint} value={lot.supplierName} onChange={set("supplierName")} />
+      <SupplierNameOptions />
+      <TextInput label="Delivery order no. (optional)" value={lot.deliveryRef} onChange={set("deliveryRef")} />
+      <TextInput label="Purchase order no. (optional)" value={lot.purchaseOrderRef} onChange={set("purchaseOrderRef")} />
+      <TxError tx={tx} onRetry={save} />
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!lot.lotRef.trim() || !(Number(lot.qty) > 0)} onClick={save}>
+          Check In
+        </TxButton>
+      </Actions>
+    </FormScreen>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// OQC: offer a Job Order
+// ---------------------------------------------------------------------------
+function OfferJobOrder() {
+  const steps = useSteps();
+  const qc = useQueryClient();
+  // A Job Order scanned on the start screen comes along.
+  const [term, setTerm] = useState(steps.params.get("code") ?? "");
   const candidates = useOqcCandidates(term);
   const [pick, setPick] = useState<string | null>(null);
   const [qty, setQty] = useState("");
   const [sample, setSample] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const tx = useTransaction();
   const c = candidates.data?.find((x) => x.id === pick);
-  const scan = (code: string) => {
-    setTerm(code);
-    setError(null);
-  };
   // A scan matching exactly one Job Order picks it.
   const exact = term && candidates.data?.length === 1 ? candidates.data[0]! : null;
+  const exactId = exact?.id;
   useEffect(() => {
-    if (exact) {
-      setPick(exact.id);
-      setQty(exact.availableQty);
-    }
-  }, [exact]);
-  const checkIn = async () => {
-    if (!c) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.post<{ id: string }>("/qc/oqc", { workOrderId: c.id, qty, sampleSize: sample || null });
-      onCheckedIn(r.id);
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (c)
+    if (!exact) return;
+    setPick(exact.id);
+    setQty(exact.availableQty);
+    // By id: a reload of the list must not put the quantity back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exactId]);
+  if (c) {
+    const over = Number(qty) > Number(c.availableQty);
+    const save = () =>
+      tx.run("/qc/oqc", { workOrderId: c.id, qty, sampleSize: sample || null }, (r: { id: string }) => {
+        allowLeave();
+        void qc.invalidateQueries({ queryKey: ["qc"] });
+        steps.open({ do: null, code: null, insp: r.id }, true);
+      });
     return (
-      <div className="space-y-4">
-        <BackLink onClick={() => setPick(null)} label="Change Job Order" />
-        <div className="rounded-xl bg-success-soft p-3">
-          <p className="text-2xl font-bold">{c.woNo}</p>
-          <p className="text-base">
-            {c.pjoNo} · {c.fatherCode}
-          </p>
-          <p className="text-sm text-muted">
-            Finished {Number(c.finishedQty).toLocaleString()} · offered {Number(c.offeredQty).toLocaleString()} · available {Number(c.availableQty).toLocaleString()} {c.uom}
-          </p>
+      <FormScreen title={c.woNo} subtitle={`${c.pjoNo}, ${c.fatherCode}`} onCancel={() => (setPick(null), setTerm(""), tx.clear())} cancelLabel="Change Job Order" dirty>
+        <StepBar steps={OQC_STEPS} current={0} />
+        <div className="grid grid-cols-3 gap-2">
+          <Big label="Available" value={c.availableQty} strong />
+          <Big label="Finished" value={c.finishedQty} />
+          <Big label="Offered" value={c.offeredQty} />
         </div>
-        <QtyInput label="Quantity to inspect *" value={qty} onChange={setQty} unit={c.uom} autoFocus />
-        <QtyInput label="Sample size" value={sample} onChange={setSample} unit={c.uom} />
-        {error && <Alert tone="danger">{error}</Alert>}
-        <BigButton variant="primary" loading={busy} disabled={!(Number(qty) > 0) || Number(qty) > Number(c.availableQty)} onClick={() => void checkIn()}>
-          Check In to OQC
-        </BigButton>
-        {Number(qty) > Number(c.availableQty) && <Alert tone="warning">Only {Number(c.availableQty).toLocaleString()} {c.uom} are available.</Alert>}
-      </div>
+        <QtyInput label="Quantity to inspect" value={qty} onChange={setQty} unit={c.uom} autoFocus />
+        {over && (
+          <Alert tone="warning">
+            Only {formatQty(c.availableQty)} {c.uom} are available.
+          </Alert>
+        )}
+        <QtyInput label="Sample size (optional)" value={sample} onChange={setSample} unit={c.uom} />
+        <TxError tx={tx} onRetry={save} />
+        <Actions>
+          <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!(Number(qty) > 0) || over} onClick={save}>
+            Check In to OQC
+          </TxButton>
+        </Actions>
+      </FormScreen>
     );
+  }
   return (
-    <div className="space-y-4">
-      <BackLink onClick={onBack} />
-      <div className="rounded-md edge bg-surface p-3">
-        <p className="mb-2 text-base font-semibold">Scan the Job Order</p>
-        <ScanBox label="Job Order / PJO no." placeholder="e.g. WO-…" onScan={scan} />
-      </div>
-      {error && <Alert tone="danger">{error}</Alert>}
-      <section className="space-y-2">
-        <p className="text-sm font-semibold text-muted">{term ? `Matches for “${term}”` : "Finished, not yet offered"}</p>
-        {candidates.isPending && <Spinner />}
-        {candidates.data && !candidates.data.length && <p className="rounded-xl bg-surface-2 p-4 text-base text-muted">No Job Order with finished labels to offer{term ? " matches" : ""}.</p>}
-        {candidates.data?.map((x) => (
-          <button
-            key={x.id}
-            onClick={() => {
-              setPick(x.id);
-              setQty(x.availableQty);
-            }}
-            className="flex min-h-16 w-full items-center gap-3 rounded-md edge bg-surface p-3 text-left active:bg-surface-2"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-lg font-semibold">{x.woNo}</span>
-              <span className="block truncate text-sm text-muted">
-                {x.pjoNo} · {x.fatherCode} · {Number(x.availableQty).toLocaleString()} {x.uom} available
-              </span>
-            </span>
-            <ChevronRight className="size-6 text-muted" />
-          </button>
-        ))}
-      </section>
-    </div>
+    <FormScreen title="Which Job Order is finished?" onCancel={() => steps.back("do", "code")}>
+      <StepBar steps={OQC_STEPS} current={0} />
+      <ScanBox label="Scan the Job Order" placeholder="e.g. JO-2026-00001" onScan={setTerm} />
+      <Section title={term ? `Matches for “${term}”` : "Finished, not yet offered"}>
+        {candidates.data ? (
+          candidates.data.length ? (
+            candidates.data.map((x) => (
+              <RowButton key={x.id} onClick={() => (setPick(x.id), setQty(x.availableQty))} title={x.woNo} sub={`${x.fatherCode}, ${formatQty(x.availableQty)} ${x.uom} available`} />
+            ))
+          ) : (
+            <Alert tone="info">No Job Order with finished labels to offer{term ? " matches" : ""}.</Alert>
+          )
+        ) : candidates.error ? (
+          <Alert tone="danger">{(candidates.error as Error).message}</Alert>
+        ) : (
+          <Spinner />
+        )}
+        {term && (
+          <Button size="lg" className="w-full" onClick={() => setTerm("")}>
+            Show all
+          </Button>
+        )}
+      </Section>
+    </FormScreen>
   );
 }
 
-function OqcDone({ inspId, onDone }: { inspId: string; onDone: () => void }) {
-  const insp = useInspectionDetail(inspId);
-  const i = insp.data;
-  if (!i) return <Centered><Spinner className="size-8" /></Centered>;
-  const ok = ["PASSED", "ACCEPTED"].includes(i.status);
-  return <ResultPanel ok={ok || i.status === "PENDING_DISPOSITION" || i.status === "REWORK"} title={ok ? "Lot released" : i.status === "PENDING_DISPOSITION" ? "Lot on hold" : i.status === "REWORK" ? "Sent to rework" : "Lot rejected"} lines={[`${i.inspNo} · ${i.workOrder?.woNo ?? ""}`, statusLine(i), ...(ok ? ["Ready for shipping labels."] : [])]} onDone={onDone} />;
-}
-
 // ---------------------------------------------------------------------------
-// Shared: inspect (Check Out) and decide
+// Checks and Check Out, then the result
 // ---------------------------------------------------------------------------
-const useInspectionDetail = (id: string) => useQuery({ queryKey: ["qc", "inspection", id], queryFn: () => api.get<InspectionDetail>(`/qc/inspections/${id}`) });
-const acceptedQty = (i: InspectionDetail) => (i.status === "PASSED" ? Number(i.goodQty ?? i.qty) : i.status === "ACCEPTED" ? Number(i.qty) : 0);
 const statusLine = (i: InspectionDetail) =>
   ({
-    PASSED: `Passed · good ${Number(i.goodQty ?? i.qty).toLocaleString()} ${i.uom}${Number(i.rejectQty ?? 0) ? ` · reject ${Number(i.rejectQty).toLocaleString()}` : ""}`,
+    PASSED: `Passed: ${formatQty(i.goodQty ?? i.qty)} ${i.uom} good${Number(i.rejectQty ?? 0) ? `, ${formatQty(i.rejectQty)} reject` : ""}`,
     ACCEPTED: `Accepted (${i.disposition ? DISPOSITION_LABEL[i.disposition] : ""})`,
-    PENDING_DISPOSITION: "Failed – waiting for a disposition by QC",
+    PENDING_DISPOSITION: "Failed, on hold until QC decides",
     REJECTED: "Rejected",
     RETURNED: "Return to supplier",
-    REWORK: "Rework, then reinspect",
+    REWORK: "Rework, then inspect again",
     IN_INSPECTION: "In inspection",
   })[i.status];
 
-function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string; onDone: () => void }) {
+function InspectScreen({ type, i }: { type: QcType; i: InspectionDetail }) {
+  const { can } = useAuth();
   const qc = useQueryClient();
-  const insp = useInspectionDetail(inspId);
+  const toast = useToast();
   const defects = useDefects({ status: "ACTIVE", type });
   const [results, setResults] = useState<Record<number, { pass: boolean | null; value: string }>>({});
   const [found, setFound] = useState<Record<string, number>>({});
   const [rejectQty, setRejectQty] = useState("");
   const [remarks, setRemarks] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const i = insp.data;
-  const checkedOut = !!i && i.status !== "IN_INSPECTION";
-  useEffect(() => {
-    if (checkedOut) onDone();
-  }, [checkedOut, onDone]);
-  if (insp.error) return <ErrorPanel message={(insp.error as Error).message} onRetry={() => void insp.refetch()} />;
-  if (!i || checkedOut) return <Centered><Spinner className="size-8" /></Centered>;
+  const tx = useTransaction();
   const missing = i.checks.filter((c, n) => c.required && (c.kind === "MEASURE" ? !results[n]?.value : results[n]?.pass == null)).length;
   const measurePass = (n: number, v: string) => {
     const c = i.checks[n]!;
@@ -445,11 +312,10 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
     if (!v || Number.isNaN(x)) return null;
     return (c.min == null || x >= c.min) && (c.max == null || x <= c.max);
   };
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/qc/inspections/${inspId}/check-out`, {
+  const submit = () =>
+    tx.run(
+      `/qc/inspections/${i.id}/check-out`,
+      {
         results: i.checks.map((c, n) => {
           const r = results[n];
           return c.kind === "MEASURE" ? { index: n, value: r?.value ? Number(r.value) : null, pass: r?.value ? measurePass(n, r.value) : null } : { index: n, pass: r?.pass ?? null };
@@ -459,173 +325,150 @@ function InspectScreen({ type, inspId, onDone }: { type: QcType; inspId: string;
           .filter(([, q]) => q > 0)
           .map(([defectCodeId, q]) => ({ defectCodeId, qty: String(q) })),
         remarks,
-      });
-      await attachPhotos({ inspectionId: inspId }, photos);
-      await qc.invalidateQueries({ queryKey: ["qc"] });
-      onDone();
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+      },
+      async () => {
+        // The result is saved; photos that did not follow must not read as a failed Check Out.
+        await attachPhotos({ inspectionId: i.id }, photos).catch(() => toast.error(new Error("The result is saved, but the photos were not. Add them on the inspection page.")));
+        await qc.invalidateQueries({ queryKey: ["qc"] });
+        void qc.invalidateQueries({ queryKey: ["hh"] });
+      },
+    );
+  if (!can(`qc.${type.toLowerCase()}.inspect`)) return <Alert tone="info">This lot is being inspected. A decision is needed only if it fails.</Alert>;
+  const dirty = Object.keys(results).length > 0 || Object.values(found).some(Boolean) || !!rejectQty || !!remarks || photos.length > 0;
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl bg-surface-2 p-3">
-        <p className="text-xl font-bold">{i.inspNo}</p>
-        <p className="text-base">{type === "IQC" ? `${i.part?.code} · lot ${i.lotRef}` : `${i.workOrder?.woNo} · ${i.workOrder?.fatherCode}`}</p>
-        <p className="text-sm text-muted">
-          {Number(i.qty).toLocaleString()} {i.uom}
-          {i.sampleSize ? ` · sample ${Number(i.sampleSize).toLocaleString()}` : ""}
-          {i.template ? ` · ${i.template.code}` : ""}
-        </p>
-      </div>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-muted">Checks {i.checks.length ? `(${i.checks.length - missing}/${i.checks.length})` : ""}</h2>
-        {!i.checks.length && <p className="rounded-xl bg-surface-2 p-3 text-base text-muted">No template checks – record defects and the reject quantity.</p>}
-        {i.checks.map((c, n) => {
-          const r = results[n];
-          const setR = (patch: Partial<{ pass: boolean | null; value: string }>) => setResults((m) => ({ ...m, [n]: { pass: null, value: "", ...m[n], ...patch } }));
-          const mp = c.kind === "MEASURE" && r?.value ? measurePass(n, r.value) : null;
-          return (
-            <div key={n} className="rounded-md edge bg-surface p-3">
-              <p className="text-base font-semibold">
-                {c.label}
-                {c.required && <span className="text-danger"> *</span>}
-              </p>
-              {(c.target || c.min != null || c.max != null) && (
-                <p className="text-sm text-muted">
-                  {c.target && `Target ${c.target}`} {c.min != null && `min ${c.min}`} {c.max != null && `max ${c.max}`} {c.unit}
-                </p>
-              )}
-              {c.kind === "MEASURE" ? (
-                <div className="mt-2 flex items-center gap-2">
-                  <input value={r?.value ?? ""} onChange={(e) => setR({ value: e.target.value.replace(/[^\d.-]/g, "") })} inputMode="decimal" aria-label={c.label} className="h-14 min-w-0 flex-1 rounded-md edge bg-surface px-4 text-2xl font-semibold tabular-nums focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none" />
-                  <span className="w-12 text-base text-muted">{c.unit}</span>
-                  {mp != null && <span className={cn("rounded-lg px-2 py-1 text-sm font-bold", mp ? "bg-success-soft text-success" : "bg-danger-soft text-danger")}>{mp ? "OK" : "OUT"}</span>}
-                </div>
-              ) : (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button type="button" aria-pressed={r?.pass === true} onClick={() => setR({ pass: true })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === true ? "border-edge bg-success-fill text-on-fill" : "border-line bg-surface text-success")}>
-                    <Check className="size-6" /> Pass
-                  </button>
-                  <button type="button" aria-pressed={r?.pass === false} onClick={() => setR({ pass: false })} className={cn("flex min-h-14 items-center justify-center gap-2 rounded-xl border-2 text-lg font-bold", r?.pass === false ? "border-edge bg-danger-fill text-on-fill" : "border-line bg-surface text-danger")}>
-                    <X className="size-6" /> Fail
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-muted">Defects found</h2>
-        <div className="grid gap-2">
-          {defects.data?.map((d) => {
+    <>
+      <GuardForm dirty={dirty} />
+      <p className="text-base text-muted">
+        {formatQty(i.qty)} {i.uom}
+        {i.sampleSize ? `, sample ${formatQty(i.sampleSize)}` : ""}
+        {i.template ? `, ${i.template.name}` : ""}
+      </p>
+      <Section title={i.checks.length ? `Checks (${i.checks.filter((c, n) => (c.kind === "MEASURE" ? results[n]?.value : results[n]?.pass != null)).length} of ${i.checks.length})` : "Checks"}>
+        {!i.checks.length && <Alert tone="info">No check list for this lot. Record the defects and the reject quantity.</Alert>}
+        <ol className="space-y-2">
+          {i.checks.map((c, n) => {
+            const r = results[n];
+            const setR = (patch: Partial<{ pass: boolean | null; value: string }>) => setResults((m) => ({ ...m, [n]: { pass: null, value: "", ...m[n], ...patch } }));
+            const mp = c.kind === "MEASURE" && r?.value ? measurePass(n, r.value) : null;
+            const limits = [c.target && `target ${c.target}`, c.min != null && `min ${c.min}`, c.max != null && `max ${c.max}`].filter(Boolean).join(", ");
+            return (
+              <CheckCard key={n} label={c.label} required={c.required} limits={limits && `${limits}${c.unit ? ` ${c.unit}` : ""}`}>
+                {c.kind === "MEASURE" ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <NumberInput aria-label={c.label} value={r?.value ?? ""} onChange={(value) => setR({ value })} unit={c.unit} negative />
+                    </div>
+                    {mp != null && <Badge tone={mp ? "success" : "danger"}>{mp ? "Within limits" : "Outside limits"}</Badge>}
+                  </div>
+                ) : (
+                  <PassTiles label={c.label} value={r?.pass} onChange={(pass) => setR({ pass })} />
+                )}
+              </CheckCard>
+            );
+          })}
+        </ol>
+      </Section>
+      {!!defects.data?.length && (
+        <Section title="Defects found">
+          {defects.data.map((d) => {
             const q = found[d.id] ?? 0;
             const set = (v: number) => setFound((m) => ({ ...m, [d.id]: Math.max(0, v) }));
             return (
-              <div key={d.id} className={cn("flex items-center gap-2 rounded-xl border-2 p-2", q ? "border-edge bg-danger-soft" : "border-edge bg-surface")}>
+              <div key={d.id} className={cn("flex items-center gap-2 rounded-box border p-2 pl-3", q ? "border-error/40 bg-danger-soft" : "border-edge bg-base-100")}>
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-semibold">{d.name}</span>
-                  <span className="text-xs text-muted">
-                    {d.code} · {d.severity.toLowerCase()}
+                  <span className="text-sm text-muted">
+                    {d.code}, {d.severity.toLowerCase()}
                   </span>
                 </span>
-                <button type="button" onClick={() => set(q - 1)} disabled={!q} className="grid size-12 place-items-center rounded-md edge bg-surface disabled:opacity-40" aria-label={`Less ${d.name}`}>
-                  <Minus className="size-5" />
-                </button>
-                <span className="w-10 text-center text-xl font-bold tabular-nums">{q}</span>
-                <button type="button" onClick={() => set(q + 1)} className="grid size-12 place-items-center rounded-md edge bg-surface" aria-label={`More ${d.name}`}>
-                  <Plus className="size-5" />
-                </button>
+                <Button size="lg" className="size-12 px-0" onClick={() => set(q - 1)} disabled={!q} aria-label={`Less ${d.name}`} icon={<Minus className="size-5" />} />
+                <span className="w-9 text-center text-xl font-semibold tabular-nums">{q}</span>
+                <Button size="lg" className="size-12 px-0" onClick={() => set(q + 1)} aria-label={`More ${d.name}`} icon={<Plus className="size-5" />} />
               </div>
             );
           })}
-        </div>
-      </section>
-
-      <QtyInput label="Reject quantity" value={rejectQty} onChange={setRejectQty} unit={i.uom} />
-      <TextInput label="Remarks" value={remarks} onChange={setRemarks} />
+        </Section>
+      )}
+      <QtyInput label="Reject quantity (optional)" value={rejectQty} onChange={setRejectQty} unit={i.uom} />
+      <TextInput label="Remarks (optional)" value={remarks} onChange={setRemarks} />
       <PhotoPicker files={photos} onChange={setPhotos} large />
-      {missing > 0 && <Alert tone="info">{missing} required check{missing === 1 ? "" : "s"} still to record.</Alert>}
-      {error && <Alert tone="danger">{error}</Alert>}
-      <BigButton variant="primary" loading={busy} disabled={missing > 0} onClick={() => void submit()}>
-        Check Out
-      </BigButton>
-    </div>
+      <TxError tx={tx} onRetry={submit} />
+      {missing > 0 && (
+        <p className="text-sm text-muted">
+          {missing} required check{missing === 1 ? "" : "s"} still to record.
+        </p>
+      )}
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={missing > 0} onClick={submit}>
+          Check Out
+        </TxButton>
+      </Actions>
+    </>
   );
 }
 
-function DecideScreen({ type, inspId, onNext, nextLabel }: { type: QcType; inspId: string; onNext: (accepted: number) => void; nextLabel: (accepted: number) => string }) {
+function ResultScreen({ type, i }: { type: QcType; i: InspectionDetail }) {
   const { can } = useAuth();
+  const navigate = useNavigate();
   const qc = useQueryClient();
-  const insp = useInspectionDetail(inspId);
   const [disposition, setDisposition] = useState<Disposition | "">("");
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const i = insp.data;
-  if (!i) return <Centered><Spinner className="size-8" /></Centered>;
-  const pending = i.status === "PENDING_DISPOSITION";
-  const mayDispose = can(type === "IQC" ? "qc.iqc.disposition" : "qc.oqc.disposition");
-  const pass = i.result === "PASS";
-  const dispose = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/qc/inspections/${inspId}/disposition`, { disposition, note });
+  const tx = useTransaction();
+  const mayDecide = i.status === "PENDING_DISPOSITION" && can(`qc.${type.toLowerCase()}.disposition`);
+  const released = i.status === "PASSED" || i.status === "ACCEPTED";
+  const save = () =>
+    tx.run(`/qc/inspections/${i.id}/disposition`, { disposition, note }, async () => {
       await qc.invalidateQueries({ queryKey: ["qc"] });
-      await insp.refetch();
-    } catch (e) {
-      setError(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+      void qc.invalidateQueries({ queryKey: ["hh"] });
+    });
   return (
-    <div className="space-y-4">
-      <div className={cn("rounded-2xl p-5 text-center", pass ? "bg-success-fill text-on-fill" : "bg-danger-fill text-on-fill")}>
-        <p className="text-4xl font-black tracking-wide">{pass ? "PASS" : "FAIL"}</p>
-        <p className="mt-1 text-lg">{i.inspNo}</p>
-        <p className="text-base opacity-90">{statusLine(i)}</p>
+    <>
+      <GuardForm dirty={mayDecide && (!!disposition || !!note)} />
+      <div role="status" className={cn("rounded-box p-5 text-center", i.result === "PASS" ? "bg-success text-success-content" : "bg-error text-error-content")}>
+        <p className="font-display text-4xl font-semibold tracking-tight">{i.result === "PASS" ? "Pass" : "Fail"}</p>
+        <p className="mt-1 text-lg">{statusLine(i)}</p>
       </div>
       {i.defects.length > 0 && (
-        <ul className="rounded-xl bg-surface-2 p-3 text-base">
-          {i.defects.map((d) => (
-            <li key={d.id}>
-              {d.name} × {Number(d.qty).toLocaleString()}
-            </li>
-          ))}
-        </ul>
+        <Panel className="p-3">
+          <ul className="text-base">
+            {i.defects.map((d) => (
+              <li key={d.id} className="flex justify-between gap-3">
+                {d.name} <span className="font-semibold tabular-nums">{formatQty(d.qty)}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
       )}
-      {pending &&
-        (mayDispose ? (
-          <section className="space-y-2">
-            <h2 className="text-sm font-semibold text-muted">Disposition</h2>
+      {type === "OQC" && released && <Alert tone="success">Ready for shipping labels.</Alert>}
+      {mayDecide ? (
+        <>
+          <Section title="What happens with the lot?">
             <div className="grid gap-2">
               {DISPOSITIONS[type].map((d) => (
-                <button key={d} type="button" aria-pressed={disposition === d} onClick={() => setDisposition(d)} className={cn("min-h-14 rounded-xl border-2 px-3 text-left text-lg font-semibold", disposition === d ? "border-warning bg-warning-soft text-warning" : "border-edge bg-surface")}>
+                <Tile key={d} on={disposition === d} onClick={() => setDisposition(d)} className="text-lg">
                   {DISPOSITION_LABEL[d]}
-                </button>
+                </Tile>
               ))}
             </div>
-            <TextInput label="Reason *" value={note} onChange={setNote} />
-            {error && <Alert tone="danger">{error}</Alert>}
-            <BigButton variant="primary" loading={busy} disabled={!disposition || !note.trim()} onClick={() => void dispose()}>
-              Save disposition
-            </BigButton>
-          </section>
-        ) : (
-          <Alert tone="warning">The lot is on hold. A QC supervisor decides the disposition.</Alert>
-        ))}
-      {(!pending || !mayDispose) && (
-        <BigButton variant={pending ? undefined : "primary"} onClick={() => onNext(acceptedQty(i))}>
-          {pending ? "Finish (on hold)" : nextLabel(acceptedQty(i))}
-        </BigButton>
+          </Section>
+          <TextInput label="Reason" value={note} onChange={setNote} />
+          <TxError tx={tx} onRetry={save} />
+          <Actions>
+            <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!disposition || !note.trim()} onClick={save}>
+              Save decision
+            </TxButton>
+          </Actions>
+        </>
+      ) : (
+        <>
+          {i.status === "PENDING_DISPOSITION" && <Alert tone="warning">The lot is on hold. A QC supervisor decides what happens with it.</Alert>}
+          <Actions>
+            <Button size="xl" variant="primary" className="flex-1" onClick={() => navigate(`/hh/qc/${type.toLowerCase()}`, { replace: true })}>
+              Done
+            </Button>
+          </Actions>
+        </>
       )}
-    </div>
+    </>
   );
 }

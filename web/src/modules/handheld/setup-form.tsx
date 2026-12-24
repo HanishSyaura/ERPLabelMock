@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
-import { cn, formatDateTime } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
 import type { TemplateItem } from "@/modules/qc/api";
 import { answerText, limitText, type SetupState } from "@/modules/shopfloor/setups";
-import { Alert, FormScreen, TxButton, TxError, useTransaction } from "./handheld-app";
+import { TxButton, TxError, useTransaction } from "./transaction";
+import { Actions, Alert, CheckCard, FormScreen, NumberInput, PassTiles, TextInput } from "./ui";
 
 /** Set-up sheet of the running session, with the settings of last time next to it. Never blocks work. */
 export function SetupForm({ sessionId, subtitle, onCancel, onDone, kind = "SETUP" }: { sessionId: string; subtitle: string; onCancel: () => void; onDone: (ok: boolean) => void; kind?: "SETUP" | "PARAMETERS" }) {
@@ -20,7 +21,7 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone, kind = "SETUP
   const save = () =>
     tx.run(
       `/shopfloor/sessions/${sessionId}/${path}`,
-      { results: items.map((_, index) => ({ index, pass: answers[index]?.pass ?? null, value: answers[index]?.value?.trim() ? Number(answers[index].value.replace(",", ".")) : null })), remarks },
+      { results: items.map((_, index) => ({ index, pass: answers[index]?.pass ?? null, value: answers[index]?.value?.trim() ? Number(answers[index].value) : null })), remarks },
       (r: { ok: boolean }) => onDone(r.ok),
     );
   // Matched by name: the sheet may have changed since.
@@ -29,7 +30,7 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone, kind = "SETUP
     return was ? answerText(was) : null;
   };
   return (
-    <FormScreen title={state.data?.template?.name ?? (kind === "PARAMETERS" ? "Process parameters" : "Set-up sheet")} subtitle={subtitle} onCancel={onCancel}>
+    <FormScreen title={state.data?.template?.name ?? (kind === "PARAMETERS" ? "Process parameters" : "Set-up sheet")} subtitle={subtitle} onCancel={onCancel} dirty={Object.keys(answers).length > 0 || !!remarks}>
       {state.isPending && <Spinner />}
       {state.error && <Alert tone="danger">{(state.error as Error).message}</Alert>}
       {state.data && !state.data.template && <Alert tone="info">This process has no {what}.</Alert>}
@@ -45,45 +46,27 @@ export function SetupForm({ sessionId, subtitle, onCancel, onDone, kind = "SETUP
           const set = (patch: typeof a) => setAnswers((all) => ({ ...all, [i]: { ...all[i], ...patch } }));
           const last = lastTime(c);
           return (
-            <li key={i} className="rounded-md edge bg-surface p-3">
-              <p className="text-lg font-semibold">
-                {c.label}
-                {c.required && <span className="ml-1 text-danger">*</span>}
-              </p>
-              {limitText(c) && <p className="text-base text-muted first-letter:uppercase">{limitText(c)}</p>}
-              {last && (
-                <p className="text-base">
-                  Last time <span className="font-semibold">{last}</span>
-                </p>
-              )}
+            <CheckCard key={i} label={c.label} required={c.required} limits={limitText(c)} last={last}>
               {c.kind === "MEASURE" ? (
-                <label className="mt-2 flex items-center gap-2">
-                  <input inputMode="decimal" aria-label={c.label} value={a.value ?? ""} onChange={(e) => set({ value: e.target.value })} className="h-14 w-full min-w-0 rounded-md edge bg-surface px-4 text-lg" />
-                  {c.unit && <span className="text-lg">{c.unit}</span>}
-                </label>
-              ) : (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {[true, false].map((v) => (
-                    <button key={String(v)} type="button" aria-pressed={a.pass === v} aria-label={`${c.label}: ${v ? "OK" : "not OK"}`} onClick={() => set({ pass: v })} className={cn("h-14 rounded-md edge text-lg font-semibold", a.pass !== v ? "bg-surface" : v ? "bg-success-fill text-on-fill" : "bg-danger-fill text-on-fill")}>
-                      {v ? "OK" : "Not OK"}
-                    </button>
-                  ))}
+                <div className="mt-2">
+                  <NumberInput aria-label={c.label} value={a.value ?? ""} onChange={(value) => set({ value })} unit={c.unit} negative />
                 </div>
+              ) : (
+                <PassTiles label={c.label} value={a.pass} onChange={(pass) => set({ pass })} />
               )}
-            </li>
+            </CheckCard>
           );
         })}
       </ol>
       {items.length > 0 && (
         <>
-          <label className="block">
-            <span className="mb-1 block text-base font-semibold">Note</span>
-            <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className="h-14 w-full rounded-md edge bg-surface px-4 text-lg" />
-          </label>
-          <TxButton tx={tx} size="xl" variant="primary" className="w-full" onClick={save}>
-            {kind === "PARAMETERS" ? "Save parameters" : "Save set-up"}
-          </TxButton>
+          <TextInput label="Note (optional)" value={remarks} onChange={setRemarks} />
           <TxError tx={tx} onRetry={save} />
+          <Actions>
+            <TxButton tx={tx} size="xl" variant="primary" className="flex-1" onClick={save}>
+              {kind === "PARAMETERS" ? "Save parameters" : "Save set-up"}
+            </TxButton>
+          </Actions>
         </>
       )}
     </FormScreen>
