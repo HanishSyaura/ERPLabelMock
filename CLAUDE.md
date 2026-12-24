@@ -219,7 +219,7 @@ Run typecheck, test and build before declaring work done.
   Instruction show only when a card has them; Part Code and Art No are shown once.
 - **List filters (2026-12-23, user request):** one separate labelled `Filter` (`components/table-tools.tsx`) per column of a list, all filtered by
   the server. The Master Card list (`LABEL_FILTERS`) has them in the order of its columns: artwork with revision, Part Code, Label Description, Customer,
-  End User, UOM, Material Used, Status, Updated.
+  End User, UOM, Material Used, Status, Updated. The Production Job Order list too (`PJO_FILTERS`, 2026-12-24; they count in the numbers on its tabs).
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
