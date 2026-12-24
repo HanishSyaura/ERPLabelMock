@@ -23,6 +23,7 @@ import { qualityPhotoRoutes } from "./modules/qc/photos.routes";
 import { deviationRoutes } from "./modules/qc/deviation.routes";
 import { reportRoutes } from "./modules/reports/reports.routes";
 import { downtimeRoutes } from "./modules/shopfloor/downtime.routes";
+import { handheldRoutes } from "./modules/shopfloor/handheld.routes";
 import { handoverRoutes } from "./modules/shopfloor/handover.routes";
 import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
 import { rollRoutes } from "./modules/shopfloor/rolls.routes";
@@ -125,6 +126,7 @@ export function createApp(deps: Deps) {
     ["/shopfloor", shopfloorRoutes(deps)],
     ["/shopfloor", downtimeRoutes(deps)],
     ["/shopfloor", setupRoutes(deps)],
+    ["/shopfloor/handheld", handheldRoutes(deps)],
     ["/shopfloor/handovers", handoverRoutes(deps)],
     ["/rolls", rollRoutes(deps)],
     ["/samples", sampleRoutes(deps)],

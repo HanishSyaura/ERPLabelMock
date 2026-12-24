@@ -13,7 +13,7 @@ import { requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import { checkLocationRef } from "../masterdata/references.routes";
-import { idempotent, SHOPFLOOR_TX, type Actor } from "./session.service";
+import { idempotent, idempotentIf, optionalTxnId, SHOPFLOOR_TX, type Actor } from "./session.service";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 /**
@@ -164,9 +164,9 @@ export function rollRoutes(deps: Deps) {
   r.post("/:id/action", MANAGE, async (req, res) => {
     const a = actor(req);
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ action: z.enum(["MOVE", "HOLD", "RELEASE", "USE"]), location: text(60), note: text(500) }));
+    const input = body(req, z.object({ action: z.enum(["MOVE", "HOLD", "RELEASE", "USE"]), location: text(60), note: text(500), clientTxnId: optionalTxnId }));
     if (input.action === "MOVE") input.location = (await checkLocationRef(db, input.location)) ?? null;
-    await db.$transaction(async (tx) => {
+    await idempotentIf(db, a, input.clientTxnId, "ROLL_ACTION", async (tx) => {
       const [x] = await lockRolls(tx, [id]);
       if (input.action === "RELEASE") {
         if (x!.status !== "HOLD") throw errors.rule("ROLL_NOT_HELD", `${x!.rollNo} is not on hold.`);
@@ -187,7 +187,8 @@ export function rollRoutes(deps: Deps) {
         await change(tx, a, id, { status: input.action === "HOLD" ? "HOLD" : "USED" }, { type: input.action === "HOLD" ? "HELD" : "USED", note: input.note });
       }
       await audit(tx, a, x!, `ROLL_${input.action}`, { location: input.location ?? x!.location }, input.note);
-    }, SHOPFLOOR_TX);
+      return { id };
+    });
     res.json(ok({ id }));
   });
   return r;

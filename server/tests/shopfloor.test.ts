@@ -346,6 +346,85 @@ describe("14. network interruption", () => {
   });
 });
 
+describe("retry with changed figures and retry-safe writes (2026-12-24)", () => {
+  it("refuses changed figures under the id of a save that did arrive, and records nothing twice", async () => {
+    const id = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;
+    const key = txn();
+    await w.op.post(`/shopfloor/sessions/${id}/outputs`, { goodQty: 500, clientTxnId: key }).expect(201);
+    const same = await w.op.post(`/shopfloor/sessions/${id}/outputs`, { goodQty: 500, clientTxnId: key }).expect(200);
+    expect(same.body.data).toMatchObject({ sessionGood: "500", replayed: true });
+    expect(JSON.stringify(same.body)).not.toContain("__request");
+    const changed = await w.op.post(`/shopfloor/sessions/${id}/outputs`, { goodQty: 600, clientTxnId: key }).expect(422);
+    expect(changed.body.code).toBe("SAVED_EARLIER");
+    expect((await t.db.productionSession.findUniqueOrThrow({ where: { id } })).goodQty.toString()).toBe("500");
+  });
+
+  it("offers a Job Order to OQC and releases the result once per transaction id", async () => {
+    const s1 = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;
+    await checkOut(w.op, s1, { type: "COMPLETED", totalGood: 1000 }).expect(200);
+    const s2 = (await checkIn(w.op, w.machines.sl1).expect(201)).body.data.sessionId;
+    await checkOut(w.op, s2, { type: "COMPLETED", totalGood: 1000 }).expect(200);
+    const offer = { workOrderId: w.wo.id, qty: 400, clientTxnId: txn() };
+    const first = (await w.admin.post("/qc/oqc", offer).expect(201)).body.data;
+    expect((await w.admin.post("/qc/oqc", offer).expect(201)).body.data.id).toBe(first.id);
+    expect(await t.db.qcInspection.count()).toBe(1);
+    const result = { results: [], clientTxnId: txn() };
+    await w.admin.post(`/qc/inspections/${first.id}/check-out`, result).expect(200);
+    await w.admin.post(`/qc/inspections/${first.id}/check-out`, result).expect(200);
+    // The desktop sends no transaction id: still accepted, and refused the second time.
+    await w.admin.post(`/qc/inspections/${first.id}/check-out`, { results: [] }).expect(422);
+  });
+
+  it("counts today by the working day, so a night shift keeps its count after midnight", async () => {
+    await w.admin.post("/planning/shifts", { code: "N", name: "Night", startTime: "20:00", endTime: "08:00", weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201);
+    const at = (day: number, hour: number) => t.clock.advance(new Date(2026, 10, day, hour).getTime() - t.clock.now().getTime());
+    at(10, 22);
+    w.op = await t.login("op1");
+    const id = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;
+    await w.op.post(`/shopfloor/sessions/${id}/outputs`, { goodQty: 100, clientTxnId: txn() }).expect(201);
+    at(11, 2);
+    w.op = await t.login("op1");
+    await w.op.post(`/shopfloor/sessions/${id}/outputs`, { goodQty: 50, clientTxnId: txn() }).expect(201);
+    const today = async () => (await w.op.get(`/shopfloor/machines/${w.machines.fx1}/dashboard`).expect(200)).body.data.today.good;
+    expect(await today()).toBe("150");
+    at(11, 9);
+    w.op = await t.login("op1");
+    expect(await today()).toBe("0");
+  });
+});
+
+describe("handheld start screen (2026-12-24)", () => {
+  const scan = (api: Api, code: string) => api.get(`/shopfloor/handheld/scan/${encodeURIComponent(code)}`);
+
+  it("tells what a scanned code is, and which machine a running job is on", async () => {
+    expect((await scan(w.op, "fx-01").expect(200)).body.data).toMatchObject({ kind: "machine", id: w.machines.fx1 });
+    expect((await scan(w.op, w.wo.woNo).expect(200)).body.data).toMatchObject({ kind: "job", id: w.wo.id, machineId: null, running: false });
+    await checkIn(w.op, w.machines.fx1).expect(201);
+    expect((await scan(w.op, w.wo.woNo.toLowerCase()).expect(200)).body.data).toMatchObject({ kind: "job", machineId: w.machines.fx1, running: true });
+    // Whole codes only.
+    await scan(w.op, w.wo.woNo.slice(0, -1)).expect(404);
+    await w.op.get("/shopfloor/handheld/scan/NOPE").expect(404);
+  });
+
+  it("refuses a code the account may not work with, and accounts without the handheld", async () => {
+    await t.createUser("mat1", ["MATERIAL_CONTROLLER"]);
+    await scan(await t.login("mat1"), "FX-01").expect(403);
+    await t.createUser("plain1");
+    await scan(await t.login("plain1"), "FX-01").expect(403);
+  });
+
+  it("lists the caller's own running work and only what waits for that caller", async () => {
+    await checkIn(w.op, w.machines.fx1).expect(201);
+    expect((await w.op.get("/shopfloor/handheld/home").expect(200)).body.data).toMatchObject({ work: [{ machine: "FX-01", woNo: w.wo.woNo, process: "Printing" }], waiting: { changes: 0, handovers: 0, iqc: 0, oqc: 0 } });
+    expect((await w.op2.get("/shopfloor/handheld/home").expect(200)).body.data.work).toEqual([]);
+    const s = (await t.db.productionSession.findFirstOrThrow()).id;
+    await checkOut(w.op, s, { type: "PARTIAL", totalGood: 10 }).expect(200);
+    await w.op.post("/shopfloor/machine-changes", { woProcessId: w.printStep, toMachineId: w.machines.fx2, reason: "Test", clientTxnId: txn() }).expect(201);
+    expect((await w.sup.get("/shopfloor/handheld/home").expect(200)).body.data.waiting.changes).toBe(1);
+    expect((await w.op.get("/shopfloor/handheld/home").expect(200)).body.data.waiting.changes).toBe(0);
+  });
+});
+
 describe("15. machine-level vs Work Order-level aggregation", () => {
   it("keeps machine output separate and totals consistent; downstream can't exceed upstream", async () => {
     const s1 = (await checkIn(w.op, w.machines.fx1).expect(201)).body.data.sessionId;

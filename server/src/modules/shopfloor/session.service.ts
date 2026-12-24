@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Machine, WorkOrder, WorkOrderProcess } from "../../generated/prisma/client";
 import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { errors } from "../../lib/errors";
@@ -50,6 +51,9 @@ const audit = (tx: Tx, a: Actor, action: string, entityType: string, entityId: s
  */
 export const SHOPFLOOR_TX = { isolationLevel: "ReadCommitted" as const, timeout: 15_000 };
 
+/** Kept next to the stored response, never sent. */
+const REQUEST_KEY = "__request";
+
 const isUnique = (e: unknown) => {
   const err = e as { code?: string; message?: string };
   return err?.code === "P2002" || /Duplicate entry/i.test(err?.message ?? "");
@@ -57,14 +61,20 @@ const isUnique = (e: unknown) => {
 
 /**
  * Run a handheld transaction once per client transaction id. A retry after a
- * network drop gets the stored response; nothing is applied twice.
+ * network drop gets the stored response; nothing is applied twice. The same id
+ * with other figures (changed after the drop) is refused when the first save
+ * did arrive: answering with the old result would show figures never recorded.
  */
 export async function idempotent<T extends object>(db: Db, a: Actor, clientTxnId: string, kind: string, fn: (tx: Tx) => Promise<T>): Promise<T & { replayed: boolean }> {
+  const print = a.ctx.fingerprint?.();
   const replay = async () => {
     const row = await db.shopfloorTransaction.findUnique({ where: { clientTxnId } });
     if (!row) return null;
     if (row.userId !== a.user.id || row.kind !== kind) throw errors.conflict("This transaction id was already used for a different request.");
-    return { ...(row.response as T), replayed: true };
+    const { [REQUEST_KEY]: request, ...response } = row.response as Record<string, unknown>;
+    if (request && print && request !== print)
+      throw errors.rule("SAVED_EARLIER", "Your first save did arrive, so these changed figures were not saved. Check what is recorded now, then enter only what is missing.");
+    return { ...(response as T), replayed: true };
   };
   const earlier = await replay();
   if (earlier) return earlier;
@@ -73,7 +83,7 @@ export async function idempotent<T extends object>(db: Db, a: Actor, clientTxnId
       // Claim the id first: a concurrent duplicate blocks here, then fails on the unique key.
       await tx.shopfloorTransaction.create({ data: { clientTxnId, kind, userId: a.user.id, response: {} } });
       const result = await fn(tx);
-      await tx.shopfloorTransaction.update({ where: { clientTxnId }, data: { response: result as never } });
+      await tx.shopfloorTransaction.update({ where: { clientTxnId }, data: { response: { ...result, ...(print ? { [REQUEST_KEY]: print } : {}) } as never } });
       return { ...result, replayed: false };
     }, SHOPFLOOR_TX);
   } catch (e) {
@@ -84,6 +94,11 @@ export async function idempotent<T extends object>(db: Db, a: Actor, clientTxnId
     throw e;
   }
 }
+
+/** For writes the desktop sends without a transaction id: once per id when there is one, else a plain transaction. */
+export const optionalTxnId = z.string().trim().min(8, "Missing transaction id").max(64).optional();
+export const idempotentIf = <T extends object>(db: Db, a: Actor, clientTxnId: string | undefined, kind: string, fn: (tx: Tx) => Promise<T>): Promise<T> =>
+  clientTxnId ? idempotent(db, a, clientTxnId, kind, fn) : db.$transaction(fn, SHOPFLOOR_TX);
 
 // ---------------------------------------------------------------------------
 // Locks & loading

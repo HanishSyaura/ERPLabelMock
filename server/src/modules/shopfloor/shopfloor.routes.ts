@@ -11,7 +11,7 @@ import { workOrderView } from "../planning/orders.routes";
 import { correctOutput } from "./correction";
 import { approveReject } from "./reject-limit";
 import { cutSpans, spanMinutes, workingSpans, type Span } from "../planning/calendar.rules";
-import { machinePlan, workedTime } from "../planning/schedule.service";
+import { boardDays, machinePlan, workedTime } from "../planning/schedule.service";
 import { plannedMachines } from "./machine-lock";
 import { machineCutQueue, openInterruptions } from "./cut-queue.service";
 import { openStops } from "./downtime.service";
@@ -101,9 +101,8 @@ export function shopfloorRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const machine = await db.machine.findUnique({ where: { id }, include: { category: { select: { id: true, code: true, name: true } } } });
     if (!machine) throw errors.notFound("Machine");
-    const now = deps.now();
-    const dayStart = new Date(now);
-    dayStart.setHours(0, 0, 0, 0);
+    // "Today" = the working day of the Shift Calendar, so a night shift keeps its count after midnight.
+    const dayStart = (await boardDays(db, deps.now(), undefined, 1)).range.from;
     const [session, todayOut, paused, openBreakdown, blockers] = await Promise.all([
       db.productionSession.findFirst({ where: { machineId: id, status: "RUNNING" } }),
       db.productionOutput.aggregate({ where: { machineId: id, recordedAt: { gte: dayStart } }, _sum: { goodQty: true, rejectQty: true } }),
@@ -321,8 +320,8 @@ export function shopfloorRoutes(deps: Deps) {
   });
   r.post("/machine-changes/:id/decision", requirePermission("shopfloor.machine.change.approve"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ approve: z.boolean(), note: text(500) }));
-    res.json(ok(await db.$transaction((tx) => svc.decideMachineChange(tx, actor(req), id, input, deps.now()), svc.SHOPFLOOR_TX)));
+    const input = body(req, z.object({ approve: z.boolean(), note: text(500), clientTxnId: svc.optionalTxnId }));
+    res.json(ok(await svc.idempotentIf(db, actor(req), input.clientTxnId, "MACHINE_CHANGE_DECISION", (tx) => svc.decideMachineChange(tx, actor(req), id, input, deps.now()))));
   });
 
   // ----- Desktop monitoring -------------------------------------------------------

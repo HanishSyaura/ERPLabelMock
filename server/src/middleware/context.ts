@@ -17,6 +17,8 @@ export interface RequestContext {
   deviceId: string | null;
   user: AuthUser | null;
   sessionId: string | null;
+  /** What this request asks for (address and body without its transaction id): tells a retry from changed figures. */
+  fingerprint?: () => string;
 }
 
 declare module "express-serve-static-core" {

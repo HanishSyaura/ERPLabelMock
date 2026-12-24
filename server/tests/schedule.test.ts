@@ -314,6 +314,11 @@ describe("capacity masters", () => {
     expect(outside.body.issues[0]).toMatchObject({ path: "breaks.0.start" });
     const shifts = (await w.admin.get("/planning/shifts").expect(200)).body.data;
     expect(shifts[0]).toMatchObject({ code: "A", grossMinutes: 540, breakMinutes: 60, netMinutes: 480, breaks: [{ name: "Lunch", start: "12:00", end: "13:00", machineRuns: false }] });
+    // Changing the hours alone keeps the breaks; an empty list clears them.
+    const lunch = [{ name: "Lunch", start: "12:00", end: "13:00", machineRuns: false }];
+    expect((await w.admin.patch(`/planning/shifts/${a.id}`, { endTime: "18:00" }).expect(200)).body.data).toMatchObject({ endTime: "18:00", breaks: lunch });
+    expect((await w.admin.patch(`/planning/shifts/${a.id}`, { breaks: [] }).expect(200)).body.data.breaks).toEqual([]);
+    await w.admin.patch(`/planning/shifts/${a.id}`, { endTime: "17:00", breaks: lunch }).expect(200);
     await w.admin.put("/planning/calendar/days/2026-11-11", { kind: "CLOSED", note: "Holiday" }).expect(200);
     await w.admin.put("/planning/calendar/days/2026-11-14", { kind: "WORKING", shiftIds: [] }).expect(422);
     await w.admin.put("/planning/calendar/days/2026-11-14", { kind: "WORKING", shiftIds: [a.id], note: "Overtime" }).expect(200);

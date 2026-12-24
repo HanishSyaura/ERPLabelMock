@@ -2,7 +2,7 @@ import { Bell } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
-import { groupByType, useNotifications } from "./api";
+import { groupByType, useNotifications, type LinkFor } from "./api";
 
 const NotificationPane = lazy(() => import("./pane"));
 
@@ -16,7 +16,7 @@ const readSeen = (key: string): string[] => {
 };
 
 /** Bell in the header: how many things wait, red while some are unread (kept in this browser). */
-export function NotificationBell() {
+export function NotificationBell({ linkFor }: { linkFor?: LinkFor }) {
   const { session } = useAuth();
   const store = `mes.seenNotifications.${session?.user.username ?? ""}`;
   const [seen, setSeen] = useState(() => readSeen(store));
@@ -39,7 +39,7 @@ export function NotificationBell() {
 
   return (
     <>
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="relative rounded-full p-2 hover:bg-neutral-soft" aria-haspopup="dialog" aria-label={`Notifications: ${rows} open, ${fresh} unread`}>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className={cn("relative rounded-full hover:bg-neutral-soft", linkFor ? "p-3" : "p-2")} aria-haspopup="dialog" aria-label={`Notifications: ${rows} open, ${fresh} unread`}>
         <Bell className="size-5" />
         {keys.length > 0 && (
           <span className={cn("absolute -top-0.5 -right-0.5 min-w-5 rounded-full border-[1.5px] border-edge px-1 text-center text-[11px] leading-4 font-bold tabular-nums", fresh ? "bg-danger-fill text-on-fill" : "bg-surface text-text")}>
@@ -49,7 +49,7 @@ export function NotificationBell() {
       </button>
       {open && (
         <Suspense fallback={null}>
-          <NotificationPane isNew={(k) => !seen.includes(k)} onRead={markRead} onClose={() => setOpen(false)} />
+          <NotificationPane isNew={(k) => !seen.includes(k)} onRead={markRead} onClose={() => setOpen(false)} linkFor={linkFor} />
         </Suspense>
       )}
     </>

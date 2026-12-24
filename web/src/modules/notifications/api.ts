@@ -23,6 +23,9 @@ export interface Notification {
   hidden?: { until: string | null };
 }
 
+/** Handheld: its own screen for a notification, null when it is handled on the web only. */
+export type LinkFor = (n: Notification) => string | null;
+
 /** One row per type, in the order of its worst item. Critical ones always keep their own row. */
 export function groupByType(list: Notification[]) {
   const rows = new Map<string, Notification[]>();

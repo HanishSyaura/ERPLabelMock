@@ -40,6 +40,18 @@ export const setUnauthenticatedHandler = (fn: () => void) => {
   onUnauthenticated = fn;
 };
 
+/** Handheld only: give up waiting after this long, so a weak Wi-Fi never leaves a button spinning. null = wait. */
+let timeoutMs: number | null = null;
+export const setRequestTimeout = (ms: number | null) => {
+  timeoutMs = ms;
+};
+/** Told after every request whether the server could be reached. */
+let connectionListener: ((up: boolean) => void) | null = null;
+export const setConnectionListener = (fn: ((up: boolean) => void) | null) => {
+  connectionListener = fn;
+};
+export const pingServer = () => request("GET", "/health").then(() => undefined, () => undefined);
+
 const DEVICE_KEY = "mes.deviceId";
 function deviceId(): string | null {
   try {
@@ -59,18 +71,24 @@ async function request<T>(method: Method, path: string, body?: unknown, raw = fa
   if (device) headers["X-Device-Id"] = device;
 
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`${API_BASE}${path}`, {
+      signal: timeoutMs ? AbortSignal.timeout?.(timeoutMs) : undefined,
       method,
       headers,
       credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch {
+    text = await res.text();
+  } catch (e) {
+    connectionListener?.(false);
+    if ((e as Error)?.name === "TimeoutError") throw new ApiError(0, "TIMEOUT", "The server took too long to answer. Move to a place with better signal and try again.");
     throw new ApiError(0, "NETWORK", "Can't reach the server. Check the network connection and try again.");
   }
+  // The dev proxy and gateways answer 502-504 for a server that is down.
+  connectionListener?.(![502, 503, 504].includes(res.status));
 
-  const text = await res.text();
   const json = text ? safeJson(text) : null;
   if (!res.ok) {
     const problem = (json ?? {}) as { code?: string; title?: string; issues?: FieldIssue[] };

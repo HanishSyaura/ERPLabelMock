@@ -12,7 +12,7 @@ import { hasPermission, requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
-import { SHOPFLOOR_TX } from "../shopfloor/session.service";
+import { idempotentIf, optionalTxnId } from "../shopfloor/session.service";
 import * as svc from "./inspection.service";
 import { LABEL_FIELDS, type ShippingField } from "./label-fields";
 import { checkUoms } from "../masterdata/references.routes";
@@ -163,10 +163,11 @@ export function qcRoutes(deps: Deps) {
         sampleSize: optQty,
         templateId: z.uuid().nullable().optional(),
         remarks: text(500),
+        clientTxnId: optionalTxnId,
       }),
     );
     await checkUoms(db, [{ path: "uom", uom: input.uom }]);
-    const insp = await db.$transaction((tx) => svc.checkInIqc(tx, actor(req), input, deps.now()));
+    const insp = await idempotentIf(db, actor(req), input.clientTxnId, "IQC_CHECK_IN", (tx) => svc.checkInIqc(tx, actor(req), input, deps.now()).then(({ id, inspNo }) => ({ id, inspNo })));
     res.status(201).json(ok({ id: insp.id, inspNo: insp.inspNo }));
   });
 
@@ -188,8 +189,8 @@ export function qcRoutes(deps: Deps) {
   });
 
   r.post("/oqc", requirePermission("qc.oqc.inspect"), async (req, res) => {
-    const input = body(req, z.object({ workOrderId: z.uuid({ message: "Choose the Job Order" }), qty, sampleSize: optQty, templateId: z.uuid().nullable().optional(), remarks: text(500) }));
-    const insp = await db.$transaction((tx) => svc.checkInOqc(tx, actor(req), input, deps.now()));
+    const input = body(req, z.object({ workOrderId: z.uuid({ message: "Choose the Job Order" }), qty, sampleSize: optQty, templateId: z.uuid().nullable().optional(), remarks: text(500), clientTxnId: optionalTxnId }));
+    const insp = await idempotentIf(db, actor(req), input.clientTxnId, "OQC_CHECK_IN", (tx) => svc.checkInOqc(tx, actor(req), input, deps.now()).then(({ id, inspNo }) => ({ id, inspNo })));
     res.status(201).json(ok({ id: insp.id, inspNo: insp.inspNo }));
   });
 
@@ -203,23 +204,24 @@ export function qcRoutes(deps: Deps) {
         sampleSize: optQty,
         defects: z.array(z.object({ defectCodeId: z.uuid({ message: "Choose the defect" }), qty, remark: text(255) })).max(40).default([]),
         remarks: text(500),
+        clientTxnId: optionalTxnId,
       }),
     );
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.inspect`)) throw errors.forbidden();
-    const out = await db.$transaction((tx) => svc.checkOut(tx, actor(req), id, input, deps.now()), SHOPFLOOR_TX);
+    const out = await idempotentIf(db, actor(req), input.clientTxnId, "QC_CHECK_OUT", (tx) => svc.checkOut(tx, actor(req), id, input, deps.now());
     if (found.type === "IQC") await autoSchedule(deps, req);
     res.json(ok(out));
   });
 
   r.post("/inspections/:id/disposition", requireAnyPermission("qc.iqc.disposition", "qc.oqc.disposition"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object({ disposition: z.enum(["USE_AS_IS", "REJECT", "REWORK", "RETURN_TO_SUPPLIER"]), note: z.string().trim().min(1, "Give the reason for this disposition").max(500), deviationId: z.uuid().nullable().optional() }));
+    const input = body(req, z.object({ disposition: z.enum(["USE_AS_IS", "REJECT", "REWORK", "RETURN_TO_SUPPLIER"]), note: z.string().trim().min(1, "Give the reason for this disposition").max(500), deviationId: z.uuid().nullable().optional(), clientTxnId: optionalTxnId }));
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.disposition`)) throw errors.forbidden();
-    const out = await db.$transaction((tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now(), input.deviationId ?? null), SHOPFLOOR_TX);
+    const out = await idempotentIf(db, actor(req), input.clientTxnId, "QC_DISPOSITION", (tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now(), input.deviationId ?? null));
     if (found.type === "IQC") await autoSchedule(deps, req);
     res.json(ok(out));
   });

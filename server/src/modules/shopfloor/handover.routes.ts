@@ -16,6 +16,7 @@ import { text } from "../masterdata/fields";
 import { loadCalendar } from "../planning/capacity.routes";
 import { currentRun } from "../planning/schedule.service";
 import { firstArticleState } from "../qc/process-inspection.service";
+import { idempotentIf, optionalTxnId } from "./session.service";
 import { openStops } from "./downtime.service";
 import { leavingShift, nextShift, shiftPeriod, shiftPeriods } from "./handover.rules";
 
@@ -175,14 +176,14 @@ export function handoverRoutes(deps: Deps) {
 
   r.post("/", RECORD, async (req, res) => {
     const user = requireUser(req);
-    const input = body(req, z.object({ day: z.string().regex(DAY_KEY, "Enter the day"), shiftId: z.uuid({ message: "Choose the shift" }), area: text(80), notes: z.string().trim().min(1, "Write what the next shift must know").max(2000) }));
+    const input = body(req, z.object({ day: z.string().regex(DAY_KEY, "Enter the day"), shiftId: z.uuid({ message: "Choose the shift" }), area: text(80), notes: z.string().trim().min(1, "Write what the next shift must know").max(2000), clientTxnId: optionalTxnId }));
     const shift = await activeShift(db, input.shiftId);
     checkStarted(deps, input.day, shift);
     const floor = await snapshot(deps, user, input.day, shift);
-    const id = await db.$transaction(async (tx) => {
+    const { id } = await idempotentIf(db, { user, ctx: req.ctx }, input.clientTxnId, "SHIFT_HANDOVER_GIVEN", async (tx) => {
       const h = await tx.shiftHandover.create({ data: { day: dateColumn(input.day), shiftId: shift.id, area: input.area, notes: input.notes, floor: floor as unknown as Prisma.InputJsonValue, givenAt: deps.now(), givenById: user.id } });
       await recordAudit(tx, req.ctx, { module: "shopfloor", action: "SHIFT_HANDOVER_GIVEN", entityType: "shift_handover", entityId: h.id, recordRef: `${shift.code} · ${input.day}`, next: { area: input.area, running: floor.running.length, down: floor.down.length, waiting: floor.waiting.length }, remarks: input.notes.slice(0, 500) });
-      return h.id;
+      return { id: h.id };
     });
     res.status(201).json(ok({ id }));
   });
@@ -190,8 +191,8 @@ export function handoverRoutes(deps: Deps) {
   r.post("/:id/receive", RECORD, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const { note } = body(req, z.object({ note: text(500) }));
-    await db.$transaction(async (tx) => {
+    const { note, clientTxnId } = body(req, z.object({ note: text(500), clientTxnId: optionalTxnId }));
+    await idempotentIf(db, { user, ctx: req.ctx }, clientTxnId, "SHIFT_HANDOVER_RECEIVED", async (tx) => {
       await tx.$queryRaw`SELECT id FROM shift_handovers WHERE id = ${id} FOR UPDATE`;
       const h = await tx.shiftHandover.findUnique({ where: { id }, include: { shift: true } });
       if (!h) throw errors.notFound("Shift handover");
@@ -199,6 +200,7 @@ export function handoverRoutes(deps: Deps) {
       if (h.givenById === user.id) throw errors.rule("OWN_HANDOVER", "Somebody from the next shift receives it, not the person who wrote it.");
       await tx.shiftHandover.update({ where: { id }, data: { receivedAt: deps.now(), receivedById: user.id, receivedNote: note } });
       await recordAudit(tx, req.ctx, { module: "shopfloor", action: "SHIFT_HANDOVER_RECEIVED", entityType: "shift_handover", entityId: id, recordRef: `${h.shift.code} · ${dateColumnKey(h.day)}`, remarks: note });
+      return { id };
     });
     res.json(ok({ id }));
   });
