@@ -110,6 +110,7 @@ const InspectionTemplatePage = lazyNamed(qcMasters, "InspectionTemplatePage");
 const ShippingLabelPage = lazyNamed(() => import("@/modules/qc/label-pages"), "ShippingLabelPage");
 const DieCutPage = lazyNamed(() => import("@/modules/master-data/die-cut-page"), "DieCutPage");
 const PrintToolPage = lazyNamed(() => import("@/modules/master-data/print-tool-page"), "PrintToolPage");
+const EpcPage = lazyNamed(() => import("@/modules/planning/epc-page"), "EpcPage");
 const inkPages = () => import("@/modules/planning/ink-pages");
 const InkBatchPage = lazyNamed(inkPages, "InkBatchPage");
 const InkBatchDetailPage = lazyNamed(inkPages, "InkBatchDetailPage");
@@ -184,6 +185,7 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "sample-request": SampleRequestPage,
   "shift-handover": ShiftHandoverPage,
   "roll-tracking": RollPage,
+  epc: EpcPage,
   "in-process-inspection": ProcessInspectionPage,
   ncr: NcrListPage,
   reports: ReportsPage,

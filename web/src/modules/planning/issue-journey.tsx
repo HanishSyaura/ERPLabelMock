@@ -1,6 +1,6 @@
 import { formatQty } from "@/lib/utils";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, X, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { PageHeader, SearchInput } from "@/components/common";
@@ -11,6 +11,7 @@ import { api, ApiError } from "@/lib/api";
 import { newTxnId } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import type { PartDetail } from "@/modules/master-data/api";
+import { EpcScanField, epcQty, lineForEpc, type ScannedEpc } from "./epc-scan";
 import { lotNote, useLineLots, useMrs, useMrsList } from "./ops-api";
 
 /**
@@ -20,9 +21,15 @@ import { lotNote, useLineLots, useMrs, useMrsList } from "./ops-api";
  *             Require-IQC parts need a lot that passed IQC (stock is kept in the WMS).
  *             An MRS the WMS handles has one row per booked lot and nothing else to issue.
  *   Done      what was issued, and next: run the Job Order
+ * Scanned EPCs collect under their line (one movement per unit); a line without one takes quantity and lot by hand.
  * Each line is issued as its own movement (the server checks every limit).
  */
 type StepId = "mrs" | "issue" | "done";
+interface Unit {
+  epcNo: string;
+  lot: string | null;
+  qty: string;
+}
 
 export function IssueMaterialJourney() {
   const { can } = useAuth();
@@ -37,6 +44,8 @@ export function IssueMaterialJourney() {
   const mrs = useMrs(mrsId);
   const lines = useMemo(() => (mrs.data?.lines ?? []).filter((l) => Number(l.remainingToIssue) > 0), [mrs.data]);
   const [form, setForm] = useState<Record<string, { qty: string; lot: string }>>({});
+  /** Units scanned, per row (a line, or a lot the WMS booked for it). */
+  const [units, setUnits] = useState<Record<string, Unit[]>>({});
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ line: string; ok: boolean; text: string }[]>([]);
 
@@ -48,17 +57,45 @@ export function IssueMaterialJourney() {
   const booked = mrs.data?.wms ? new Map(mrs.data.wms.lines.map((l) => [l.lineId, l.lots])) : null;
   const rowsToIssue = lines.flatMap((l) => (booked ? (booked.get(l.id) ?? []).map((b) => ({ key: `${l.id}/${b.lotRef}`, line: l, start: { qty: b.qty, lot: b.lotRef }, fixed: true })) : [{ key: l.id, line: l, start: { qty: l.remainingToIssue, lot: "" }, fixed: false }]));
   const notBooked = booked ? lines.filter((l) => !booked.get(l.id)?.length) : [];
+  const covered = (key: string) => (units[key] ?? []).reduce((t, u) => t + (Number(u.qty) || 0), 0);
+  const addUnit = (epc: ScannedEpc) => {
+    const l = lineForEpc("ISSUE", epc, lines);
+    const own = rowsToIssue.filter((r) => r.line.id === l.id);
+    // The WMS gives out only what it booked, by lot: the unit goes to the row of its lot.
+    const row = booked && epc.lotRef ? own.find((r) => r.start.lot === epc.lotRef) : own[0];
+    if (!row) throw new Error(own.length ? `${epc.epcNo} is of lot ${epc.lotRef}, which the WMS did not book for this MRS. Booked: ${own.map((r) => r.start.lot).join(", ")}.` : `The WMS has not booked ${epc.materialCode} for this MRS yet.`);
+    if (units[row.key]?.some((u) => u.epcNo === epc.epcNo)) throw new Error(`${epc.epcNo} is already in the list.`);
+    const left = Number((Number(row.start.qty) - covered(row.key)).toFixed(4));
+    if (left <= 0) throw new Error(`The units scanned already cover ${epc.materialCode}${booked ? ` of lot ${row.start.lot}` : ""}.`);
+    setUnits((all) => ({ ...all, [row.key]: [...(all[row.key] ?? []), { epcNo: epc.epcNo, lot: epc.lotRef, qty: epcQty("ISSUE", epc, { ...l, remainingToIssue: String(left) }) }] }));
+  };
+  const setRowUnits = (key: string, change: (list: Unit[]) => Unit[]) => setUnits((all) => ({ ...all, [key]: change(all[key] ?? []) }));
+  const message = (e: unknown) => (e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : String(e));
   const issue = async () => {
     setBusy(true);
     const out: typeof outcome = [];
     for (const { key, line: l, start } of rowsToIssue) {
+      if (units[key]?.length) {
+        const failed: Unit[] = [];
+        for (const u of units[key]!) {
+          try {
+            const r = await api.post<{ warnings?: string[] }>(`/material/lines/${l.id}/issue`, { qty: u.qty, epcNo: u.epcNo, clientTxnId: newTxnId() });
+            out.push({ line: l.materialCode, ok: true, text: [`${formatQty(u.qty)} ${l.uom} · ${u.epcNo}`, ...(r.warnings ?? [])].join(" · ") });
+          } catch (e) {
+            failed.push(u);
+            out.push({ line: l.materialCode, ok: false, text: `${u.epcNo}: ${message(e)}` });
+          }
+        }
+        setRowUnits(key, () => failed);
+        continue;
+      }
       const v = form[key] ?? start;
       if (!(Number(v.qty) > 0)) continue;
       try {
         const r = await api.post<{ warnings?: string[] }>(`/material/lines/${l.id}/issue`, { qty: v.qty, lotRef: v.lot || null, clientTxnId: newTxnId() });
         out.push({ line: l.materialCode, ok: true, text: [`${v.qty} ${l.uom}${v.lot ? ` · lot ${v.lot}` : ""}`, ...(r.warnings ?? [])].join(" · ") });
       } catch (e) {
-        out.push({ line: l.materialCode, ok: false, text: e instanceof ApiError ? (e.issues[0]?.message ?? e.message) : String(e) });
+        out.push({ line: l.materialCode, ok: false, text: message(e) });
       }
     }
     setOutcome(out);
@@ -85,11 +122,11 @@ export function IssueMaterialJourney() {
 
       {step === "mrs" && (
         <Card title="1. Which MRS?">
-          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Part Code" />
+          <SearchInput value={q} onChange={setQ} placeholder="MRS no., Job Order, PJO, Part Code or EPC" />
           <ul className="mt-3 divide-y divide-line">
             {rows.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => (setMrsId(r.id), setForm({}), setStep("issue"))} className={`flex w-full flex-wrap items-center gap-3 px-2 py-2.5 text-left text-sm hover:bg-surface-2 ${mrsId === r.id ? "bg-primary-soft" : ""}`}>
+                <button type="button" onClick={() => (setMrsId(r.id), setForm({}), setUnits({}), setStep("issue"))} className={`flex w-full flex-wrap items-center gap-3 px-2 py-2.5 text-left text-sm hover:bg-surface-2 ${mrsId === r.id ? "bg-primary-soft" : ""}`}>
                   <span className="font-medium">{r.mrsNo}</span>
                   <span>{r.workOrder.woNo}</span>
                   <span className="text-muted">
@@ -114,7 +151,8 @@ export function IssueMaterialJourney() {
             <p className="text-sm text-muted">Every line is fully issued. More material goes through MRS Additional Issued (Material Movement).</p>
           ) : (
             <>
-              <p className="mb-3 text-sm text-muted">{booked ? "These are the lots the WMS booked for this MRS." : "Quantities default to what is still to issue. Parts that require IQC need a lot no. that passed IQC."}</p>
+              <EpcScanField mrsId={mrs.data.id} onFound={addUnit} autoFocus className="mb-4 max-w-md" hint="Each scan adds one unit to its material, with its quantity and lot." />
+              <p className="mb-3 text-sm text-muted">{booked ? "These are the lots the WMS booked for this MRS." : "Without an EPC, enter the quantity and lot by hand. Quantities default to what is still to issue. Parts that require IQC need a lot no. that passed IQC."}</p>
               {notBooked.length > 0 && <p className="mb-3 rounded-md bg-warning-soft p-2 text-sm text-warning">Not booked in the WMS yet: {notBooked.map((l) => `${l.materialCode} (${formatQty(l.remainingToIssue)} ${l.uom})`).join(", ")}. It can't be issued now.</p>}
               <ul className="space-y-3">
                 {rowsToIssue.map(({ key, line: l, start, fixed }) => {
@@ -130,10 +168,30 @@ export function IssueMaterialJourney() {
                         </span>
                         {p?.requireIqc && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">Require IQC</span>}
                       </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [key]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
-                        {fixed ? <p className="self-center text-sm">Lot <span className="font-medium">{v.lot}</span></p> : <LotInput lineId={l.id} value={v.lot} onChange={(lot) => setForm((f) => ({ ...f, [key]: { ...v, lot } }))} label={`${l.materialCode} lot`} />}
-                      </div>
+                      {units[key]?.length ? (
+                        <>
+                          <ul className="divide-y divide-line">
+                            {units[key]!.map((u) => (
+                              <li key={u.epcNo} className="flex flex-wrap items-center gap-3 py-1.5 text-sm">
+                                <span className="min-w-0 flex-1">
+                                  <span className="font-medium">{u.epcNo}</span>
+                                  {u.lot && <span className="text-muted"> · lot {u.lot}</span>}
+                                </span>
+                                <Input inputMode="decimal" className="w-28" value={u.qty} onChange={(e) => setRowUnits(key, (list) => list.map((x) => (x.epcNo === u.epcNo ? { ...x, qty: e.target.value } : x)))} aria-label={`Quantity of ${u.epcNo} (${l.uom})`} />
+                                <Button size="sm" variant="ghost" icon={<X className="size-4" />} aria-label={`Remove ${u.epcNo}`} onClick={() => setRowUnits(key, (list) => list.filter((x) => x.epcNo !== u.epcNo))} />
+                              </li>
+                            ))}
+                          </ul>
+                          <p className="mt-1 text-xs text-muted tabular-nums">
+                            {formatQty(covered(key).toFixed(4))} of {formatQty(start.qty)} {l.uom} scanned
+                          </p>
+                        </>
+                      ) : (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [key]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
+                          {fixed ? <p className="self-center text-sm">Lot <span className="font-medium">{v.lot}</span></p> : <LotInput lineId={l.id} value={v.lot} onChange={(lot) => setForm((f) => ({ ...f, [key]: { ...v, lot } }))} label={`${l.materialCode} lot`} />}
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -163,7 +221,7 @@ export function IssueMaterialJourney() {
                 </Button>
               )}
               {mrsId && <Button onClick={() => navigate(`/planning/material-requisition-sheet/${mrsId}`)}>Open the MRS</Button>}
-              <Button onClick={() => (setMrsId(null), setOutcome([]), setForm({}), setStep("mrs"))}>Issue another MRS</Button>
+              <Button onClick={() => (setMrsId(null), setOutcome([]), setForm({}), setUnits({}), setStep("mrs"))}>Issue another MRS</Button>
             </div>
           </Card>
           <NextJourney

@@ -25,7 +25,7 @@ interface Device {
   name: string | null;
   assignedMachine: { id: string; code: string; name: string } | null;
 }
-type Found = { kind: "machine" | "mrs" | "roll" | "iqc" | "oqc"; id: string; code: string } | { kind: "job"; id: string; code: string; machineId: string | null };
+type Found = { kind: "machine" | "mrs" | "epc" | "roll" | "iqc" | "oqc"; id: string; code: string } | { kind: "job"; id: string; code: string; machineId: string | null };
 
 interface Task {
   key: string;
@@ -101,7 +101,7 @@ export function HandheldHome() {
       if (f.kind === "machine") navigate(`/hh/m/${f.id}${job ? `/wo/${encodeURIComponent(job)}` : ""}`);
       else if (f.kind === "roll") navigate(`/hh/rolls?code=${encodeURIComponent(f.code)}`);
       else if (f.kind === "iqc" || f.kind === "oqc") navigate(`/hh/qc/${f.kind}?insp=${f.id}`);
-      else if (f.kind === "mrs") toMaterial(f.code);
+      else if (f.kind === "mrs" || f.kind === "epc") toMaterial(f.code);
       else if (work && f.kind === "job") {
         // Running: its machine. Not started: the machine of this handheld, else the one it is planned on.
         const running = home.data?.work.find((w) => w.woNo === f.code);
@@ -133,7 +133,7 @@ export function HandheldHome() {
       .map((g) => (tasks[g].length > 1 ? { key: g, icon: ICONS[g], label: TITLES[g], to: `/hh/module/${g}` } : { key: g, icon: tasks[g][0]!.icon, label: tasks[g][0]!.label, to: tasks[g][0]!.to })),
   ];
   const nothing = !work && !tasks.production.length && !tasks.material.length && !tasks.quality.length;
-  const what = [...(work ? ["machine", "Job Order"] : tasks.material.length || can("qc.oqc.inspect") ? ["Job Order"] : []), ...(tasks.material.length ? ["MRS"] : []), ...(can("shopfloor.roll.view") ? ["roll"] : []), ...(tasks.quality.length ? ["inspection"] : [])];
+  const what = [...(work ? ["machine", "Job Order"] : tasks.material.length || can("qc.oqc.inspect") ? ["Job Order"] : []), ...(tasks.material.length ? ["MRS", "EPC"] : []), ...(can("shopfloor.roll.view") ? ["roll"] : []), ...(tasks.quality.length ? ["inspection"] : [])];
 
   return (
     <div className="space-y-5">

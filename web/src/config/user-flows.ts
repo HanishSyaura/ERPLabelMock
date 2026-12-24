@@ -241,7 +241,7 @@ const ALL_FLOWS: SystemFlow[] = [
     icon: Truck,
     keywords: ["mrs", "issue", "material", "keluarkan", "bahan", "store", "stor"],
     steps: [
-      { id: "mrs", title: "MRS", permission: "planning.mrs.issue", keyIn: ["MRS (or scan its barcode)"], result: "Open lines with their requested quantity." },
+      { id: "mrs", title: "MRS", permission: "planning.mrs.issue", keyIn: ["MRS (or scan its barcode, or the EPC of a unit)"], result: "Open lines with their requested quantity." },
       { id: "qty", title: "Quantity & lot", keyIn: ["Issued quantity per line (≤ requested)", "Lot / roll no. (passed IQC when required; a held lot never, an unknown lot warns)", "WMS document no. (keyed in)"], result: "Material is out to production." },
       { id: "done", title: "Done", keyIn: [], result: "The MRS is partially / fully issued." },
     ],

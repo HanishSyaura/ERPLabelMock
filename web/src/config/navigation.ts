@@ -8,6 +8,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   PackageOpen,
+  QrCode,
   Route,
   Cog,
   LayoutTemplate,
@@ -68,7 +69,7 @@ export interface NavModule {
 /** First page of Core: open to everybody who may view at least one master. */
 export const CORE_HOME: NavPage = {
   id: "core-home", label: "Dashboard", path: "/master-data", exact: true, permission: "bom.view", phase: 2, built: true,
-  anyPermission: ["bom.view", "planning.master.view", "shopfloor.routine.view", "qc.defect.view", "qc.iqc.view", "planning.mrs.view", "qc.colour.view"],
+  anyPermission: ["bom.view", "planning.master.view", "shopfloor.routine.view", "qc.defect.view", "qc.iqc.view", "planning.mrs.view", "planning.epc.view", "qc.colour.view"],
   summary: "How much master data there is, what is missing and what changed last.",
 };
 
@@ -180,6 +181,7 @@ const ALL_MODULES: NavModule[] = [
       { id: "product-master", label: "Product Master", group: "Product Master", tab: "Products", path: "/master-data/product-master", permission: "bom.view", phase: 2, built: true, summary: "Material Codes tracked in the WMS: raw material (label stock, film, ink, core…) and finished goods. A label's materials are picked from here." },
       { id: "part-group-master", label: "Product Group Master", group: "Product Master", tab: "Groups", path: "/master-data/part-group-master", permission: "bom.view", phase: 2, built: true, summary: "Groups inside a product category, e.g. PP white gloss under Label stock." },
       { id: "part-category-master", label: "Product Category Master", group: "Product Master", tab: "Categories", path: "/master-data/part-category-master", permission: "bom.view", phase: 2, built: true, summary: "Product categories and their kind, which decides the specification fields." },
+      { id: "epc", label: "EPC", path: "/master-data/epc", permission: "planning.epc.view", phase: 3, built: true, summary: "Label ID of every received unit, with a running number per product and a barcode or QR code that is scanned at material issue." },
       { id: "print-tool-master", label: "Print Tooling Master", path: "/master-data/print-tool-master", permission: "planning.master.view", phase: 3, built: true, summary: "Plates, cylinders, screens and anilox rollers, checked against the artwork they were made from." },
       { id: "process", label: "Process", group: "Process & Routine", tab: "Process", path: "/master-data/process", permission: "planning.master.view", phase: 3, built: true, summary: "Process master (printing, lamination, die cutting, slitting...)." },
       { id: "routine-master", label: "Routine Master", group: "Process & Routine", tab: "Routine Master", path: "/master-data/routine-master", permission: "shopfloor.routine.view", phase: 4, built: true, summary: "Standard process routes. Each product's Master Card picks its routine from here." },
@@ -240,6 +242,7 @@ export const AREAS: Area[] = [
   { id: "core", label: "Core", summary: "Products, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
     { id: "home", label: "Dashboard", icon: LayoutDashboard, pages: ["core-home"] },
     { id: "parts", label: "Products & Units", icon: Package, pages: ["product-master", "part-group-master", "part-category-master", "unit-of-measure"] },
+    { id: "epc", label: "EPC", icon: QrCode, pages: ["epc"] },
     { id: "tooling", label: "Print Tooling", icon: Stamp, pages: ["print-tool-master"] },
     { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
     { id: "quality", label: "QC & Reason Codes", icon: ClipboardCheck, pages: ["defect-master", "inspection-template", "reason-code", "colour-standard-master"] },

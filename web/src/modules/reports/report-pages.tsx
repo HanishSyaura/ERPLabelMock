@@ -130,7 +130,7 @@ interface JobTrace {
   labelDescription: string;
   artworkRevision: number;
   masterCardRevision: number | null;
-  materials: { code: string; description: string; lotRef: string | null; uom: string; issued: string; back: string; iqc: { inspNo: string; status: string } | null }[];
+  materials: { code: string; description: string; lotRef: string | null; epcs: string[]; uom: string; issued: string; back: string; iqc: { inspNo: string; status: string } | null }[];
   inks: { batchNo: string; name: string; uom: string; used: string; components: { materialCode: string; lotRef: string | null }[] }[];
   sessions: { id: string; sessionNo: string; process: string; machine: string; operator: string | null; checkInAt: string; checkOutAt: string | null; good: string; reject: string }[];
   rolls: { id: string; rollNo: string; process: string; qty: string; uom: string; location: string | null; status: RollStatus; from: string[] }[];
@@ -154,7 +154,7 @@ export function TraceabilityPage() {
   const t = trace.data;
   return (
     <>
-      <PageHeader title="Traceability" description="From a material lot, ink batch, roll or shipping label to its Job Orders, and back to everything that went into them." crumbs={[{ label: "Reports" }, { label: "Traceability" }]} />
+      <PageHeader title="Traceability" description="From a material lot, EPC, ink batch, roll or shipping label to its Job Orders, and back to everything that went into them." crumbs={[{ label: "Reports" }, { label: "Traceability" }]} />
       <form
         className="mb-4 flex max-w-xl items-end gap-2"
         onSubmit={(e) => {
@@ -162,7 +162,7 @@ export function TraceabilityPage() {
           set({ code: text.trim() });
         }}
       >
-        <Field label="Number or lot" hint="Job Order, order, inspection, ink batch, roll, shipping label, or material lot" className="flex-1">
+        <Field label="Number or lot" hint="Job Order, order, inspection, ink batch, roll, shipping label, EPC or material lot" className="flex-1">
           {(p) => <Input {...p} value={text} onChange={(e) => setText(e.target.value)} autoFocus />}
         </Field>
         <Button type="submit" variant="primary" className="mb-[1.375rem]" loading={trace.isFetching}>
@@ -244,6 +244,7 @@ function JobCard({ job: j }: { job: JobTrace }) {
                   {m.lotRef ? `Lot ${m.lotRef}` : "No lot recorded"}
                   {m.iqc && `, ${m.iqc.inspNo}`}
                 </Small>
+                {m.epcs.length > 0 && <Small>EPC {m.epcs.join(", ")}</Small>}
               </span>
               <span className="text-right whitespace-nowrap tabular-nums">
                 {formatQty(m.issued)} {m.uom}

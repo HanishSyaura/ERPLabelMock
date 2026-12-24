@@ -15,6 +15,7 @@ import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { allowanceText, BOM_QTY_WARNING, groupQty, needParts, type MaterialNeed } from "@/modules/bom/material-need";
 import { TransferLogCard } from "@/modules/sales/parts";
 import { WmsMaterialCard } from "@/modules/wms/parts";
+import { EpcScanField, epcQty, epcText, lineForEpc, type ScannedEpc } from "./epc-scan";
 import { useMachines, usePlanningMutation, type WoRow } from "./api";
 import {
   MOVEMENT_LABEL,
@@ -83,14 +84,17 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
   const machines = useMachines();
   const [form, setForm] = useState({ qty: "", lotRef: "", wmsRef: "", reasonCodeId: "", machineId: "", woProcessId: "", remarks: "" });
   const [clientTxnId] = useState(newTxnId);
+  /** The unit scanned: it decides the line and gives the lot. */
+  const [epc, setEpc] = useState<ScannedEpc | null>(null);
   const { field, handle } = useFormError();
   const line = mrs.data?.lines.find((l) => l.id === lineId) ?? null;
   const open = mrs.data ? !["CLOSED", "CANCELLED"].includes(mrs.data.status) : false;
   const lots = useLineLots(type === "ISSUE" || type === "ADDITIONAL_ISSUE" ? lineId : null);
   const save = usePlanningMutation(() =>
-    api.post<{ txnNo: string; replayed: boolean }>(`/material/lines/${lineId}/${MOVEMENT_PATH[type]}`, {
+    api.post<{ txnNo: string; replayed: boolean; warnings?: string[] }>(`/material/lines/${lineId}/${MOVEMENT_PATH[type]}`, {
       clientTxnId,
       qty: form.qty,
+      epcNo: epc?.epcNo ?? null,
       lotRef: form.lotRef || null,
       wmsRef: form.wmsRef || null,
       reasonCodeId: form.reasonCodeId || null,
@@ -100,9 +104,23 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
     }),
   );
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const pickLine = (id: string) => {
+    setLineId(id);
+    if (epc) dropEpc();
+  };
+  const dropEpc = () => {
+    setEpc(null);
+    setForm((f) => ({ ...f, qty: "", lotRef: "" }));
+  };
+  const takeEpc = (x: ScannedEpc) => {
+    const l = lineForEpc(type, x, mrs.data!.lines);
+    setLineId(l.id);
+    setEpc(x);
+    setForm((f) => ({ ...f, qty: epcQty(type, x, l), lotRef: x.lotRef ?? "" }));
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`), onDone ? onDone(r.txnNo) : onClose()), onError: handle });
+    save.mutate(undefined, { onSuccess: (r) => (toast.success([`${MOVEMENT_LABEL[type]} ${r.txnNo} recorded${r.replayed ? " (already saved earlier)" : ""}.`, ...(r.warnings ?? [])].join(" ")), onDone ? onDone(r.txnNo) : onClose()), onError: handle });
   };
   const limit = line ? (type === "ISSUE" ? line.remainingToIssue : type === "ADDITIONAL_ISSUE" ? null : line.onHand) : null;
 
@@ -126,7 +144,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
         {!mrsId ? (
           <div className="space-y-2">
             <p className="text-sm font-medium">Material Requisition Sheet</p>
-            <Input placeholder="Search MRS no., Job Order, PJO or material code" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
+            <Input placeholder="Search MRS no., Job Order, PJO, material code or EPC" value={q} onChange={(e) => setQ(e.target.value)} data-autofocus />
             <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-1">
               {pick.data?.data
                 .filter((m) => !["CLOSED", "CANCELLED"].includes(m.status))
@@ -154,7 +172,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
               </span>
               <StatusBadge kind="mrs" value={mrs.data.status} />
               {!initialMrs && (
-                <button type="button" className="text-xs text-primary hover:underline" onClick={() => (setMrsId(null), setLineId(null))}>
+                <button type="button" className="text-xs text-primary hover:underline" onClick={() => (setMrsId(null), setLineId(null), epc && dropEpc())}>
                   Change
                 </button>
               )}
@@ -162,6 +180,17 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
             {mrs.data.workOrder.status === "ON_HOLD" && (type === "ISSUE" || type === "ADDITIONAL_ISSUE") && (
               <p className="rounded-md bg-danger-soft p-2 text-sm text-danger">Job Order on hold: {mrs.data.workOrder.holdReason}. Issue is refused until the hold is released.</p>
             )}
+            {epc ? (
+              <div className="flex items-center justify-between gap-3 rounded-md bg-info-soft p-2 text-sm text-info">
+                <span className="min-w-0">{epcText(epc)}</span>
+                <Button size="sm" variant="ghost" onClick={dropEpc}>
+                  Clear
+                </Button>
+              </div>
+            ) : (
+              open && <EpcScanField mrsId={mrs.data.id} onFound={takeEpc} autoFocus hint="Fills in the material, quantity and lot. Or choose the material below." />
+            )}
+            {field("epcNo") && <p className="text-sm text-danger">{field("epcNo")}</p>}
             <div className="space-y-2 sm:hidden" role="radiogroup" aria-label="Material line">
               {mrs.data.lines.map((l) => {
                 const can = allowed(type, l, open);
@@ -173,7 +202,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
                     role="radio"
                     aria-checked={sel}
                     disabled={!can}
-                    onClick={() => setLineId(l.id)}
+                    onClick={() => pickLine(l.id)}
                     className={`w-full rounded-lg border p-3 text-left disabled:opacity-50 ${sel ? "border-primary bg-primary-soft" : "border-line"}`}
                   >
                     <p className="font-medium">{l.materialCode}</p>
@@ -200,9 +229,9 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
                   {mrs.data.lines.map((l) => {
                     const can = allowed(type, l, open);
                     return (
-                      <tr key={l.id} className={can ? "cursor-pointer hover:bg-surface-2" : "opacity-50"} onClick={() => can && setLineId(l.id)}>
+                      <tr key={l.id} className={can ? "cursor-pointer hover:bg-surface-2" : "opacity-50"} onClick={() => can && lineId !== l.id && pickLine(l.id)}>
                         <td className="px-2 py-1.5">
-                          <input type="radio" name="line" checked={lineId === l.id} disabled={!can} onChange={() => setLineId(l.id)} aria-label={l.materialCode} className="accent-primary" />
+                          <input type="radio" name="line" checked={lineId === l.id} disabled={!can} onChange={() => pickLine(l.id)} aria-label={l.materialCode} className="accent-primary" />
                         </td>
                         <td className="px-2 py-1.5">
                           <p className="font-medium">{l.materialCode}</p>
@@ -224,8 +253,8 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
                 <Field label={`Quantity (${line.uom})`} required error={field("qty")} hint={limit !== null ? `Up to ${limit} ${line.uom}` : undefined}>
                   {(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} data-autofocus />}
                 </Field>
-                <Field label="Lot / roll reference" hint={lotNote(form.lotRef, lots.data, type)?.text ?? "Scan or type the lot or roll number"} error={field("lotRef")}>
-                  {(p) => <Input {...p} value={form.lotRef} onChange={set("lotRef")} />}
+                <Field label="Lot / roll reference" hint={epc?.lotRef ? "From the EPC" : (lotNote(form.lotRef, lots.data, type)?.text ?? "Scan or type the lot or roll number")} error={field("lotRef")}>
+                  {(p) => <Input {...p} value={form.lotRef} disabled={!!epc?.lotRef} onChange={set("lotRef")} />}
                 </Field>
                 <Field label="WMS document no." hint="Keyed in from the WMS (pick list, issue or return note)" error={field("wmsRef")}>
                   {(p) => <Input {...p} value={form.wmsRef} onChange={set("wmsRef")} />}
@@ -731,6 +760,7 @@ function MovementTable({ rows: all, showType }: { rows: MovementRow[]; showType?
           <p>
             {t.materialCode} · <b className="tabular-nums">{formatQty(t.qty)} {t.uom}</b>
             {t.lotRef && <span className="text-muted"> · lot {t.lotRef}</span>}
+            {t.epcNo && <span className="text-muted"> · EPC {t.epcNo}</span>}
           </p>
           {(t.reason || t.machine || t.process) && <p className="text-xs text-muted">{[t.reason, t.machine, t.process].filter(Boolean).join(" · ")}</p>}
           <p className="text-xs text-muted">
@@ -766,7 +796,10 @@ function MovementTable({ rows: all, showType }: { rows: MovementRow[]; showType?
               <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
                 {formatQty(t.qty)} {t.uom}
               </td>
-              <td className="px-2 py-2">{t.lotRef ?? "—"}</td>
+              <td className="px-2 py-2">
+                {t.lotRef ?? "—"}
+                {t.epcNo && <p className="text-xs whitespace-nowrap text-muted">EPC {t.epcNo}</p>}
+              </td>
               <td className="px-2 py-2">
                 {t.reason ?? "—"}
                 {(t.machine || t.process) && <p className="text-xs text-muted">{[t.machine, t.process].filter(Boolean).join(" · ")}</p>}
@@ -896,6 +929,7 @@ export function MaterialMovementPage() {
     },
     { key: "qty", header: "Qty", className: "text-right", cell: (t) => <span className="tabular-nums whitespace-nowrap">{formatQty(t.qty)} {t.uom}</span> },
     { key: "lot", header: "Lot / roll", hideOnMobile: true, cell: (t) => t.lotRef ?? "—" },
+    { key: "epc", header: "EPC", hideOnMobile: true, cell: (t) => t.epcNo ?? "—" },
     { key: "wms", header: "WMS doc.", hideOnMobile: true, cell: (t) => t.wmsRef ?? "—" },
     ...(type !== "RETURN"
       ? [

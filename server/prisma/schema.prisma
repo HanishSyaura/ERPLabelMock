@@ -358,6 +358,7 @@ model Material {
   demoStockLots           DemoStockLot[]
   purchaseRequestLines    PurchaseRequestLine[]
   materialTxns            MaterialTransaction[]
+  epcTags                 EpcTag[]
   sonCodes                BomSonCode[]
   colourStandardRevisions ColourStandardRevision[]
   inkComponents           InkBatchComponent[]
@@ -1669,6 +1670,8 @@ model MaterialTransaction {
   lotRef       String?             @map("lot_ref") @db.VarChar(80)
   /// Keyed in from the WMS (no integration): its issue / return document no.
   wmsRef       String?             @map("wms_ref") @db.VarChar(60)
+  /// The unit that moved, when its EPC label was scanned.
+  epcId        String?             @map("epc_id") @db.Char(36)
   reasonCodeId String?             @map("reason_code_id") @db.Char(36)
   machineId    String?             @map("machine_id") @db.Char(36)
   woProcessId  String?             @map("wo_process_id") @db.Char(36)
@@ -1679,11 +1682,57 @@ model MaterialTransaction {
   line         MrsLine             @relation(fields: [mrsLineId], references: [id], onDelete: Restrict)
   material     Material            @relation(fields: [materialId], references: [id], onDelete: Restrict)
   reasonCode   ReasonCode?         @relation(fields: [reasonCodeId], references: [id], onDelete: Restrict)
+  epc          EpcTag?             @relation(fields: [epcId], references: [id], onDelete: Restrict)
 
   @@index([mrsId])
   @@index([workOrderId])
   @@index([type, createdAt])
+  @@index([epcId])
   @@map("material_transactions")
+}
+
+enum EpcStatus {
+  /// Something of the unit is still to issue.
+  AVAILABLE
+  ISSUED
+  VOID
+}
+
+/// EPC: the label ID of one physical unit (roll, tin, box) of a Material Code, given when the WMS receives it.
+/// Follows single units only; stock per location stays in the WMS.
+model EpcTag {
+  id            String    @id @default(uuid()) @db.Char(36)
+  /// "<Material Code>-<serial no.>": what the barcode / QR code holds. Never changed or reused.
+  epcNo         String    @unique @map("epc_no") @db.VarChar(60)
+  materialId    String    @map("material_id") @db.Char(36)
+  /// Running number per material.
+  serialNo      Int       @map("serial_no")
+  /// Quantity on the unit when it was received.
+  qty           Decimal   @db.Decimal(18, 4)
+  /// Not issued to a Job Order: issues take from it, returns give back.
+  remainingQty  Decimal   @map("remaining_qty") @db.Decimal(18, 4)
+  uom           String    @db.VarChar(10)
+  lotRef        String?   @map("lot_ref") @db.VarChar(60)
+  supplierName  String?   @map("supplier_name") @db.VarChar(120)
+  /// Keyed in from the WMS (no integration): its receipt no.
+  wmsReceiptRef String?   @map("wms_receipt_ref") @db.VarChar(60)
+  remarks       String?   @db.VarChar(500)
+  status        EpcStatus @default(AVAILABLE)
+  voidReason    String?   @map("void_reason") @db.VarChar(500)
+  voidedAt      DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById    String?   @map("voided_by") @db.Char(36)
+  createdAt     DateTime  @map("created_at") @db.DateTime(3)
+  createdById   String    @map("created_by") @db.Char(36)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  material      Material  @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  transactions MaterialTransaction[]
+
+  @@unique([materialId, serialNo])
+  @@index([status, createdAt])
+  @@index([lotRef])
+  @@index([wmsReceiptRef])
+  @@map("epc_tags")
 }
 
 // ---------------------------------------------------------------------------
@@ -1966,6 +2015,7 @@ enum LabelType {
   MACHINE
   JOB_ORDER
   ROLL
+  EPC
 }
 
 /// Shipping label template: size, the fields printed and the barcode.
