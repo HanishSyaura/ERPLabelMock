@@ -35,7 +35,9 @@ export async function loadBreakdown(deps: StoryDeps) {
   for (const b of await db.machineBreakdown.findMany({ where: { machineId: { in: [down, spare] }, status: { not: "RESOLVED" } } })) await post(`/shopfloor/breakdowns/${b.id}/release`, { resolutionNote: "Demo started again", safetyConfirmed: true });
   for (const m of await db.machine.findMany({ where: { id: { in: [down, spare] }, status: { in: ["MAINTENANCE", "OFFLINE"] } } })) await put(`/shopfloor/machines/${m.id}/status`, { status: "AVAILABLE", note: "Demo started again", safetyConfirmed: true });
   const checkIn = (machineId: string, workOrderId: string) => post<{ sessionId: string }>("/shopfloor/check-in", { machineId, workOrderId, clientTxnId: txn() });
-  for (const step of await db.workOrderProcess.findMany({ where: { processId: proc.id, status: { not: "COMPLETED" }, workOrder: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, pjo: { customerRef: { startsWith: PREFIX } } } }, include: { sessions: { where: { status: "RUNNING" } }, changes: { where: { status: "PENDING" } } } })) {
+  const steps = await db.workOrderProcess.findMany({ where: { processId: proc.id, status: { not: "COMPLETED" }, workOrder: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, pjo: { customerRef: { startsWith: PREFIX } } } }, include: { sessions: { where: { status: "RUNNING" } }, changes: { where: { status: "PENDING" } } } });
+  // What still runs first, so its press is free for the rest.
+  for (const step of steps.sort((x, y) => y.sessions.length - x.sessions.length)) {
     for (const c of step.changes) await post(`/shopfloor/machine-changes/${c.id}/decision`, { approve: false, note: "Demo started again" });
     // Not started: pin it to a press first, the plan may have it on another one.
     if (!step.sessions[0] && !step.assignedMachineId) await post("/shopfloor/machine-changes", { woProcessId: step.id, toMachineId: down, reason: "Demo started again", clientTxnId: txn() });
@@ -69,7 +71,7 @@ export async function loadBreakdown(deps: StoryDeps) {
     at(22);
     await put(`/shopfloor/machines/${spare}/status`, { status: "AVAILABLE", note: "Cleaning done", safetyConfirmed: true });
     at(20);
-    await post(`/shopfloor/machines/${down}/breakdowns`, { reason: "MECHANICAL", remarks: "Web break, feed roller bearing is noisy", totalGood: 4000, totalReject: 50, clientTxnId: txn() });
+    await post(`/shopfloor/machines/${down}/breakdowns`, { reason: "MECHANICAL", remarks: "Web break, feed roller bearing is noisy", totalGood: 4000, waste: [{ type: "SETUP", qty: 50, unit: "PCS" }], clientTxnId: txn() });
     console.log(`Breakdown demo: ${a.woNo} stopped on DP-02 at 4,000 of 10,000; ${b.woNo} was planned behind it; DP-03 is free.`);
   } finally {
     setClock(null);

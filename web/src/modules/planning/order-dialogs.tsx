@@ -9,6 +9,7 @@ import { formatQty } from "@/lib/utils";
 import { useToast } from "@/stores/toast";
 import { useUoms, type BomRow } from "@/modules/bom/api";
 import { ArtworkThumb } from "@/modules/bom/artwork";
+import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { PRIORITIES, usePlanningMutation, useProcesses, useRoutines, type PjoDetail, type WoProcess, type WoView } from "./api";
 import { ReasonCodeSelect } from "./reason-select";
 import { useShopfloorReference } from "@/modules/shopfloor/waste";
@@ -236,6 +237,21 @@ export function JobOrderDialog({ pjo, wo, onClose }: { pjo?: PjoDetail; wo?: WoV
         </fieldset>
       </form>
     </Dialog>
+  );
+}
+
+/** A supervisor lets a Job Order start before its planned day. */
+export function EarlyStartDialog({ wo, onClose }: { wo: Pick<WoView, "id" | "woNo">; onClose: () => void }) {
+  return (
+    <NoteConfirmDialog
+      title={`Let ${wo.woNo} start early?`}
+      message="Operators can check in now instead of waiting for the planned day. Its material must still be ready."
+      confirmLabel="Allow early start"
+      noteRequired
+      run={(reason) => api.post(`/planning/work-orders/${wo.id}/early-start`, { reason })}
+      success={`${wo.woNo} may start now.`}
+      onClose={onClose}
+    />
   );
 }
 

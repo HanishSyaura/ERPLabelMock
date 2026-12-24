@@ -1,7 +1,7 @@
 import type { DbOrTx } from "../../lib/prisma";
 import type { RequestContext } from "../../middleware/context";
 
-export type AuditModule = "system" | "auth" | "bom" | "masterdata" | "planning" | "shopfloor" | "qc" | "sample";
+export type AuditModule = "system" | "auth" | "bom" | "masterdata" | "planning" | "shopfloor" | "qc" | "sample" | "sales" | "wms";
 
 export interface AuditEntry {
   module: AuditModule;

@@ -51,7 +51,7 @@ const release = (id: string) => admin.post(`/products/${productId}/cards/${id}/r
 const product = async () => (await admin.get(`/products/${productId}`).expect(200)).body.data;
 const job = async (processIds = [print, slit]) => {
   if (!(await product()).released) await release(await draft()).expect(200);
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
   await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
   wo = (await admin.post("/planning/work-orders", { pjoId: pjo, quantity: 1000, processIds }).expect(201)).body.data.id;
   await admin.post(`/planning/work-orders/${wo}/release`).expect(200);
@@ -390,7 +390,7 @@ describe("ink formula", () => {
 describe("end-user review 2026-12-17: references, reconciliation, parameters, QC hold", () => {
   it("keeps Sales, Purchase and WMS numbers as keyed-in text", async () => {
     await job();
-    const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 500, uom: "PCS", salesOrderRef: "SO-1001", customerPoRef: "PO-77" }).expect(201)).body.data.id;
+    const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 500, uom: "PCS", salesOrderRef: "SO-1001", customerPoRef: "PO-77" }).expect(201)).body.data.id;
     expect((await admin.get(`/planning/production-job-orders/${pjo}`).expect(200)).body.data).toMatchObject({ salesOrderRef: "SO-1001", customerPoRef: "PO-77", wmsReceiptRef: null });
     expect((await admin.get("/planning/production-job-orders?q=PO-77").expect(200)).body.data.map((p: { id: string }) => p.id)).toEqual([pjo]);
     const lot = (await admin.post("/qc/iqc", { materialId: ink, lotRef: "L-1", qty: 10, uom: "KG", purchaseOrderRef: "PUR-9" }).expect(201)).body.data.id;

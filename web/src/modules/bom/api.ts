@@ -57,6 +57,8 @@ export interface ArtworkDetails {
   colourCount: number | null;
   labelHeightMm: number | null;
   labelWidthMm: number | null;
+  /** Round label: height and width are both its diameter. */
+  labelRound: boolean;
 }
 
 export interface BomDetail {

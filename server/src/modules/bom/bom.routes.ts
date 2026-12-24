@@ -41,6 +41,7 @@ const details = {
   colourCount: z.number().int("Enter a whole number").min(0, "Enter 0 to 20").max(20, "Enter 0 to 20").nullable().optional(),
   labelHeightMm: sizeMm,
   labelWidthMm: sizeMm,
+  labelRound: z.boolean().optional(),
 };
 
 const createSchema = z.object({ ...details, fileId: z.uuid({ message: "Upload the artwork file first" }), labelDescription: description, customerCode: z.string({ message: "Choose the customer" }).trim().min(1, "Choose the customer").max(20), changeNote: note });

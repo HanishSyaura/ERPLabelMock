@@ -31,7 +31,7 @@ describe("guided journeys", () => {
     await a.post(`/products/${pid}/cards/${card.id}/release`).expect(200);
 
     // New PJO journey
-    const pjo = (await a.post("/planning/production-job-orders", { bomId: bom.id, orderQty: 6000, uom: "PCS", customerRef: "PO-1" }).expect(201)).body.data;
+    const pjo = (await a.post("/planning/production-job-orders", { splitJobs: true, bomId: bom.id, orderQty: 6000, uom: "PCS", customerRef: "PO-1" }).expect(201)).body.data;
     await a.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
     const qpa = new Map((await a.get(`/products/${pid}`).expect(200)).body.data.released.qpa.map((l: { sonCode: string; qpa: number }) => [l.sonCode, l.qpa]));
     for (const qty of [4000, 2000]) {

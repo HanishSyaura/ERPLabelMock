@@ -51,7 +51,7 @@ beforeEach(async () => {
       await admin.patch(`/products/${p}/cards/${c}`, { spec: { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", endUser: "Retail", across: 3, coreMm: 76, labelsPerRoll: 2000, winding: "3", dieCutId: die } }).expect(200);
       await admin.post(`/products/${p}/cards/${c}/release`).expect(200);
     }
-    const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 10_000, uom: "PCS" }).expect(201)).body.data.id;
+    const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 10_000, uom: "PCS" }).expect(201)).body.data.id;
     await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
     const wo = (await admin.post("/planning/work-orders", { pjoId: pjo, quantity: 10_000, processIds: [print, slit] }).expect(201)).body.data.id as string;
     await admin.post(`/planning/work-orders/${wo}/release`).expect(200);

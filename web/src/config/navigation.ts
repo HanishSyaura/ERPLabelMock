@@ -137,6 +137,27 @@ const ALL_MODULES: NavModule[] = [
       { id: "sample-request", label: "Sample Request", path: "/sample/sample-request", permission: "sample.view", phase: 7, built: true, summary: "Samples asked for by customers or inside: accepted, made as a sample Job Order from a frozen Master Card revision, approved inside, sent, answered by the customer; the approved one is the golden sample." },
     ],
   },
+  // Demo windows in place of the real Sales module (user request 2026-12-23).
+  {
+    id: "sales",
+    label: "Sales (demo)",
+    icon: TrendingUp,
+    pages: [
+      { id: "quotation", label: "Quotation", path: "/sales/quotation", permission: "sales.quotation.view", phase: 7, built: true, summary: "Demo: price list by MOQ for a customer's Part Codes, transferred to draft Master Cards." },
+      { id: "sales-order", label: "Sales order", path: "/sales/order", permission: "sales.order.view", phase: 7, built: true, summary: "Demo: customer orders from released Master Cards, sent to production as Production Job Orders." },
+    ],
+  },
+  // Demo windows in place of the real WMS and Purchase modules (user request 2026-12-23).
+  {
+    id: "wms",
+    label: "WMS (demo)",
+    icon: Warehouse,
+    pages: [
+      { id: "material-request", label: "Material request", path: "/wms/material-request", permission: "wms.view", phase: 7, built: true, summary: "Demo: material the MES asks for at the release of an order; stock is checked and booked, and what is short goes on a purchase request." },
+      { id: "wms-stock", label: "Stock", path: "/wms/stock", permission: "wms.view", phase: 7, built: true, summary: "Demo: material per lot, what is booked and what is free." },
+      { id: "purchase-request", label: "Purchase request", path: "/wms/purchase-request", permission: "wms.view", phase: 7, built: true, summary: "Demo: material that was short, received into stock when the supplier delivers." },
+    ],
+  },
   {
     id: "reports",
     label: "Reports",
@@ -223,9 +244,9 @@ export const AREAS: Area[] = [
     { id: "warehouses", label: "Warehouses", icon: Warehouse, pages: ["warehouse-master"] },
   ] },
   { id: "purchase", label: "Purchase", summary: "", icon: ShoppingCart, modules: [], comingSoon: true },
-  { id: "sales", label: "Sales", summary: "", icon: TrendingUp, modules: [], comingSoon: true },
+  { id: "sales", label: "Sales", summary: "Demo: quotation and sales order, sent to production.", icon: TrendingUp, modules: ["sales"] },
   { id: "mes", label: "MES", summary: "Master Card, planning, material, shopfloor and QC.", icon: Factory, modules: ["bom", "planning", "material", "shopfloor", "qc", "sample", "reports"] },
-  { id: "wms", label: "WMS", summary: "", icon: Warehouse, modules: [], comingSoon: true },
+  { id: "wms", label: "WMS", summary: "Demo: material requests, stock and purchase requests.", icon: Warehouse, modules: ["wms"] },
   { id: "configuration", label: "Configuration", summary: "Users, roles, templates and audit trail.", icon: Settings, modules: ["system"], sections: [
     { id: "users", label: "Users & Roles", icon: Users, pages: ["users", "roles"] },
     { id: "templates", label: "Templates", icon: LayoutTemplate, pages: ["document-templates", "label-templates"] },

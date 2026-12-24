@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { formatDateTime, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { fileUrl, rev, useArtworkRevisions, useBom, useBomHistory, useComponentRevisions, type BomDetail, type ComponentLine, type ComponentRevision, type LineChange } from "./api";
-import { detailText } from "./artwork-details";
+import { detailText, measurementText } from "./artwork-details";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { FactRows } from "./card-fields";
 import { AddSonCodesDialog, EditArtworkDialog, EditSonCodeDialog, NoteConfirmDialog } from "./bom-dialogs";
@@ -123,7 +123,7 @@ function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
                   { label: "Label Description", value: bom.labelDescription },
                   { label: "Material", value: bom.artwork.materials.length ? bom.artwork.materials.map((m, i) => <span key={i} className="block">{m}</span>) : null },
                   { label: "Color (quantity)", value: bom.artwork.colourCount },
-                  { label: "Measurement (H × W)", value: bom.artwork.labelHeightMm !== null ? `${bom.artwork.labelHeightMm} × ${bom.artwork.labelWidthMm} mm` : null },
+                  { label: bom.artwork.labelRound ? "Measurement" : "Measurement (H × W)", value: bom.artwork.labelHeightMm !== null ? measurementText(bom.artwork.labelHeightMm, bom.artwork.labelWidthMm, bom.artwork.labelRound) : null },
                   { label: "Created", value: `${formatDateTime(bom.createdAt)} · ${bom.createdBy ?? "—"}` },
                   { label: "Last Updated", value: `${formatDateTime(bom.updatedAt)} · ${bom.updatedBy ?? "—"}` },
                 ]}

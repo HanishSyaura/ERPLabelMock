@@ -1,3 +1,4 @@
+import { autoSchedule } from "../planning/auto-schedule.service";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
@@ -11,6 +12,7 @@ import { hasPermission, requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
+import { SHOPFLOOR_TX } from "../shopfloor/session.service";
 import * as svc from "./inspection.service";
 import { LABEL_FIELDS, type ShippingField } from "./label-fields";
 import { checkUoms } from "../masterdata/references.routes";
@@ -206,7 +208,9 @@ export function qcRoutes(deps: Deps) {
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.inspect`)) throw errors.forbidden();
-    res.json(ok(await db.$transaction((tx) => svc.checkOut(tx, actor(req), id, input, deps.now()))));
+    const out = await db.$transaction((tx) => svc.checkOut(tx, actor(req), id, input, deps.now()), SHOPFLOOR_TX);
+    if (found.type === "IQC") await autoSchedule(deps, req);
+    res.json(ok(out));
   });
 
   r.post("/inspections/:id/disposition", requireAnyPermission("qc.iqc.disposition", "qc.oqc.disposition"), async (req, res) => {
@@ -215,7 +219,9 @@ export function qcRoutes(deps: Deps) {
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.disposition`)) throw errors.forbidden();
-    res.json(ok(await db.$transaction((tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now(), input.deviationId ?? null))));
+    const out = await db.$transaction((tx) => svc.dispose(tx, actor(req), id, input.disposition, input.note, deps.now(), input.deviationId ?? null), SHOPFLOOR_TX);
+    if (found.type === "IQC") await autoSchedule(deps, req);
+    res.json(ok(out));
   });
 
   r.post("/inspections/:id/reinspect", requirePermission("qc.oqc.inspect"), async (req, res) => {

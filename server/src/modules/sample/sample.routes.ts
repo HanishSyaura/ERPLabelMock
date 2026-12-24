@@ -1,3 +1,4 @@
+import { autoSchedule } from "../planning/auto-schedule.service";
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
@@ -220,6 +221,7 @@ export function sampleRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const { reason } = body(req, z.object({ reason: z.string().trim().min(1, "Give the reason").max(1000) }));
     await db.$transaction((tx) => svc.cancelRequest(tx, actor(req), id, reason, deps.now()));
+    await autoSchedule(deps, req);
     res.json(ok({ id, status: "CANCELLED" }));
   });
 
@@ -227,6 +229,7 @@ export function sampleRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const input = body(req, z.object({ cardId: z.uuid({ message: "Choose the Master Card revision" }), quantity: qty, plannedDate: z.coerce.date().optional().nullable().transform((v) => v ?? null), note: text(1000), plannedVariants: z.coerce.number().int("Whole number").min(0).max(20).optional().nullable().transform((v) => v || null) }));
     const out = await db.$transaction((tx) => svc.startRound(tx, actor(req), id, input, deps.now()));
+    await autoSchedule(deps, req);
     res.status(201).json(ok({ id: out.round.id, roundNo: out.round.roundNo, pjoNo: out.pjo.pjoNo, woNo: out.wo.woNo, workOrderId: out.wo.id }));
   });
 
@@ -306,6 +309,7 @@ export function sampleRoutes(deps: Deps) {
     const { roundId: id } = params(req, roundId);
     const { reason } = body(req, z.object({ reason: z.string().trim().min(1, "Give the reason").max(500) }));
     await db.$transaction((tx) => svc.cancelRound(tx, actor(req), id, reason, deps.now()));
+    await autoSchedule(deps, req);
     res.json(ok({ id, status: "CANCELLED" }));
   });
   return r;

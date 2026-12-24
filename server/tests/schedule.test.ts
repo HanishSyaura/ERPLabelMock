@@ -274,7 +274,7 @@ beforeEach(async () => {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const up = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
   const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 100000, uom: "PCS", requiredDate: "2026-11-30" }).expect(201)).body.data.id;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 100000, uom: "PCS", requiredDate: "2026-11-30" }).expect(201)).body.data.id;
   await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
   w = { admin, planner: await t.login("planner"), sup: await t.login("sup"), op: await t.login("op"), print, slit, flexo, fx1, sl1, pjo };
 });
@@ -515,7 +515,7 @@ describe("delivery check", () => {
     const day = t.clock.now();
     const due = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
     const bomId = (await t.db.productionJobOrder.findUniqueOrThrow({ where: { id: w.pjo } })).bomId;
-    const pjo = (await w.admin.post("/planning/production-job-orders", { bomId, orderQty: 500000, uom: "PCS", requiredDate: due }).expect(201)).body.data.id;
+    const pjo = (await w.admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 500000, uom: "PCS", requiredDate: due }).expect(201)).body.data.id;
     await w.admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
     const small = await newWo(pjo, 1000, [w.print]);
     const front = await newWo(w.pjo, 100000, [w.print]);

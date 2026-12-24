@@ -61,20 +61,26 @@ export interface ArtworkDetails {
   colourCount: number | null;
   labelHeightMm: number | null;
   labelWidthMm: number | null;
+  /** Round label: height and width are both its diameter. */
+  labelRound: boolean;
 }
-type DetailRow = Pick<BomArtworkRevision, "materialSpec" | "colourCount" | "labelHeightMm" | "labelWidthMm">;
+type DetailRow = Pick<BomArtworkRevision, "materialSpec" | "colourCount" | "labelHeightMm" | "labelWidthMm" | "labelRound">;
 
 export const artworkDetails = (r: DetailRow): ArtworkDetails => ({
   materials: r.materialSpec?.split("\n") ?? [],
   colourCount: r.colourCount,
   labelHeightMm: r.labelHeightMm === null ? null : Number(r.labelHeightMm),
   labelWidthMm: r.labelWidthMm === null ? null : Number(r.labelWidthMm),
+  labelRound: r.labelRound,
 });
+/** "47 mm diameter" or "50 mm x 30 mm" (H x W); null when not known. */
+export const measurementText = (d: Pick<ArtworkDetails, "labelHeightMm" | "labelWidthMm" | "labelRound">) =>
+  d.labelHeightMm === null || d.labelWidthMm === null ? null : d.labelRound ? `${d.labelHeightMm} mm diameter` : `${d.labelHeightMm} mm x ${d.labelWidthMm} mm`;
 
 /** The columns of an artwork revision row. */
 const detailColumns = ({ materials, ...rest }: ArtworkDetails) => ({ ...rest, materialSpec: materials.join("\n") || null });
 
-const NO_DETAILS: ArtworkDetails = { materials: [], colourCount: null, labelHeightMm: null, labelWidthMm: null };
+const NO_DETAILS: ArtworkDetails = { materials: [], colourCount: null, labelHeightMm: null, labelWidthMm: null, labelRound: false };
 const DETAIL_KEYS = Object.keys(NO_DETAILS) as (keyof ArtworkDetails)[];
 
 /** The current details with what was sent (a field not sent stays, null clears it). A measurement needs both sides. */
@@ -84,6 +90,7 @@ function mergeDetails(current: ArtworkDetails, input: Partial<ArtworkDetails>): 
     const missing = next.labelHeightMm === null ? "labelHeightMm" : "labelWidthMm";
     throw errors.validation([{ path: missing, message: `Enter the ${missing === "labelHeightMm" ? "height" : "width"} too` }]);
   }
+  if (next.labelRound && next.labelHeightMm !== next.labelWidthMm) throw errors.validation([{ path: "labelHeightMm", message: "A round label has one diameter: height and width are the same" }]);
   return next;
 }
 const changedDetails = (a: ArtworkDetails, b: ArtworkDetails) => DETAIL_KEYS.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));

@@ -13,11 +13,15 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { allowanceText, BOM_QTY_WARNING, groupQty, needParts, type MaterialNeed } from "@/modules/bom/material-need";
+import { TransferLogCard } from "@/modules/sales/parts";
+import { WmsMaterialCard } from "@/modules/wms/parts";
 import { useMachines, usePlanningMutation, type WoRow } from "./api";
 import {
   MOVEMENT_LABEL,
   MOVEMENT_PATH,
   MOVEMENT_PERMISSION,
+  lotNote,
+  useLineLots,
   useMovements,
   useMrs,
   useMrsList,
@@ -82,6 +86,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
   const { field, handle } = useFormError();
   const line = mrs.data?.lines.find((l) => l.id === lineId) ?? null;
   const open = mrs.data ? !["CLOSED", "CANCELLED"].includes(mrs.data.status) : false;
+  const lots = useLineLots(type === "ISSUE" || type === "ADDITIONAL_ISSUE" ? lineId : null);
   const save = usePlanningMutation(() =>
     api.post<{ txnNo: string; replayed: boolean }>(`/material/lines/${lineId}/${MOVEMENT_PATH[type]}`, {
       clientTxnId,
@@ -219,7 +224,7 @@ export function MovementDialog({ type, mrsId: initialMrs, lineId: initialLine, o
                 <Field label={`Quantity (${line.uom})`} required error={field("qty")} hint={limit !== null ? `Up to ${limit} ${line.uom}` : undefined}>
                   {(p) => <Input {...p} inputMode="decimal" value={form.qty} onChange={set("qty")} data-autofocus />}
                 </Field>
-                <Field label="Lot / roll reference" hint="Scan or type the lot or roll number" error={field("lotRef")}>
+                <Field label="Lot / roll reference" hint={lotNote(form.lotRef, lots.data, type)?.text ?? "Scan or type the lot or roll number"} error={field("lotRef")}>
                   {(p) => <Input {...p} value={form.lotRef} onChange={set("lotRef")} />}
                 </Field>
                 <Field label="WMS document no." hint="Keyed in from the WMS (pick list, issue or return note)" error={field("wmsRef")}>
@@ -475,6 +480,7 @@ export function MrsListPage() {
         </div>
       ),
     },
+    { key: "wms", header: "Material", cell: (m) => (m.wmsStatus && m.wmsStatus !== "RELEASED" ? <StatusBadge kind="wms" value={m.wmsStatus} /> : "—") },
     { key: "lines", header: "Materials issued", className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesFullyIssued} of {m.lineCount}</span> },
     { key: "out", header: "Still on the line", hideOnMobile: true, className: "text-right", cell: (m) => <span className="tabular-nums">{m.linesWithOnHand}</span> },
     { key: "created", header: "Created", hideOnMobile: true, cell: (m) => formatDateTime(m.createdAt) },
@@ -484,7 +490,7 @@ export function MrsListPage() {
     <>
       <PageHeader
         title="Material Requisition Sheet"
-        description="Material each Job Order needs, and how much the store has issued."
+        description="Material each order needs. It is made and sent to the WMS when the order is released."
         crumbs={[{ label: "Material" }, { label: "Material Requisition Sheet" }]}
         actions={can("planning.mrs.issue") && <Link to="/planning/material-requisition-sheet/issue"><Button variant="primary">Issue material</Button></Link>}
       />
@@ -538,6 +544,8 @@ export function MrsDetailPage() {
   const mrs = useMrs(id);
   const [move, setMove] = useState<{ type: MovementType; lineId: string } | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const toast = useToast();
+  const send = usePlanningMutation(() => api.post(`/material/requisitions/${id}/send-to-wms`));
   if (mrs.isPending) return <LoadingState />;
   if (mrs.error) return <ErrorState error={mrs.error} onRetry={() => void mrs.refetch()} />;
   const m = mrs.data;
@@ -559,6 +567,7 @@ export function MrsDetailPage() {
                   <Button variant="primary">Issue material</Button>
                 </Link>
               )}
+              {!m.wmsStatus && m.lines.some((l) => Number(l.remainingToIssue) > 0) && <Button loading={send.isPending} onClick={() => send.mutate(undefined, { onSuccess: () => toast.success(`${m.mrsNo} sent to the WMS.`), onError: (e) => toast.error(e.message) })}>Send to WMS</Button>}
               {m.transactions.length === 0 && <Button onClick={() => setCancelling(true)}>Cancel MRS</Button>}
             </>
           ) : null}
@@ -567,6 +576,7 @@ export function MrsDetailPage() {
       />
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
         <StatusBadge kind="mrs" value={m.status} />
+        {m.wmsStatus && open && <StatusBadge kind="wms" value={m.wmsStatus} />}
         <Link to={`/planning/job-order/${m.workOrder.id}`} className="text-primary hover:underline">
           {m.workOrder.woNo}
         </Link>
@@ -687,6 +697,8 @@ export function MrsDetailPage() {
           <MovementTable rows={m.transactions} showType />
         )}
       </Card>
+      {m.wms && open && <WmsMaterialCard view={m.wms} className="mt-4" />}
+      {m.wms && <TransferLogCard log={m.wms.log} selfId={m.id} />}
       {move && <MovementDialog type={move.type} mrsId={m.id} lineId={move.lineId} onClose={() => setMove(null)} />}
       {cancelling && (
         <NoteConfirmDialog

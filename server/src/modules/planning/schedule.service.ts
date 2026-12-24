@@ -1,4 +1,4 @@
-import type { Prisma } from "../../generated/prisma/client";
+import type { Prisma, ScheduleRun } from "../../generated/prisma/client";
 import { addDays, dateColumnKey, dayKey, dayRange } from "../../lib/day";
 import { errors } from "../../lib/errors";
 import { nextNumber } from "../../lib/numbering";
@@ -15,14 +15,15 @@ import { loadCalendar } from "./capacity.routes";
 import { hmMinutes, workedSpans, workingSpans, workWindows } from "./calendar.rules";
 import { buildSchedule, compareJobs, machinesFor, type InterruptInput, type JobInput, type KeptOp, type MachineInput, type Priority, type ScheduleResult, type StepInput } from "./schedule.rules";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
+import { waitingForMaterial } from "./start-gate";
 
 /**
  * Production schedule: every calculation is stored as a run (DRAFT preview),
  * the planner applies one (it supersedes the previous APPLIED run) or
  * discards it. Urgent insert = a run that puts one Job Order at the front of
- * the queue; applying it also raises that Job Order to URGENT. When the
- * machine is busy the planner can wait for the running job (default), pause it
- * and continue it right after, or move the rest of it to another machine.
+ * the queue; applying it also raises that Job Order to URGENT. It starts after
+ * the job running now: a running job is never stopped (user request 2026-12-23).
+ * Material that arrives applies a run by itself (auto-schedule.service.ts).
  */
 const NO_WORKING_TIME = "There is no working time in the horizon. Set up the shifts (Master Data › Shift Calendar) first.";
 
@@ -94,8 +95,19 @@ export async function boardDowntime(db: Db, now: Date, range: { from: Date; to: 
   ];
 }
 
-/** Everything the scheduler needs, read in one go. */
-export async function loadScheduleInput(db: Db, now: Date, opts: RunOptions, urgentWorkOrderId: string | null) {
+/** What the scheduler reads of a Job Order. */
+const SCHEDULE_WO = {
+  processes: { include: { process: { select: { name: true, usesDie: true } } } },
+  sessions: { where: { status: "RUNNING" }, select: { woProcessId: true, machineId: true } },
+  pjo: { select: { requiredDate: true, masterCardRevision: { select: { spec: true, routine: { select: { steps: true } } } } } },
+} satisfies Prisma.WorkOrderInclude;
+type ScheduleWoRow = Prisma.WorkOrderGetPayload<{ include: typeof SCHEDULE_WO }>;
+type ScheduleProcess = Pick<ScheduleWoRow["processes"][number], "id" | "seq" | "processId" | "status" | "goodQty" | "rejectQty" | "extraAllowedQty" | "allowSplit" | "allowPartialTransfer" | "assignedMachineId" | "process">;
+/** A Job Order for the scheduler; an estimate passes orders that are not released yet as these. */
+export type ScheduleWo = Pick<ScheduleWoRow, "id" | "woNo" | "priority" | "releasedAt" | "uom" | "quantity" | "sessions" | "pjo"> & { processes: ScheduleProcess[] };
+
+/** Everything the scheduler needs, read in one go. `extra` = orders to plan as if they were released. */
+export async function loadScheduleInput(db: Db, now: Date, opts: RunOptions, urgentWorkOrderId: string | null, extra: ScheduleWo[] = []) {
   const fromKey = dayKey(now);
   const toKey = addDays(fromKey, opts.horizonDays);
   const cal = await loadCalendar(db, fromKey, toKey);
@@ -128,19 +140,16 @@ export async function loadScheduleInput(db: Db, now: Date, opts: RunOptions, urg
     };
   });
 
-  const wos = await db.workOrder.findMany({
-    where: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, pjo: { status: "RELEASED" } },
-    include: {
-      processes: { include: { process: { select: { name: true, usesDie: true } } } },
-      sessions: { where: { status: "RUNNING" }, select: { woProcessId: true, machineId: true } },
-      pjo: { select: { requiredDate: true, masterCardRevision: { select: { spec: true, routine: { select: { steps: true } } } } } },
-    },
-  });
+  const wos: ScheduleWo[] = [
+    ...(await db.workOrder.findMany({ where: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, pjo: { status: "RELEASED" } }, include: SCHEDULE_WO })),
+    ...extra,
+  ];
   const dieIds = [...new Set(wos.map((w) => (w.pjo.masterCardRevision?.spec as CardSpec | null)?.dieCutId).filter((x): x is string => !!x))];
   const dies = new Map((dieIds.length ? await db.dieCut.findMany({ where: { id: { in: dieIds } } }) : []).map((d) => [d.id, d]));
 
   const categoryCode = new Map((await db.machineCategory.findMany({ select: { id: true, code: true } })).map((c) => [c.id, c.code]));
 
+  const waiting = await waitingForMaterial(db, wos.map((w) => w.id));
   const jobs: JobInput[] = wos.map((w) => {
     const spec = (w.pjo.masterCardRevision?.spec as CardSpec | null) ?? null;
     const die = spec?.dieCutId ? dies.get(spec.dieCutId) : undefined;
@@ -161,6 +170,7 @@ export async function loadScheduleInput(db: Db, now: Date, opts: RunOptions, urg
       releasedAt: w.releasedAt,
       uom: w.uom,
       webMmPerUnit: web,
+      waitingFor: waiting.get(w.id)?.text ?? null,
       steps: w.processes.map((p) => ({
         woProcessId: p.id,
         seq: p.seq,
@@ -239,53 +249,7 @@ function expectedOn({ input, forecast }: LiveForecast, now: Date, woProcessId: s
   return parts.length ? { machineId: op.machineId, start: parts[0]!.start, end: op.end, parts } : null;
 }
 
-// ----- Cut queue on a busy machine -------------------------------------------------
-
-/** How the planner makes room on a busy machine. Nothing chosen = wait. */
-export type CutChoice = { action: "PAUSE"; machineId: string } | { action: "MOVE"; machineId: string; resumeMachineId: string };
-
-/** Stored with the draft; becomes a queue interruption when applied. */
-interface PlannedInterrupt {
-  action: "PAUSE" | "MOVE";
-  machineId: string;
-  resumeMachineId: string;
-  sessionId: string;
-  woProcessId: string;
-  urgentWoProcessId: string;
-}
-const plannedInterrupt = (summary: unknown) => (summary as { interrupt?: PlannedInterrupt }).interrupt;
-
-/** First step of a job not completed yet. */
-const nextStep = (job: JobInput) => [...job.steps].sort((a, b) => a.seq - b.seq).find((s) => !s.completed);
-
-/** Running steps the urgent Job Order's next step could take over from, and where each could continue. */
-async function possibleInterrupts(db: Db, input: LoadedInput, urgentWorkOrderId: string): Promise<PlannedInterrupt[]> {
-  const step = nextStep(input.jobs.find((j) => j.workOrderId === urgentWorkOrderId)!);
-  if (!step || step.remainingQty <= 0 || step.runningMachineId) return [];
-  // One cut at a time per urgent step.
-  if (input.interrupts.some((i) => i.urgentWoProcessId === step.woProcessId)) return [];
-  if (await db.machineChange.count({ where: { woProcessId: step.woProcessId, status: "PENDING" } })) return [];
-  const usable = (s: StepInput) => machinesFor(input.machines, s.assignedMachineId ? { processId: s.processId } : s).filter((m) => m.rates.has(s.processId));
-  // Where a running step may move to: always within its category.
-  const movable = (s: StepInput) => machinesFor(input.machines, s).filter((m) => m.rates.has(s.processId) && !m.availableFrom);
-  const sessions = await db.productionSession.findMany({ where: { status: "RUNNING" }, select: { id: true, machineId: true, woProcessId: true, workOrderId: true } });
-  const out: PlannedInterrupt[] = [];
-  for (const m of usable(step)) {
-    if (step.assignedMachineId && m.id !== step.assignedMachineId) continue;
-    const s = sessions.find((x) => x.machineId === m.id);
-    if (!s || s.workOrderId === urgentWorkOrderId) continue;
-    // Not for split production (one step on several machines) or a stop already requested.
-    if (sessions.filter((x) => x.woProcessId === s.woProcessId).length > 1 || input.interrupts.some((i) => i.stopping && i.woProcessId === s.woProcessId)) continue;
-    const running = input.jobs.flatMap((j) => j.steps).find((x) => x.woProcessId === s.woProcessId);
-    if (!running || running.remainingQty <= 0) continue;
-    const base = { machineId: m.id, sessionId: s.id, woProcessId: s.woProcessId, urgentWoProcessId: step.woProcessId };
-    out.push({ ...base, action: "PAUSE", resumeMachineId: m.id });
-    for (const alt of movable(running)) if (alt.id !== m.id) out.push({ ...base, action: "MOVE", resumeMachineId: alt.id });
-  }
-  return out;
-}
-
-export const solve = (input: LoadedInput & { stay?: boolean }, now: Date, urgentWorkOrderId: string | null, cut?: PlannedInterrupt) =>
+export const solve = (input: LoadedInput & { stay?: boolean }, now: Date, urgentWorkOrderId: string | null) =>
   buildSchedule({
     now,
     windows: input.windows,
@@ -293,73 +257,11 @@ export const solve = (input: LoadedInput & { stay?: boolean }, now: Date, urgent
     // The urgent Job Order counts as URGENT while dispatching.
     jobs: input.jobs.map((j) => (j.workOrderId === urgentWorkOrderId ? { ...j, priority: "URGENT" as const } : j)),
     kept: input.kept,
-    interrupts: cut ? [{ ...cut, stopping: true }, ...input.interrupts] : input.interrupts,
+    interrupts: input.interrupts,
     urgentWorkOrderId,
     finishMinutes: input.finishHours * 60,
     stay: input.stay,
   });
-/** Both steps landed on the machines the planner chose. */
-const fits = (r: ScheduleResult, c: PlannedInterrupt) => {
-  const on = (id: string) => r.operations.find((o) => o.woProcessId === id)?.machineId;
-  return on(c.urgentWoProcessId) === c.machineId && on(c.woProcessId) === c.resumeMachineId;
-};
-
-/** Compare the ways to cut the queue (nothing is saved). */
-export async function urgentOptions(db: Db, now: Date, opts: RunOptions, workOrderId: string, mayApproveMove: boolean) {
-  const input = await loadScheduleInput(db, now, opts, workOrderId);
-  if (!input.windows.length) throw errors.rule("NO_WORKING_TIME", NO_WORKING_TIME);
-  const code = new Map(input.machineRows.map((m) => [m.id, m.code]));
-  const step = nextStep(input.jobs.find((j) => j.workOrderId === workOrderId)!);
-  const lateIds = (r: ScheduleResult) => new Set(r.jobs.filter((j) => (j.lateMinutes ?? 0) > 0).map((j) => j.workOrderId));
-  // "Becomes late" is measured against the same queue without the cut.
-  const lateNow = lateIds(solve(input, now, null));
-  const outcome = (r: ScheduleResult) => {
-    const op = r.operations.find((o) => o.woProcessId === step?.woProcessId);
-    const late = lateIds(r);
-    return {
-      machine: op ? { id: op.machineId, code: code.get(op.machineId)! } : null,
-      stepStart: op?.start ?? null,
-      stepEnd: op?.end ?? null,
-      jobEnd: r.jobs.find((j) => j.workOrderId === workOrderId)?.plannedEnd ?? null,
-      late: late.has(workOrderId),
-      /** Runs on that machine now, but its end can't be calculated: the real start is after it. */
-      occupiedBy: (op && input.jobs.find((j) => j.workOrderId !== workOrderId && j.steps.some((s) => s.runningMachineId === op.machineId && !r.operations.some((o) => o.woProcessId === s.woProcessId)))?.woNo) ?? null,
-      becomesLate: r.jobs.filter((j) => late.has(j.workOrderId) && !lateNow.has(j.workOrderId)).map((j) => j.woNo),
-    };
-  };
-  const waitPlan = solve(input, now, workOrderId);
-  const wait = outcome(waitPlan);
-  const options = [];
-  for (const c of await possibleInterrupts(db, input, workOrderId)) {
-    const r = solve(input, now, workOrderId, c);
-    if (!fits(r, c)) continue;
-    const x = outcome(r);
-    const rest = r.operations.find((o) => o.woProcessId === c.woProcessId)!;
-    const job = input.jobs.find((j) => j.workOrderId === rest.workOrderId)!;
-    options.push({
-      ...x,
-      action: c.action,
-      /** False = the urgent job can start as early without stopping anything (the planner may still need this machine). */
-      startsEarlier: !wait.stepStart || x.stepStart! < wait.stepStart,
-      machine: { id: c.machineId, code: code.get(c.machineId)! },
-      needsApproval: c.action === "MOVE" && !mayApproveMove,
-      stopped: {
-        workOrderId: job.workOrderId,
-        woNo: job.woNo,
-        process: job.steps.find((s) => s.woProcessId === c.woProcessId)!.processName,
-        remaining: q(D(rest.qty)),
-        uom: job.uom,
-        resumeMachine: { id: c.resumeMachineId, code: code.get(c.resumeMachineId)! },
-        resumeStart: rest.start,
-        stepEnd: rest.end,
-        stepEndIfWaiting: waitPlan.operations.find((o) => o.woProcessId === c.woProcessId)?.end ?? null,
-        extraSetupMinutes: rest.setupMinutes,
-      },
-    });
-  }
-  return { wait, options };
-}
-
 /** Summary stored with the run (what the planner sees before applying). */
 function summarize(result: ScheduleResult, machineRows: { id: string; code: string }[], extra: Record<string, unknown>) {
   const code = new Map(machineRows.map((m) => [m.id, m.code]));
@@ -382,19 +284,15 @@ export async function createRun(
   user: AuthUser,
   now: Date,
   opts: RunOptions,
-  urgent: { workOrderId: string; reason: string; cut?: CutChoice | null } | null,
+  urgent: { workOrderId: string; reason: string } | null,
+  /** Made by the system: why. */
+  automatic?: string,
 ) {
   const input = await loadScheduleInput(tx, now, opts, urgent?.workOrderId ?? null);
   if (!input.windows.length) throw errors.rule("NO_WORKING_TIME", NO_WORKING_TIME);
-  let interrupt: PlannedInterrupt | undefined;
-  if (urgent?.cut) {
-    const choice = urgent.cut;
-    const resumeOn = choice.action === "MOVE" ? choice.resumeMachineId : choice.machineId;
-    interrupt = (await possibleInterrupts(tx, input, urgent.workOrderId)).find((c) => c.action === choice.action && c.machineId === choice.machineId && c.resumeMachineId === resumeOn);
-    if (!interrupt) throw errors.rule("CUT_NOT_POSSIBLE", "This option is no longer possible: the machines changed. Compare the options again.");
-  }
-  const result = solve(input, now, urgent?.workOrderId ?? null, interrupt);
-  if (interrupt && !fits(result, interrupt)) throw errors.rule("CUT_NOT_POSSIBLE", "This option doesn't fit in the working time or has no machine speed. Choose another one.");
+  const waits = urgent && input.jobs.find((j) => j.workOrderId === urgent.workOrderId)?.waitingFor;
+  if (waits) throw errors.rule("WAITING_FOR_MATERIAL", `This order can't go first yet. ${waits}`);
+  const result = solve(input, now, urgent?.workOrderId ?? null);
 
   let impact: ReturnType<typeof compareJobs> | undefined;
   if (urgent) {
@@ -415,8 +313,8 @@ export async function createRun(
       horizonEnd: input.horizonEnd,
       frozenUntil: input.frozenUntil,
       urgentWorkOrderId: urgent?.workOrderId ?? null,
-      reason: urgent?.reason ?? null,
-      summary: JSON.parse(JSON.stringify(summarize(result, input.machineRows, { horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, basedOnRunId: input.applied?.id ?? null, impact, interrupt }))),
+      reason: urgent?.reason ?? automatic?.slice(0, 500) ?? null,
+      summary: JSON.parse(JSON.stringify(summarize(result, input.machineRows, { horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, basedOnRunId: input.applied?.id ?? null, impact, automatic: !!automatic }))),
       createdById: user.id,
     },
   });
@@ -444,7 +342,7 @@ export async function createRun(
     entityType: "schedule_run",
     entityId: run.id,
     recordRef: runNo,
-    next: { kind: run.kind, horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, operations: result.operations.length, unscheduled: result.unscheduled.length, urgentWorkOrderId: urgent?.workOrderId, reason: urgent?.reason, ...(urgent ? { runningJob: interrupt?.action ?? "WAIT" } : {}) },
+    next: { kind: run.kind, horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, operations: result.operations.length, unscheduled: result.unscheduled.length, urgentWorkOrderId: urgent?.workOrderId, reason: urgent?.reason ?? automatic, ...(automatic ? { automatic: true } : {}) },
   });
   return run;
 }
@@ -458,27 +356,6 @@ async function lockRun(tx: Prisma.TransactionClient, id: string) {
   return run;
 }
 
-/** Turn the draft's chosen stop into an instruction for the operator (the session itself isn't touched). */
-async function requestInterruption(tx: Prisma.TransactionClient, ctx: RequestContext, user: AuthUser, now: Date, run: { id: string; runNo: string; reason: string | null }, c: PlannedInterrupt) {
-  // Same lock order as the shopfloor (machine first); locking reads see the latest state.
-  await tx.$queryRaw`SELECT id FROM machines WHERE id = ${c.machineId} FOR UPDATE`;
-  const [step] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM work_order_processes WHERE id = ${c.urgentWoProcessId} FOR UPDATE`;
-  const [session] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM production_sessions WHERE id = ${c.sessionId} FOR UPDATE`;
-  if (session?.status !== "RUNNING" || step?.status === "RUNNING" || step?.status === "COMPLETED") {
-    throw errors.rule("RUN_STALE", `The shopfloor changed after ${run.runNo} was calculated: the job to stop is no longer running, or the urgent one already started. Discard it and compare the options again.`);
-  }
-  const moveApproved = c.action === "MOVE" && user.permissions.has("shopfloor.machine.change.approve");
-  const row = await tx.queueInterruption.create({
-    data: { ...c, runId: run.id, reason: run.reason, moveApproved, requestedAt: now, requestedById: user.id },
-    include: { machine: true, resumeMachine: true, woProcess: { include: { workOrder: true } }, urgentWoProcess: { include: { workOrder: true } } },
-  });
-  const wo = row.woProcess.workOrder;
-  await recordAudit(tx, ctx, {
-    module: "planning", action: "CUT_QUEUE_STOP_REQUESTED", entityType: "work_order", entityId: wo.id, recordRef: wo.woNo,
-    next: { action: c.action, machine: row.machine.code, continueOn: row.resumeMachine.code, urgentJobOrder: row.urgentWoProcess.workOrder.woNo, scheduleRun: run.runNo, reason: run.reason, ...(c.action === "MOVE" ? { moveApproved } : {}) },
-  });
-}
-
 export async function applyRun(tx: Prisma.TransactionClient, ctx: RequestContext, user: AuthUser, now: Date, id: string) {
   const run = await lockRun(tx, id);
   const needed = run.kind === "URGENT_INSERT" ? "planning.schedule.urgent" : "planning.schedule.manage";
@@ -490,14 +367,19 @@ export async function applyRun(tx: Prisma.TransactionClient, ctx: RequestContext
   if ((applied?.id ?? null) !== basedOn) {
     throw errors.rule("RUN_STALE", `Another schedule (${applied?.runNo ?? "none"}) was applied after ${run.runNo} was calculated. Calculate again.`);
   }
+  return commitRun(tx, ctx, user, now, run);
+}
+
+/** Put a draft in force (permissions and staleness are checked by the caller). */
+export async function commitRun(tx: Prisma.TransactionClient, ctx: RequestContext, user: AuthUser, now: Date, run: ScheduleRun) {
+  const id = run.id;
+  const applied = await currentRun(tx);
   if (applied) await tx.scheduleRun.update({ where: { id: applied.id }, data: { status: "SUPERSEDED" } });
   const done = await tx.scheduleRun.update({ where: { id }, data: { status: "APPLIED", decidedAt: now, decidedById: user.id } });
 
   if (run.kind === "URGENT_INSERT" && run.urgentWorkOrderId) {
     // A Job Order stopped for another one that is now urgent itself no longer waits.
     await tx.queueInterruption.updateMany({ where: { woProcess: { workOrderId: run.urgentWorkOrderId }, status: { in: ["REQUESTED", "WAITING"] } }, data: { status: "CLOSED", closedAt: now } });
-    const interrupt = plannedInterrupt(run.summary);
-    if (interrupt) await requestInterruption(tx, ctx, user, now, run, interrupt);
     const wo = await tx.workOrder.findUniqueOrThrow({ where: { id: run.urgentWorkOrderId } });
     if (wo.priority !== "URGENT") {
       await tx.workOrder.update({ where: { id: wo.id }, data: { priority: "URGENT", updatedById: user.id } });
@@ -570,10 +452,9 @@ export async function runView(db: Db, id: string, board?: { range?: { from: Date
   });
   const cut = new Map(inserted.map((r) => [r.urgentWorkOrderId!, { runNo: r.runNo, reason: r.reason }]));
   const impact = run.kind === "URGENT_INSERT" ? ((run.summary as { impact?: { workOrderId: string; shiftMinutes: number | null }[] }).impact ?? []) : [];
-  // Rest of a step that was stopped (or will be, in a draft) for a cut queue.
+  // Rest of a step that was stopped for a cut queue (before 2026-12-24).
   const stopped = await db.queueInterruption.findMany({ where: { woProcessId: { in: ops.map((o) => o.woProcessId) }, status: { in: ["REQUESTED", "WAITING", "RESUMED"] } }, select: { woProcessId: true } });
-  const draftStop = run.status === "DRAFT" ? plannedInterrupt(run.summary) : undefined;
-  const rest = new Set([...stopped.map((s) => s.woProcessId), ...(draftStop ? [draftStop.woProcessId] : [])]);
+  const rest = new Set(stopped.map((s) => s.woProcessId));
   const pushed = new Set(impact.filter((x) => (x.shiftMinutes ?? 0) > 0 && x.workOrderId !== run.urgentWorkOrderId).map((x) => x.workOrderId));
   return {
     ...run,
