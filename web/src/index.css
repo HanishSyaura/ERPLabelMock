@@ -413,6 +413,8 @@ a.area-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -8px rg
 
 /* Status badge: hairline border, light tint and a dot (unless it has an icon). */
 .badge.badge-soft { border-color: color-mix(in oklab, var(--badge-color, var(--color-base-content)) 28%, var(--color-base-100)); }
+/* daisyUI's soft neutral is dark grey on dark grey in the dark theme. */
+.badge.badge-soft.badge-neutral { color: color-mix(in oklab, var(--color-base-content) 75%, var(--color-base-100)); }
 .badge.badge-soft:not(:has(svg))::before { content: ""; width: 0.375rem; height: 0.375rem; flex: none; border-radius: 9999px; background: currentColor; }
 
 /* Tabs: pills in a quiet track. */

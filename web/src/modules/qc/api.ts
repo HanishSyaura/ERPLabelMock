@@ -221,5 +221,5 @@ export const useLabels = (p: { page: number; q?: string; status?: string; printe
 /** Mutation that refreshes every QC query afterwards. */
 export function useQcMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: ["qc"] }) });
+  return useMutation({ mutationFn: fn, onSuccess: () => Promise.all(["qc", "wms", "planning"].map((k) => qc.invalidateQueries({ queryKey: [k] }))) });
 }

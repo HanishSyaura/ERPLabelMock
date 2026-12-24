@@ -671,7 +671,7 @@ export async function cardSnapshot(db: DbOrTx, bomId: string) {
 // ---------------------------------------------------------------------------
 
 const CARD_INCLUDE = {
-  artworkRevision: { select: { id: true, revisionNo: true, labelDescription: true, file: true } },
+  artworkRevision: { select: { id: true, revisionNo: true, labelDescription: true, labelRound: true, file: true } },
   componentRevision: { select: { revisionNo: true, lines: LINE_INCLUDE } },
   routine: { select: { id: true, code: true, name: true, steps: { orderBy: { seq: "asc" as const }, include: { process: { select: { id: true, name: true } } } } } },
 } as const;
@@ -720,7 +720,7 @@ function cardView(c: CardRow, names: Map<string, string>, current: { artworkRevN
     colours: colours.map((x) => ({ ...x, approval: x.standard ? approvals.colour(x.standard.revisionId) : null })),
     /** What the customer has not approved; blocks the release only when the label needs it. */
     approvalGaps: gaps,
-    artwork: { id: c.artworkRevision.id, approval: approvals.artwork(c.artworkRevision.id), revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
+    artwork: { id: c.artworkRevision.id, approval: approvals.artwork(c.artworkRevision.id), revisionNo: c.artworkRevision.revisionNo, labelDescription: c.artworkRevision.labelDescription, round: c.artworkRevision.labelRound, file: fileView(c.artworkRevision.file), current: c.artworkRevision.revisionNo === current.artworkRevNo },
     component: c.componentRevision
       ? {
           revisionNo: c.componentRevision.revisionNo,

@@ -20,6 +20,7 @@ import { rejectNotice, type RejectLimit } from "@/modules/shopfloor/reject";
 import { InkIssueForm, InspectForm, JobTools, RollsForm } from "./handheld-floor";
 import { SetupForm } from "./setup-form";
 import { WasteEditor } from "./waste-editor";
+import { EarlyStartDialog } from "@/modules/planning/order-dialogs";
 import { ReasonCodeSelect } from "@/modules/planning/reason-select";
 
 /**
@@ -456,7 +457,7 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
   });
   if (list.isPending) return <Spinner />;
   if (list.error) return <Alert tone="danger">{(list.error as Error).message}</Alert>;
-  if (!list.data.length) return <Alert tone="info">No released Job Order can start on this machine now.</Alert>;
+  if (!list.data.length) return <Alert tone="info">No released Job Order can start on this machine now. Scan one to see what it waits for.</Alert>;
   const firstPlanned = list.data.find((w) => w.plan);
   return (
     <div className="space-y-2">
@@ -499,6 +500,7 @@ export function HandheldWorkOrder() {
   });
   const tx = useTransaction();
   const [result, setResult] = useState<{ title: string; lines: string[]; notice?: Notice } | null>(null);
+  const [early, setEarly] = useState(false);
 
   if (result) return <ResultPanel ok title={result.title} lines={result.lines} notice={result.notice} onDone={() => (void qc.invalidateQueries({ queryKey: ["hh"] }), navigate(`/hh/m/${machineId}`, { replace: true }))} />;
   if (scan.isPending) return <Centered><Spinner className="size-8" /></Centered>;
@@ -568,6 +570,12 @@ export function HandheldWorkOrder() {
               {can("shopfloor.machine.change.approve") ? "Approve or reject it" : "See the request"}
             </Button>
           )}
+          {can("shopfloor.start.early") && e.blockers.some((b) => b.code === "NOT_PLANNED_YET") && (
+            <Button size="lg" className="w-full" onClick={() => setEarly(true)}>
+              Allow early start (supervisor)
+            </Button>
+          )}
+          {early && <EarlyStartDialog wo={wo} onClose={() => (setEarly(false), void scan.refetch())} />}
           {can("shopfloor.process.authorize") && e.blockers.some((b) => b.code === "PREVIOUS_NOT_DONE" || b.code === "ALREADY_RUNNING") && (
             <Button size="lg" className="w-full" onClick={() => navigate(`/flows/authorise?wo=${wo.id}`)}>
               Authorise (supervisor)

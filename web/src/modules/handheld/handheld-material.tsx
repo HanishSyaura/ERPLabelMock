@@ -218,10 +218,11 @@ function MovementForm({ type, mrsId, lineId, onBack, onDone }: { type: MovementT
       </div>
       <QtyInput label="Quantity" value={qty} onChange={setQty} unit={line.uom} autoFocus />
       <TextInput label="WMS document no. (optional)" value={wmsRef} onChange={setWmsRef} />
-      <TextInput label="Lot / roll no. (scan or type)" value={lot} onChange={setLot} list={issuing ? `lots-${lineId}` : undefined} hint={issuing ? lotNote(lot, lots.data)?.text : undefined} />
+      <TextInput label="Lot / roll no. (scan or type)" value={lot} onChange={setLot} list={issuing ? `lots-${lineId}` : undefined} hint={issuing ? lotNote(lot, lots.data, type)?.text : undefined} />
       {issuing && (
         <datalist id={`lots-${lineId}`}>
-          {lots.data?.lots.filter((l) => l.issuable).map((l) => <option key={l.inspectionNo} value={l.lotRef}>{`${l.qty} ${l.uom} · ${l.inspectionNo}`}</option>)}
+          {type === "ISSUE" && lots.data?.booked?.map((b) => <option key={`b-${b.lotRef}`} value={b.lotRef}>{`${b.qty} ${line.uom}, booked`}</option>)}
+          {(type !== "ISSUE" || !lots.data?.booked) && lots.data?.lots.filter((l) => l.issuable).map((l) => <option key={l.inspectionNo} value={l.lotRef}>{`${l.qty} ${l.uom} · ${l.inspectionNo}`}</option>)}
         </datalist>
       )}
       {reasonCategory && (

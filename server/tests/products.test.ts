@@ -141,13 +141,13 @@ describe("Master Card", () => {
 describe("Production Job Orders run from the released Master Card", () => {
   it("refuses an order before release, then freezes the card and keeps it after later changes", async () => {
     const id = (await newProduct(w.planner, w.bomId).expect(201)).body.data.product.id;
-    const refused = await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 5000, uom: "PCS" }).expect(422);
+    const refused = await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 5000, uom: "PCS" }).expect(422);
     expect(refused.body.code).toBe("NO_RELEASED_CARD");
     const d1 = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     await w.planner.patch(`/products/${id}/cards/${d1.id}`, { spec: SPEC }).expect(200);
     await w.planner.post(`/products/${id}/cards/${d1.id}/release`).expect(200);
 
-    const pjo = (await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 5000, uom: "PCS" }).expect(201)).body.data;
+    const pjo = (await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 5000, uom: "PCS" }).expect(201)).body.data;
     await w.planner.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
 
     // New artwork revision + new card release afterwards.
@@ -162,7 +162,7 @@ describe("Production Job Orders run from the released Master Card", () => {
     expect(row.masterCardRevisionId).toBe(d1.id);
 
     // A new order uses Rev 2 (artwork 2).
-    const pjo2 = (await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 100, uom: "PCS" }).expect(201)).body.data;
+    const pjo2 = (await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 100, uom: "PCS" }).expect(201)).body.data;
     const v2 = (await w.planner.get(`/planning/production-job-orders/${pjo2.id}`).expect(200)).body.data;
     expect(v2).toMatchObject({ masterCard: { revisionNo: 2, newerAvailable: false }, bom: { artworkRevision: 2 } });
     const orders = (await w.planner.get(`/products/${id}`).expect(200)).body.data.orders;
@@ -172,7 +172,7 @@ describe("Production Job Orders run from the released Master Card", () => {
     // Deactivating the finished-good part stops new orders.
     const partId = (await t.db.product.findUniqueOrThrow({ where: { id } })).partId;
     await w.planner.put(`/materials/${partId}/status`, { status: "INACTIVE" }).expect(200);
-    const inactive = await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 1, uom: "PCS" }).expect(422);
+    const inactive = await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 1, uom: "PCS" }).expect(422);
     expect(inactive.body.code).toBe("PRODUCT_INACTIVE");
   });
 
@@ -188,7 +188,7 @@ describe("Production Job Orders run from the released Master Card", () => {
     const d2 = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     expect((await t.db.masterCardRevision.findUniqueOrThrow({ where: { id: d2.id } })).routineId).toBe(std);
 
-    const pjo = (await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 100, uom: "PCS" }).expect(201)).body.data;
+    const pjo = (await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 100, uom: "PCS" }).expect(201)).body.data;
     await w.planner.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
     const wo = (await w.admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 100 }).expect(201)).body.data;
     const view = (await w.admin.get(`/planning/work-orders/${wo.id}`).expect(200)).body.data;
@@ -196,7 +196,7 @@ describe("Production Job Orders run from the released Master Card", () => {
   });
 
   it("Part Codes without a product keep using their current revisions", async () => {
-    const pjo = (await w.planner.post("/planning/production-job-orders", { bomId: w.bomId, orderQty: 10, uom: "PCS" }).expect(201)).body.data;
+    const pjo = (await w.planner.post("/planning/production-job-orders", { splitJobs: true, bomId: w.bomId, orderQty: 10, uom: "PCS" }).expect(201)).body.data;
     const view = (await w.planner.get(`/planning/production-job-orders/${pjo.id}`).expect(200)).body.data;
     expect(view.masterCard).toBeNull();
     expect(view.bom.artworkRevision).toBe(1);

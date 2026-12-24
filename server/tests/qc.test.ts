@@ -48,7 +48,7 @@ beforeEach(async () => {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#00a" } }).png().toBuffer();
   const file = (await admin.upload("l.png", png).expect(201)).body.data.file.id;
   const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Mango juice front" }).expect(201)).body.data.id;
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   const wo = (await admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 1000, processIds: [print] }).expect(201)).body.data;
   await admin.post(`/planning/work-orders/${wo.id}/release`).expect(200);

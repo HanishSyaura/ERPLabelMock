@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { formatDateTime, humanize } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { fileUrl, rev, useArtworkRevisions, useBom, useBomHistory, useComponentRevisions, type BomDetail, type ComponentLine, type ComponentRevision, type LineChange } from "./api";
-import { detailText } from "./artwork-details";
+import { detailText, measurementText } from "./artwork-details";
 import { ArtworkPreview, ArtworkThumb } from "./artwork";
 import { AddSonCodesDialog, EditArtworkDialog, EditSonCodeDialog, NoteConfirmDialog } from "./bom-dialogs";
 
@@ -83,7 +83,7 @@ function Detail({ bom }: { bom: BomDetail }) {
             <Info label="Label Description">{bom.labelDescription}</Info>
             <Info label="Material Code / Specification">{bom.artwork.materials.length ? bom.artwork.materials.map((m, i) => <span key={i} className="block">{m}</span>) : "—"}</Info>
             <Info label="Color (quantity)">{bom.artwork.colourCount ?? "—"}</Info>
-            <Info label="Measurement (H x W)">{bom.artwork.labelHeightMm !== null ? `${bom.artwork.labelHeightMm} mm x ${bom.artwork.labelWidthMm} mm` : "—"}</Info>
+            <Info label={bom.artwork.labelRound ? "Measurement" : "Measurement (H x W)"}>{measurementText(bom.artwork.labelHeightMm, bom.artwork.labelWidthMm, bom.artwork.labelRound)}</Info>
             <Info label="Artwork File">{bom.artwork.file.originalName}</Info>
             <Info label="Current Revision">
               <span className="flex flex-wrap gap-1.5">

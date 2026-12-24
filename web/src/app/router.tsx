@@ -34,6 +34,17 @@ const audit = () => import("@/modules/system/audit-page");
 const roles = () => import("@/modules/system/roles-pages");
 const users = () => import("@/modules/system/users-page");
 
+const QuotationListPage = lazyNamed(() => import("@/modules/sales/quotation-pages"), "QuotationListPage");
+const QuotationDetailPage = lazyNamed(() => import("@/modules/sales/quotation-pages"), "QuotationDetailPage");
+const QuotationFormPage = lazyNamed(() => import("@/modules/sales/quotation-form"), "QuotationFormPage");
+const SalesOrderListPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderListPage");
+const SalesOrderDetailPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderDetailPage");
+const SalesOrderFormPage = lazyNamed(() => import("@/modules/sales/order-form"), "SalesOrderFormPage");
+const MaterialRequestListPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestListPage");
+const MaterialRequestDetailPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestDetailPage");
+const StockPage = lazyNamed(() => import("@/modules/wms/stock-page"), "StockPage");
+const PurchaseRequestListPage = lazyNamed(() => import("@/modules/wms/pr-pages"), "PurchaseRequestListPage");
+const PurchaseRequestDetailPage = lazyNamed(() => import("@/modules/wms/pr-pages"), "PurchaseRequestDetailPage");
 const MasterCardHomePage = lazyNamed(bom, "MasterCardHomePage");
 const BomDetailPage = lazyNamed(bomDetail, "BomDetailPage");
 const ProductDetailPage = lazyNamed(() => import("@/modules/bom/product-detail-page"), "ProductDetailPage");
@@ -169,6 +180,11 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   ncr: NcrListPage,
   reports: ReportsPage,
   traceability: TraceabilityPage,
+  quotation: QuotationListPage,
+  "sales-order": SalesOrderListPage,
+  "material-request": MaterialRequestListPage,
+  "wms-stock": StockPage,
+  "purchase-request": PurchaseRequestListPage,
   users: UsersPage,
   roles: RolesPage,
   audit: AuditPage,
@@ -203,6 +219,14 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/qc/in-process-inspection/:id", "qc.ipqc.view", ProcessInspectionDetailPage],
   ["/qc/ncr/:id", "qc.ncr.view", NcrDetailPage],
   ["/planning/ink-batch/:id", "planning.ink.view", InkBatchDetailPage],
+  ["/sales/quotation/new", "sales.quotation.manage", QuotationFormPage],
+  ["/sales/quotation/:id/edit", "sales.quotation.manage", QuotationFormPage],
+  ["/sales/quotation/:id", "sales.quotation.view", QuotationDetailPage],
+  ["/sales/order/new", "sales.order.manage", SalesOrderFormPage],
+  ["/sales/order/:id/edit", "sales.order.manage", SalesOrderFormPage],
+  ["/sales/order/:id", "sales.order.view", SalesOrderDetailPage],
+  ["/wms/material-request/:id", "wms.view", MaterialRequestDetailPage],
+  ["/wms/purchase-request/:id", "wms.view", PurchaseRequestDetailPage],
   ["/system/roles/:id", "system.roles.view", RoleDetailPage],
 ];
 

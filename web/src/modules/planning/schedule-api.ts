@@ -82,7 +82,7 @@ export const hours = (minutes: number) => {
 
 export type RunKind = "AUTO" | "URGENT_INSERT";
 export type RunStatus = "DRAFT" | "APPLIED" | "SUPERSEDED" | "DISCARDED";
-export type UnscheduledReason = "NO_MACHINE" | "NO_RATE" | "UNIT_MISMATCH" | "BEYOND_HORIZON" | "PREVIOUS_STEP";
+export type UnscheduledReason = "NO_MACHINE" | "NO_RATE" | "UNIT_MISMATCH" | "BEYOND_HORIZON" | "PREVIOUS_STEP" | "WAITING_FOR_MATERIAL";
 
 export interface ScheduleOp {
   id: string;
@@ -154,6 +154,8 @@ export interface RunSummary {
   finishHours?: number;
   basedOnRunId: string | null;
   impact?: JobImpact[];
+  /** Made and applied by the system (material arrived or was taken away). */
+  automatic?: boolean;
 }
 
 export interface ScheduleRun {
@@ -174,7 +176,7 @@ export interface ScheduleRun {
   operations: ScheduleOp[];
 }
 
-/** A running Job Order (woNo) stopped for an urgent one (urgentWoNo). */
+/** A running Job Order (woNo) stopped for an urgent one (urgentWoNo). Only made before 2026-12-24. */
 export interface Interruption {
   id: string;
   runNo: string;
@@ -197,45 +199,6 @@ export interface Interruption {
 }
 /** Adds the part already produced (for the timeline). */
 export type BoardInterruption = Interruption & { open: boolean; segmentStart: string; segmentEnd: string };
-
-interface CutOutcome {
-  machine: { id: string; code: string } | null;
-  stepStart: string | null;
-  stepEnd: string | null;
-  jobEnd: string | null;
-  late: boolean;
-  occupiedBy: string | null;
-  becomesLate: string[];
-}
-export interface CutOption extends CutOutcome {
-  action: "PAUSE" | "MOVE";
-  machine: { id: string; code: string };
-  startsEarlier: boolean;
-  needsApproval: boolean;
-  stopped: {
-    workOrderId: string;
-    woNo: string;
-    process: string;
-    remaining: string;
-    uom: string;
-    resumeMachine: { id: string; code: string };
-    resumeStart: string;
-    stepEnd: string;
-    stepEndIfWaiting: string | null;
-    extraSetupMinutes: number;
-  };
-}
-export interface CutOptions {
-  wait: CutOutcome;
-  options: CutOption[];
-}
-export const useCutOptions = (input: { workOrderId: string; horizonDays: number; frozenHours: number }) =>
-  useQuery({
-    queryKey: ["planning", "schedule", "cut-options", input],
-    queryFn: () => api.post<CutOptions>("/planning/schedule/urgent/options", input),
-    enabled: !!input.workOrderId,
-    retry: false,
-  });
 
 /** Real work on a machine (Check In to Check Out; no Check Out = running now). */
 export interface BoardSession {
@@ -289,4 +252,5 @@ export const REASON_LABEL: Record<UnscheduledReason, string> = {
   UNIT_MISMATCH: "Unit can't be converted",
   BEYOND_HORIZON: "Beyond the horizon",
   PREVIOUS_STEP: "Earlier step not planned",
+  WAITING_FOR_MATERIAL: "Waiting for material",
 };

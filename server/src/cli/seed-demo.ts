@@ -449,7 +449,7 @@ try {
 
     console.log("Production orders, shopfloor, material and QC…");
     const pjo = async (key: string, qty: number, customerRef: string, offset: number, priority = "NORMAL", release = true) => {
-      const r = await post<{ id: string; pjoNo: string }>("/planning/production-job-orders", { bomId: bom[key], orderQty: qty, uom: "PCS", customerRef, requiredDate: day(offset), priority });
+      const r = await post<{ id: string; pjoNo: string }>("/planning/production-job-orders", { splitJobs: true, bomId: bom[key], orderQty: qty, uom: "PCS", customerRef, requiredDate: day(offset), priority });
       if (release) await post(`/planning/production-job-orders/${r.id}/release`);
       return r;
     };

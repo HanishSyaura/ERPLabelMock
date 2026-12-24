@@ -53,7 +53,7 @@ async function setup(): Promise<World> {
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: face, quantity: 12 }, { materialId: ink, quantity: 0.5 }] }).expect(201);
   const comps = (await admin.get(`/boms/${bomId}`).expect(200)).body.data.components;
 
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS" }).expect(201)).body.data;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   const wo = (await admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 1000, processIds: [print, slit] }).expect(201)).body.data;
   await admin.post(`/planning/work-orders/${wo.id}/release`).expect(200);

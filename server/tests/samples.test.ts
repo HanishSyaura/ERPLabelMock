@@ -191,7 +191,7 @@ describe("golden sample before release", () => {
     const p = await product();
     expect(p).toMatchObject({ requireSample: true, released: { id: cardId, revisionNo: 1 }, draft: { revisionNo: 2 }, samples: [] });
     // Production orders run from it as usual.
-    await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS" }).expect(201);
+    await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS" }).expect(201);
   });
 });
 

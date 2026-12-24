@@ -15,7 +15,7 @@ import { useCompletion } from "./ops-api";
 
 /**
  * Finish a Production Job Order, start to end, on one workbench:
- *   1 Job Orders  confirm each finished Job Order complete
+ *   1 Production  every process finished (older orders: confirm each Job Order complete)
  *   2 OQC         offer finished labels to QC; inspect on the OQC page
  *   3 Labels      carton labels for the quantity QC released
  *   4 Close       the completion check, then complete the order
@@ -67,14 +67,15 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
   const pendingLots = myLots.filter((l) => l.status === "IN_INSPECTION" || l.status === "PENDING_DISPOSITION" || (l.status === "REWORK" && !l.reinspection));
   const myReady = (ready.data ?? []).filter((r) => r.pjoNo === c.pjo.pjoNo);
   const closed = c.pjo.status === "CLOSED";
+  const single = !c.pjo.splitJobs;
   const done: Record<StepId, boolean> = {
-    jobs: openJobs.length === 0 && c.jobOrders.length > 0,
+    jobs: (single ? openJobs.every((w) => w.processesDone) : openJobs.length === 0) && c.jobOrders.length > 0,
     oqc: myLots.length > 0 && pendingLots.length === 0 && myCandidates.length === 0,
     labels: myLots.some((l) => l.status === "PASSED" || l.status === "ACCEPTED") && myReady.length === 0,
     close: closed,
   };
   const steps: JourneyStep<StepId>[] = [
-    { id: "jobs", label: "Job Orders", hint: `${c.jobOrders.length - openJobs.length} / ${c.jobOrders.length} complete`, state: done.jobs ? "done" : undefined },
+    single ? { id: "jobs", label: "Production", hint: done.jobs ? "All processes done" : "Not finished yet", state: done.jobs ? "done" : undefined } : { id: "jobs", label: "Job Orders", hint: `${c.jobOrders.length - openJobs.length} / ${c.jobOrders.length} complete`, state: done.jobs ? "done" : undefined },
     { id: "oqc", label: "OQC", hint: `${myLots.length} lot${myLots.length === 1 ? "" : "s"}`, state: done.oqc ? "done" : pendingLots.some((l) => l.status === "PENDING_DISPOSITION") ? "error" : undefined },
     { id: "labels", label: "Labels", hint: myReady.length ? `${myReady.length} lot(s) to label` : "Carton labels", state: done.labels ? "done" : undefined },
     { id: "close", label: "Close", hint: closed ? "Completed" : "Completion check", state: closed ? "done" : c.blockers.length ? undefined : undefined },
@@ -93,8 +94,8 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
       {error && <p className="mb-4 rounded-md edge bg-danger-soft p-3 text-sm text-danger">{error}</p>}
 
       {step === "jobs" && (
-        <Card title="1. Complete the Job Orders">
-          <p className="mb-3 text-sm text-muted">Confirm a Job Order complete when its last process is finished. A shortfall needs a note.</p>
+        <Card title={single ? "1. Production" : "1. Complete the Job Orders"}>
+          <p className="mb-3 text-sm text-muted">{single ? "Every process must be finished. The job is completed together with the order in the last step." : "Confirm a Job Order complete when its last process is finished. A shortfall needs a note."}</p>
           <ul className="divide-y divide-line">
             {c.jobOrders.map((w) => {
               const open = w.status !== "COMPLETED" && w.status !== "CANCELLED";
@@ -109,7 +110,7 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                   </span>
                   <StatusBadge kind="wo" value={w.status} />
                   <span className="flex-1" />
-                  {open && can("planning.jo.complete") && (
+                  {open && !single && can("planning.jo.complete") && (
                     <>
                       {short && <Input value={notes[w.id] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [w.id]: e.target.value }))} placeholder="Note (shortfall)" className="w-full sm:w-56" aria-label={`${w.woNo} note`} />}
                       <Button size="sm" variant="primary" loading={busy === w.id} onClick={() => void act(w.id, () => api.post(`/planning/work-orders/${w.id}/complete`, { note: notes[w.id] || null }))}>

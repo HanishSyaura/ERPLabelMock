@@ -29,7 +29,7 @@ import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { rev, useBom } from "./api";
 import { usePart } from "@/modules/master-data/api";
 import { packingErrors, PartClassAndPacking, PartUom, partValues, type PartValues } from "./part-details";
-import { cardColour, cardMaterial, detailValues } from "./artwork-details";
+import { cardColour, cardMaterial, detailValues, measurementText } from "./artwork-details";
 import { useRoutines } from "@/modules/planning/api";
 import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
 import { CARD_GRID, CardFacts, CardField, cardFields, ColourQuantity, DieCutEntries, HeaderEntries, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
@@ -218,7 +218,6 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
 }
 
 const approvedBy = (card: CardView | null) => (card?.releasedAt ? `${card.releasedBy ?? "—"}, ${formatDateTime(card.releasedAt)}` : "Not released yet");
-const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} mm x ${s.labelWidthMm ?? "—"} mm` : "—");
 
 function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
   const s: CardSpec = card?.spec ?? {};
@@ -239,7 +238,7 @@ function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
           { label: "Part Code", value: `${p.productCode}, ${p.name}` },
           { label: "Art No", value: <TextLink to={`/bom/${p.fatherCode.id}`}>{p.fatherCode.fatherCode}</TextLink> },
           null,
-          { label: "Measurement (H x W)", value: measurement(s) },
+          { label: "Measurement (H x W)", value: measurementText(s.labelHeightMm, s.labelWidthMm, card?.artwork.round) },
           { label: "Customer Part Code", value: s.customerPartCode ?? "—" },
           { label: "Customer", value: s.customerCode ?? "—" },
           { label: "End User", value: s.endUser ?? "—" },

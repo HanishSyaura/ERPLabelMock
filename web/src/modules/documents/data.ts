@@ -181,7 +181,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Customer Part Code", s.customerPartCode ?? ""],
             ["End User", s.endUser ?? ""],
             ["Part Description", p.name],
-            ["Measurement (H x W)", s.labelHeightMm != null && s.labelWidthMm != null ? `${mm(s.labelHeightMm)} (H) x ${mm(s.labelWidthMm)} (W)` : ""],
+            ["Measurement (H x W)", s.labelHeightMm != null && s.labelHeightMm === s.labelWidthMm && c?.artwork.round ? `${mm(s.labelHeightMm)} diameter` : s.labelHeightMm != null && s.labelWidthMm != null ? `${mm(s.labelHeightMm)} (H) x ${mm(s.labelWidthMm)} (W)` : ""],
           ]),
           artwork: art(c?.artwork.file ?? p.artworkFile, `${p.fatherCode.fatherCode} · ${c?.artwork.labelDescription ?? p.fatherCode.labelDescription}`),
           productSpec: {

@@ -1,13 +1,13 @@
-import { withParams } from "@/components/forms";
+import { FormDialog, withParams } from "@/components/forms";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
 import { Fragment, useCallback, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { RecordLabelDialog } from "@/modules/labels/record-label";
 import { DataTable, ErrorState, LoadingState, PageHeader, Paged, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge, statusLabel } from "@/components/status";
-import { Badge, Button, Card, Select } from "@/components/ui";
+import { Badge, Button, Card, Field, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ReasonOption } from "./reason-select";
 import { formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
@@ -16,14 +16,14 @@ import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
 import { ReconciliationPanel } from "./reconciliation-panel";
-import { jobCustomerLines, useJobCustomer, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
+import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
 import { SampleNotice } from "@/modules/sample/sample-link";
 import { ApproveRejectDialog } from "./approve-reject-dialog";
 import { CorrectOutputDialog } from "./correct-output-dialog";
-import { AuthorizeDialog, ChangeMachineDialog, JobOrderDialog } from "./order-dialogs";
+import { AuthorizeDialog, ChangeMachineDialog, EarlyStartDialog, JobOrderDialog } from "./order-dialogs";
 import { DailyJobsTab } from "./daily-page";
 import { PriorityDialog } from "./schedule-page";
 
@@ -90,16 +90,40 @@ export function PjoListPage() {
         </div>
       ),
     },
-    { key: "rev", header: "Revision", hideOnMobile: true, cell: (p) => <span className="text-xs whitespace-nowrap text-muted">Artwork {String(p.artworkRevision).padStart(2, "0")}, BOM {p.componentRevision ? String(p.componentRevision).padStart(2, "0") : "—"}</span> },
     { key: "qty", header: "Order Qty", className: "text-right", cell: (p) => <span className="whitespace-nowrap tabular-nums">{formatQty(p.orderQty)} {p.uom}</span> },
-    { key: "alloc", header: "In Job Orders", hideOnMobile: true, className: "text-right", cell: (p) => <span className="tabular-nums">{formatQty(p.allocatedQty)}</span> },
+    {
+      key: "dates",
+      header: "Estimated start / end",
+      hideOnMobile: true,
+      cell: (p) =>
+        p.estimatedStart && p.estimatedEnd ? (
+          <div className="text-xs whitespace-nowrap">
+            <p>{formatDateTime(p.estimatedStart)}</p>
+            <p className={isLate(p.estimatedEnd, p.requiredDate) ? "text-danger" : "text-muted"}>{formatDateTime(p.estimatedEnd)}</p>
+          </div>
+        ) : (
+          <span className="line-clamp-2 max-w-48 text-xs text-muted">{p.estimateNote ?? "—"}</span>
+        ),
+    },
     { key: "req", header: "Required", hideOnMobile: true, cell: (p) => formatDate(p.requiredDate) },
     { key: "prio", header: "Priority", hideOnMobile: true, cell: (p) => <StatusBadge kind="priority" value={p.priority} /> },
-    { key: "status", header: "Status", cell: (p) => <StatusBadge kind="pjo" value={p.status} /> },
+    {
+      key: "status",
+      header: "Status",
+      cell: (p) => (
+        <div className="space-y-0.5">
+          {p.job && p.status === "RELEASED" ? <StatusBadge kind="wo" value={p.job.status} /> : <StatusBadge kind="pjo" value={p.status} />}
+          {p.job?.currentProcess && p.status === "RELEASED" && <p className="text-xs whitespace-nowrap text-muted">{p.job.currentProcess}, {p.job.completedProcesses} of {p.job.processCount} done</p>}
+          {p.splitJobs && <p className="text-xs whitespace-nowrap text-muted">{p.jobOrderCount} Job Order{p.jobOrderCount === 1 ? "" : "s"}</p>}
+        </div>
+      ),
+    },
+    { key: "material", header: "Material", hideOnMobile: true, cell: (p) => (p.material ? <StatusBadge kind="wms" value={p.material} /> : "—") },
+    { key: "rev", header: "Revision", hideOnMobile: true, cell: (p) => <span className="text-xs whitespace-nowrap text-muted">Artwork {String(p.artworkRevision).padStart(2, "0")}, BOM {p.componentRevision ? String(p.componentRevision).padStart(2, "0") : "—"}</span> },
   ];
   return (
     <>
-      <PageHeader title="Production Job Order" description="What the customer ordered. Split each order into Job Orders for the shopfloor." crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
+      <PageHeader title="Production Job Order" description="One order, one job. It comes from the sales order as a draft and starts on the shopfloor after the planner releases it." crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
       <Tabs
         tabs={PJO_STAGES.map((s) => ({
           id: s.id,
@@ -151,11 +175,126 @@ export function PjoListPage() {
   );
 }
 
+/** Ends after the required day (its last minute still counts). */
+const isLate = (end: string | null, required: string | null) => !!end && !!required && new Date(end) >= new Date(new Date(`${required.slice(0, 10)}T00:00:00`).getTime() + 86_400_000);
+
+/** When the order is expected to run: the applied plan, else the scheduler's estimate. */
+function PlanDates({ p }: { p: PjoDetail }) {
+  const dates = p.plan ?? (p.estimate.start && p.estimate.end ? { start: p.estimate.start, end: p.estimate.end } : null);
+  return (
+    <>
+      <Info label={p.plan ? "Planned start" : "Estimated start"}>{dates ? formatDateTime(dates.start) : "—"}</Info>
+      <Info label={p.plan ? "Planned end" : "Estimated end"}>
+        {dates ? formatDateTime(dates.end) : "—"} {dates && isLate(dates.end, p.requiredDate) && <Badge tone="danger">After the required date</Badge>}
+        <span className="block text-xs text-muted">{p.plan ? `From the applied plan ${p.plan.runNo}` : (p.estimate.note ?? (p.material.waiting ? "Estimate as if the material were ready. It gets its place in the plan when the material is ready." : "Estimate from the machine queue. Material is not checked yet."))}</span>
+      </Info>
+    </>
+  );
+}
+
+/** MRS of the order and where its material is. */
+function MaterialInfo({ p }: { p: PjoDetail }) {
+  const { can } = useAuth();
+  const { mrs, notRequested } = p.material;
+  if (!mrs.length && !notRequested.length) return null;
+  return (
+    <Info label="Material">
+      <span className="flex flex-col gap-1">
+        {mrs.map((m) => (
+          <span key={m.id} className="flex flex-wrap items-center gap-2">
+            {can("planning.mrs.view") ? <Link to={`/planning/material-requisition-sheet/${m.id}`} className="text-primary hover:underline">{m.mrsNo}</Link> : m.mrsNo}
+            {m.wmsStatus && m.wmsStatus !== "RELEASED" ? <StatusBadge kind="wms" value={m.wmsStatus} /> : <StatusBadge kind="mrs" value={m.status} />}
+          </span>
+        ))}
+        {notRequested.length > 0 && <span className="text-xs text-warning">No MRS asks for {notRequested.join(", ")} yet. Request it from the MRS page.</span>}
+      </span>
+    </Info>
+  );
+}
+
+function EditPjoDialog({ p, onClose }: { p: PjoDetail; onClose: () => void }) {
+  const [f, setF] = useState({ orderQty: p.orderQty, requiredDate: p.requiredDate?.slice(0, 10) ?? "", priority: p.priority as string, remarks: p.remarks ?? "" });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
+  return (
+    <FormDialog
+      title={`Edit ${p.pjoNo}`}
+      description={p.salesOrder ? `Made from sales order ${p.salesOrder.soNo}. A change here does not change the sales order.` : undefined}
+      onSave={() => api.patch(`/planning/production-job-orders/${p.id}`, { ...f, requiredDate: f.requiredDate || null })}
+      done="Saved. The estimated dates were worked out again."
+      refresh={["planning"]}
+      onClose={onClose}
+    >
+      {(field) => (
+        <>
+          <Field label={`Order quantity (${p.uom})`} required error={field("orderQty")}>{(x) => <Input {...x} inputMode="decimal" value={f.orderQty} onChange={set("orderQty")} />}</Field>
+          <Field label="Required date" error={field("requiredDate")}>{(x) => <Input {...x} type="date" value={f.requiredDate} onChange={set("requiredDate")} />}</Field>
+          <Field label="Priority">
+            {(x) => (
+              <Select {...x} value={f.priority} onChange={set("priority")}>
+                {PRIORITIES.map((v) => <option key={v} value={v}>{humanize(v)}</option>)}
+              </Select>
+            )}
+          </Field>
+          <Field label="Remarks" className="sm:col-span-2" error={field("remarks")}>{(x) => <Input {...x} value={f.remarks} onChange={set("remarks")} />}</Field>
+        </>
+      )}
+    </FormDialog>
+  );
+}
+
+/** The planner's release: freezes the Master Card and puts the job on the shopfloor. */
+function ReleasePjoDialog({ p, onClose }: { p: PjoDetail; onClose: () => void }) {
+  const routines = useRoutines();
+  const [routineId, setRoutineId] = useState("");
+  return (
+    <FormDialog
+      title={`Release ${p.pjoNo}?`}
+      description={`${formatQty(p.orderQty)} ${p.uom} of ${p.bom.fatherCode}. The Master Card is frozen on this order the job becomes ready for the shopfloor and the machine schedule, and its material is requested from the WMS.`}
+      confirmLabel="Release"
+      disabled={!p.route && !routineId}
+      onSave={() => api.post(`/planning/production-job-orders/${p.id}/release`, routineId ? { routineId } : {})}
+      done={`${p.pjoNo} released. Its MRS went to the WMS.`}
+      refresh={["planning", "shopfloor", "wms"]}
+      onClose={onClose}
+    >
+      {(field) =>
+        p.route ? (
+          <p className="text-sm sm:col-span-2">
+            <span className="text-muted">Processes: </span>
+            {p.route.join(" → ")}
+          </p>
+        ) : (
+          <Field label="Routine" required className="sm:col-span-2" error={field("routineId") ?? field("processIds")} hint="The Master Card has no routine in use, so choose the processes here.">
+            {(x) => (
+              <Select {...x} value={routineId} onChange={(e) => setRoutineId(e.target.value)}>
+                <option value="">Choose…</option>
+                {routines.data?.filter((r) => r.status === "ACTIVE").map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.code} – {r.steps.map((s) => s.process.name).join(" → ")}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )
+      }
+    </FormDialog>
+  );
+}
+
+/** The one job of an order that is not split, inside the order's page. */
+function PjoJob({ workOrderId }: { workOrderId: string }) {
+  const wo = useWorkOrder(workOrderId);
+  if (wo.isPending) return <LoadingState />;
+  if (wo.error) return <ErrorState error={wo.error} onRetry={() => void wo.refetch()} />;
+  return <JobOrderDetail wo={wo.data} refetch={() => void wo.refetch()} embedded />;
+}
+
 export function PjoDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
   const pjo = usePjo(id);
-  const [dialog, setDialog] = useState<"wo" | "release" | "cancel" | null>(null);
+  const [dialog, setDialog] = useState<"wo" | "release" | "cancel" | "edit" | null>(null);
   if (pjo.isPending) return <LoadingState />;
   if (pjo.error) return <ErrorState error={pjo.error} onRetry={() => void pjo.refetch()} />;
   const p = pjo.data;
@@ -175,6 +314,11 @@ export function PjoDetailPage() {
                 <Button variant={p.status === "RELEASED" ? "primary" : "secondary"}>{p.status === "RELEASED" ? "Finish order" : "Finish summary"}</Button>
               </Link>
             )}
+            {p.status === "DRAFT" && !p.splitJobs && can("planning.pjo.create") && (
+              <Button icon={<Pencil className="size-4" />} onClick={() => setDialog("edit")}>
+                Edit
+              </Button>
+            )}
             {open && can("planning.pjo.release") && <Button onClick={() => setDialog("cancel")}>Cancel order</Button>}
             {p.status === "DRAFT" && can("planning.pjo.release") && (
               <Button variant="primary" onClick={() => setDialog("release")}>
@@ -190,12 +334,19 @@ export function PjoDetailPage() {
             <Info label="Status"><StatusBadge kind="pjo" value={p.status} /></Info>
             <Info label="Customer reference">{p.customerRef ?? "—"}</Info>
             {p.productRef && <Info label="Product reference">{p.productRef}</Info>}
-            {p.salesOrderRef && <Info label="Sales order no.">{p.salesOrderRef}</Info>}
+            {p.salesOrderRef && (
+              <Info label="Sales order no.">
+                {p.salesOrder && can("sales.order.view") ? <Link to={`/sales/order/${p.salesOrder.id}`} className="text-primary hover:underline">{p.salesOrder.soNo}</Link> : p.salesOrderRef}
+              </Info>
+            )}
             {p.customerPoRef && <Info label="Customer PO no.">{p.customerPoRef}</Info>}
             {p.wmsReceiptRef && <Info label="WMS receipt no.">{p.wmsReceiptRef}</Info>}
             <Info label="Order quantity">{formatQty(p.orderQty)} {p.uom}</Info>
-            <Info label="In Job Orders">{formatQty(p.allocatedQty)} {p.uom}</Info>
+            {p.splitJobs && <Info label="In Job Orders">{formatQty(p.allocatedQty)} {p.uom}</Info>}
             <Info label="Required date">{formatDate(p.requiredDate)}</Info>
+            {!p.splitJobs && open && <PlanDates p={p} />}
+            {!p.splitJobs && p.status === "DRAFT" && p.route && <Info label="Processes">{p.route.join(" → ")}</Info>}
+            {p.status !== "DRAFT" && <MaterialInfo p={p} />}
             <Info label="Priority"><StatusBadge kind="priority" value={p.priority} /></Info>
             {p.releasedAt && <Info label="Released">{formatDateTime(p.releasedAt)}</Info>}
             {p.remarks && <Info label="Remarks">{p.remarks}</Info>}
@@ -247,7 +398,9 @@ export function PjoDetailPage() {
         </Card>
       </div>
       {(p.status === "RELEASED" || p.status === "CLOSED") && <PjoCompletionCard pjoId={p.id} />}
-      <Card
+      {!p.splitJobs && p.workOrders[0] && <PjoJob workOrderId={p.workOrders[0].id} />}
+      {!p.splitJobs && p.status === "DRAFT" && <p className="rounded-md bg-info-soft px-4 py-3 text-sm">Waiting for the planner. Nothing is on the shopfloor or in the machine schedule until this order is released.</p>}
+      {p.splitJobs && <Card
         title={`Job Orders (${p.workOrders.filter((w) => w.status !== "CANCELLED").length})`}
         actions={
           open &&
@@ -277,9 +430,11 @@ export function PjoDetailPage() {
             ))}
           </ul>
         )}
-      </Card>
+      </Card>}
+      {dialog === "edit" && <EditPjoDialog p={p} onClose={() => setDialog(null)} />}
+      {dialog === "release" && !p.splitJobs && <ReleasePjoDialog p={p} onClose={() => setDialog(null)} />}
       {dialog === "wo" && <JobOrderDialog pjo={p} onClose={() => setDialog(null)} />}
-      {dialog === "release" && (
+      {dialog === "release" && p.splitJobs && (
         <NoteConfirmDialog
           title={`Release ${p.pjoNo}?`}
           message={`The current revisions of ${p.bom.fatherCode} are frozen on this order. Its Job Orders can then be released to the shopfloor.`}
@@ -293,7 +448,7 @@ export function PjoDetailPage() {
       {dialog === "cancel" && (
         <NoteConfirmDialog
           title={`Cancel ${p.pjoNo}?`}
-          message="Only possible before production starts. Its Job Orders are cancelled too, with any MRS that never moved material. An MRS with material out stays open so the unused material can be returned."
+          message="Only possible before production starts. Its job is cancelled too, with any MRS that never moved material. An MRS with material out stays open so the unused material can be returned."
           confirmLabel="Cancel order"
           tone="danger"
           run={(reason) => api.post(`/planning/production-job-orders/${p.id}/cancel`, { reason })}
@@ -329,7 +484,7 @@ export function JobOrderListPage() {
   const description =
     tab === "daily"
       ? "Job Orders waiting to start, in production, and completed on the chosen day."
-      : "The jobs the shopfloor runs. Each one comes from a Production Job Order.";
+      : "The jobs the shopfloor runs: released Production Job Orders, and the Job Orders of older orders.";
   // Old link: the schedule is its own page now.
   if (raw === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
   return (
@@ -356,7 +511,7 @@ function JobOrderList() {
           <p className="font-medium whitespace-nowrap">
             {w.woNo} {w.sample && <Badge tone="warning">Sample</Badge>}
           </p>
-          <p className="text-xs text-muted">{w.pjoNo}</p>
+          <p className="text-xs text-muted">{w.pjoNo === w.woNo ? w.customerRef : w.pjoNo}</p>
         </div>
       ),
     },
@@ -436,17 +591,22 @@ function JobOrderList() {
   );
 }
 
-type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "priority" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess } | { kind: "reject"; step: WoProcess };
+type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "priority" } | { kind: "early" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess } | { kind: "reject"; step: WoProcess };
 
 export function JobOrderDetailPage() {
   const { id = "" } = useParams();
+  const { can } = useAuth();
+  const { search } = useLocation();
   const wo = useWorkOrder(id);
   if (wo.isPending) return <LoadingState />;
   if (wo.error) return <ErrorState error={wo.error} onRetry={() => void wo.refetch()} />;
+  // One order, one job: the order's page shows it (the step's tab is kept).
+  if (!wo.data.pjo.splitJobs && can("planning.pjo.view")) return <Navigate to={`/planning/production-job-order/${wo.data.pjo.id}${search}`} replace />;
   return <JobOrderDetail wo={wo.data} refetch={() => void wo.refetch()} />;
 }
 
-function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
+/** `embedded`: the work part only, inside the page of an order that is one job. */
+function JobOrderDetail({ wo, refetch, embedded }: { wo: WoView; refetch: () => void; embedded?: boolean }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (["journey", "conversion", "reconciliation"] as const).find((t) => t === params.get("tab")) ?? "route";
@@ -456,15 +616,10 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
   const workable = ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"].includes(wo.status);
   const allDone = wo.processes.every((p) => p.status === "COMPLETED");
   const last = wo.processes[wo.processes.length - 1];
-  return (
-    <>
-      <PageHeader
-        title={wo.woNo}
-        description={`${wo.pjo.labelDescription} (${wo.pjo.fatherCode})`}
-        crumbs={[{ label: "Planning" }, { label: "Job Order", to: "/planning/job-order" }, { label: wo.woNo }]}
-        actions={
+  const single = !wo.pjo.splitJobs;
+  const actions = (
           <>
-            {wo.pjo.sample && <SampleNotice sample={wo.pjo.sample} />}
+            {!embedded && wo.pjo.sample && <SampleNotice sample={wo.pjo.sample} />}
             <PrintDocumentButton type="JOB_ORDER" id={wo.id} label="Print traveller" />
             <Button icon={<BarcodeIcon className="size-4" />} onClick={() => setDialog({ kind: "barcode" })}>
               Barcode
@@ -479,7 +634,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
             {wo.status !== "COMPLETED" && wo.status !== "CANCELLED" && can("planning.jo.release") && (
               <>
                 {wo.status !== "PLANNED" && <Button onClick={() => setDialog({ kind: "priority" })}>Priority</Button>}
-                {(wo.status === "PLANNED" || wo.status === "RELEASED") && <Button onClick={() => setDialog({ kind: "cancel" })}>Cancel</Button>}
+                {!single && (wo.status === "PLANNED" || wo.status === "RELEASED") && <Button onClick={() => setDialog({ kind: "cancel" })}>Cancel</Button>}
               </>
             )}
             {wo.status === "PLANNED" && can("planning.jo.release") && (
@@ -487,16 +642,43 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
                 Release to shopfloor
               </Button>
             )}
-            {workable && allDone && can("planning.jo.complete") && (
+            {!single && workable && allDone && can("planning.jo.complete") && (
               <Button variant="primary" onClick={() => setDialog({ kind: "complete" })}>
                 Confirm completion
               </Button>
             )}
           </>
-        }
-      />
+  );
+  return (
+    <>
+      {embedded ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <h2 className="font-display text-lg font-semibold">Production</h2>
+          <StatusBadge kind="wo" value={wo.status} />
+          {last && <span className="text-sm text-muted">{formatQty(last.quantities.good)} of {formatQty(wo.quantity)} {wo.uom} finished</span>}
+          <div className="flex-1" />
+          {actions}
+        </div>
+      ) : (
+        <PageHeader
+          title={wo.woNo}
+          description={`${wo.pjo.labelDescription} (${wo.pjo.fatherCode})`}
+          crumbs={[{ label: "Planning" }, { label: "Job Order", to: "/planning/job-order" }, { label: wo.woNo }]}
+          actions={actions}
+        />
+      )}
       {wo.status === "ON_HOLD" && <div className="mb-4 rounded-lg edge bg-danger-soft px-4 py-3 text-sm text-danger">On hold: {wo.holdReason}</div>}
-      <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      {wo.startBlockers.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg edge bg-warning-soft px-4 py-3 text-sm">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Can't start yet</p>
+            {wo.startBlockers.map((b) => <p key={b.code}>{b.message}</p>)}
+          </div>
+          {can("shopfloor.start.early") && wo.startBlockers.some((b) => b.code === "NOT_PLANNED_YET") && <Button onClick={() => setDialog({ kind: "early" })}>Allow early start</Button>}
+        </div>
+      )}
+      {wo.earlyStart && wo.status === "RELEASED" && <p className="mb-4 text-sm text-muted">Early start allowed{wo.earlyStart.by ? ` by ${wo.earlyStart.by}` : ""}, {formatDateTime(wo.earlyStart.at)}: {wo.earlyStart.note}</p>}
+      {!embedded && <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <Card title="Job Order">
           <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">
             <Info label="Status"><StatusBadge kind="wo" value={wo.status} /></Info>
@@ -526,7 +708,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
             </div>
           </div>
         </Card>
-      </div>
+      </div>}
 
       <JobSpecCard workOrderId={wo.id} />
       <WorkOrderToolsCard workOrderId={wo.id} artworkRevision={wo.pjo.artworkRevision} />
@@ -569,6 +751,7 @@ function JobOrderDetail({ wo, refetch }: { wo: WoView; refetch: () => void }) {
       )}
 
       {dialog?.kind === "edit" && <JobOrderDialog wo={wo} onClose={close} />}
+      {dialog?.kind === "early" && <EarlyStartDialog wo={wo} onClose={close} />}
       {dialog?.kind === "priority" && <PriorityDialog wo={wo} onClose={close} />}
       {dialog?.kind === "authorize" && <AuthorizeDialog wo={wo} step={dialog.step} onClose={close} />}
       {dialog?.kind === "reject" && <ApproveRejectDialog step={dialog.step} uom={wo.uom} onClose={close} />}
