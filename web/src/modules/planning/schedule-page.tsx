@@ -1,7 +1,7 @@
 import { withParams } from "@/components/forms";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronLeft, ChevronRight, Lock, Siren, Wand2 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { DataTable, ErrorState, LoadingState, Paged, PageHeader, SearchInput, type Column } from "@/components/common";
 import { StatusBadge } from "@/components/status";
@@ -105,7 +105,7 @@ function ScheduleBoard() {
           <RunStrip run={run} />
           <DeliveryCheck onOpen={setWip} />
           <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} />
-          {run && <OperationList run={run} onOpen={setWip} />}
+          {run && run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
         </>
       )}
 
@@ -143,28 +143,8 @@ export function RunStrip({ run }: { run: ScheduleRun | null }) {
   );
 }
 
-function OperationList({ run, onOpen }: { run: ScheduleRun; onOpen: (workOrderId: string) => void }) {
-  const [q, setQ] = useState("");
-  const rows = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const list = [...run.operations].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
-    return s ? list.filter((o) => [o.woNo, o.pjoNo, o.fatherCode, o.process, o.customerRef].some((v) => v?.toLowerCase().includes(s))) : list;
-  }, [run.operations, q]);
-  return (
-    <>
-      <DataTable
-        columns={opColumns(onOpen)}
-        rows={rows}
-        rowKey={(o) => o.id}
-        toolbar={<SearchInput value={q} onChange={setQ} placeholder="Search Job Order, process, Part Code" />}
-        empty={<p className="px-4 py-8 text-center text-sm text-muted">Nothing planned in these days.</p>}
-      />
-      {run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
-    </>
-  );
-}
-
-function opColumns(onOpen?: (workOrderId: string) => void): Column<ScheduleOp>[] {
+/** Steps of a calculated plan, checked before it is applied. The page itself shows them on the timeline only. */
+function opColumns(): Column<ScheduleOp>[] {
   return [
     { key: "start", header: "Start", cell: (o) => (
         <span className="whitespace-nowrap tabular-nums">
@@ -175,7 +155,7 @@ function opColumns(onOpen?: (workOrderId: string) => void): Column<ScheduleOp>[]
       ) },
     { key: "end", header: "End", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap tabular-nums">{time(o.plannedEnd)}{new Date(o.plannedEnd).toDateString() !== new Date(o.plannedStart).toDateString() ? ` (${formatDate(o.plannedEnd)})` : ""}</span> },
     { key: "seq", header: "#", className: "w-10 tabular-nums", cell: (o) => o.seq },
-    { key: "job", header: "Job Order", cell: (o) => (onOpen ? <button type="button" onClick={() => onOpen(o.workOrderId)} className="font-medium whitespace-nowrap text-primary hover:underline">{o.woNo}</button> : <span className="font-medium whitespace-nowrap">{o.woNo}</span>) },
+    { key: "job", header: "Job Order", cell: (o) => <span className="font-medium whitespace-nowrap">{o.woNo}</span> },
     { key: "step", header: "Step", cell: (o) => `${o.stepSeq}. ${o.process}` },
     { key: "machine", header: "Machine", cell: (o) => <span className="whitespace-nowrap">{o.machineCode}</span> },
     { key: "qty", header: "Qty", className: "text-right", hideOnMobile: true, cell: (o) => <span className="whitespace-nowrap tabular-nums">{formatQty(o.qty)} {o.uom}</span> },

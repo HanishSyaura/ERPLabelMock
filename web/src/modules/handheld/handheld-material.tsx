@@ -8,7 +8,7 @@ import { api, qs } from "@/lib/api";
 import { formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
 import { lotNote, MOVEMENT_LABEL, MOVEMENT_PATH, MOVEMENT_PERMISSION, useLineLots, type MovementType, type MrsDetail, type MrsLineView, type MrsRow } from "@/modules/planning/ops-api";
-import { ScreenTitle } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { ScanBox } from "./scan-box";
 import { TxButton, TxError, useTransaction } from "./transaction";
 import { Actions, Alert, allowLeave, ErrorPanel, FormScreen, Loading, Panel, QtyInput, ResultPanel, RowButton, Section, TextInput, Tile } from "./ui";
@@ -45,6 +45,7 @@ function lineLimit(type: MovementType, l: MrsLineView) {
 }
 
 export function HandheldMaterial() {
+  const listPath = useListPath("material");
   const { type: slug = "" } = useParams();
   const type = SLUG[slug];
   const { can } = useAuth();
@@ -72,7 +73,7 @@ export function HandheldMaterial() {
     );
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4">
-      <ScreenTitle icon={task.icon} title={task.label} sub={task.hint} onBack={() => (mrsId ? steps.back("mrs") : navigate("/hh?home=1"))} />
+      <ScreenTitle icon={task.icon} title={task.label} sub={task.hint} onBack={() => (mrsId ? steps.back("mrs") : navigate(listPath))} />
       {mrsId ? <PickLine type={type} mrsId={mrsId} onPick={(line) => steps.open({ line })} /> : <FindMrs type={type} />}
     </div>
   );
