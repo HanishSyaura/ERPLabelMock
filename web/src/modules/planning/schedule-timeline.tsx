@@ -1,9 +1,10 @@
 import { Siren } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { StatusBadge } from "@/components/status";
 import { Badge, Card } from "@/components/ui";
 import { cn, formatDate, formatQty } from "@/lib/utils";
+import { DragLabel, useQueueDrag, type CutDrop } from "./queue-drag";
 import { hours, type BoardSession, type ScheduleBoard, type ScheduleOp, type Span } from "./schedule-api";
 
 /** "MATERIAL_JAM" -> "material jam" */
@@ -16,7 +17,13 @@ export const downReason = (r: string) => REASON[r] ?? r.replace(/_/g, " ").toLow
  * come from the server as working parts, so breaks, downtime and time outside
  * the shifts stay blank. One row per machine, one column per hour; a day is
  * always 24 hours from the first shift (user request 2026-12-24).
+ *
+ * Cut queue by drag and drop (user request 2026-12-24): a planned bar can be
+ * dropped in one place only, the front of its machine's queue, right after the
+ * job running now. Dropping changes nothing by itself: `onCut` asks for the
+ * reason and shows the impact first.
  */
+
 
 type Kind = "MADE" | ScheduleOp["queue"];
 export const LOOK: Record<Kind, { bar: string; label: string }> = {
@@ -129,7 +136,7 @@ function lanes(bars: Bar[]) {
   });
 }
 
-export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; onOpen: (workOrderId: string) => void; onMachine: (machineId: string) => void }) {
+export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleBoard; onOpen: (workOrderId: string) => void; onMachine: (machineId: string) => void; /** Missing = the user may not cut the queue. */ onCut?: (drop: CutDrop) => void }) {
   const [hover, setHover] = useState<{ bar: Bar; x: number; top: number; bottom: number } | null>(null);
   const now = Date.now();
   const bars = buildBars(board, now);
@@ -142,6 +149,12 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
   const ops = board.run?.operations ?? [];
   // No bar for these: nobody knows when they can run.
   const waiting = now < end ? ops.filter((o) => o.waiting) : [];
+  const drag = useQueueDrag<Bar>((b) => onCut?.({ workOrderId: b.workOrderId, woNo: b.woNo, woProcessId: b.op!.woProcessId, process: b.process, machineId: b.machineId, machineCode: codeOf(b.machineId) }));
+  const shown = drag.active?.item ?? hover?.bar;
+  const runningOn = (machineId: string) => bars.find((b) => b.machineId === machineId && b.session && !b.session.checkOutAt);
+  const queued = (b: Bar) => !b.session && !!b.op && b.op.stepStatus !== "RUNNING";
+  /** Not running and not first already. Another day shows only its own bars, so there the queue before it is not known. */
+  const canCut = (b: Bar) => !!onCut && queued(b) && (start > now || bars.some((x) => x.machineId === b.machineId && x.workOrderId !== b.workOrderId && queued(x) && x.start < b.start));
   const waitingText = (o: ScheduleOp) => `${shortNo(o.woNo)}${o.stopped ? ` (${formatQty(o.stopped.leftQty)} ${o.uom} left)` : ""}`;
 
   const columns = Math.round(span / HOUR);
@@ -176,6 +189,7 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
     const main = parts.reduce((a, p) => (p.end - p.start > a.end - a.start ? p : a));
     const running = !!b.session && !b.session.checkOutAt;
     const machine = codeOf(b.machineId);
+    const movable = canCut(b);
     const show = (x: number, el: Element) => {
       const box = el.getBoundingClientRect();
       setHover({ bar: b, x, top: box.top, bottom: box.bottom });
@@ -191,7 +205,12 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
         <button
           key={b.key + p.start}
           type="button"
-          onClick={() => (setHover(null), onOpen(b.workOrderId))}
+          onClick={() => {
+            if (drag.justDragged()) return;
+            setHover(null);
+            onOpen(b.workOrderId);
+          }}
+          onPointerDown={movable ? (e) => drag.start(e, b) : undefined}
           onMouseEnter={(e) => show(e.clientX, e.currentTarget)}
           onMouseLeave={() => setHover(null)}
           onFocus={(e) => e.currentTarget.matches(":focus-visible") && show(e.currentTarget.getBoundingClientRect().left, e.currentTarget)}
@@ -201,7 +220,8 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
             "absolute h-10 overflow-hidden rounded-sm border-[1.5px] border-edge px-1.5 text-left text-xs leading-tight transition-opacity focus-visible:outline-2 focus-visible:outline-focus",
             LOOK[p.made ? "MADE" : b.kind].bar,
             b.overdue && "border-dashed",
-            hover && hover.bar.workOrderId !== b.workOrderId && "opacity-30",
+            movable && "cursor-grab select-none",
+            shown && shown.workOrderId !== b.workOrderId && "opacity-30",
           )}
           style={{ left: `${left}%`, width: `${Math.max(0.4, Math.min(100, pos(p.end)) - left)}%`, top: top + lane * 44 }}
         >
@@ -222,6 +242,7 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
 
   return (
     <Card title="Timeline">
+      {bars.some(canCut) && <p className="mb-3 text-sm text-muted">To put a planned job first, drag its bar to the marked place on the same machine. You give the reason and see the impact before anything changes.</p>}
       {oneDay && !board.shifts.length && (
         <p className="mb-3 text-sm">
           <b>No shift on this day.</b> Nothing is planned here. Shifts, holidays and overtime days are set in the{" "}
@@ -313,6 +334,7 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
                         );
                       })}
                       {placed.map((p) => renderBar(p.bar, p.lane, top))}
+                      {drag.active?.item.machineId === m.id && <DropZone zone={drag.zone} over={drag.active.over} front={pos(Math.max(now, runningOn(m.id)?.end ?? now))} bar={pos(drag.active.item.start)} after={runningOn(m.id) && shortNo(runningOn(m.id)!.woNo)} />}
                       {now > start && now < end && <span className="pointer-events-none absolute inset-y-0 border-l-2 border-danger" style={{ left: `${pos(now)}%` }} aria-hidden />}
                     </div>
                   </div>
@@ -347,13 +369,29 @@ export function Timeline({ board, onOpen, onMachine }: { board: ScheduleBoard; o
           </li>
         )}
       </ul>
-      {hover && <HoverCard {...hover} machine={codeOf(hover.bar.machineId)} />}
+      {hover && !drag.active && <HoverCard {...hover} machine={codeOf(hover.bar.machineId)} canCut={canCut(hover.bar)} />}
+      {drag.active && <DragLabel {...drag.active} title={`${drag.active.item.woNo}, ${drag.active.item.process}`} place={`the marked place on ${codeOf(drag.active.item.machineId)}`} />}
     </Card>
   );
 }
 
+/** The front of a machine's queue: the only place a bar can be dropped. */
+function DropZone({ zone, over, front, bar, after }: { zone: RefObject<HTMLDivElement | null>; over: boolean; front: number; bar: number; after?: string }) {
+  return (
+    <div
+      ref={zone}
+      className={cn("pointer-events-none absolute inset-y-0 z-[5] w-44 scroll-ml-40 overflow-hidden rounded-sm border-2 border-dashed border-primary px-2 py-1 text-xs leading-tight", over ? "bg-primary text-primary-content" : "bg-surface text-text")}
+      // At the front of the queue, but always in view and never on the dragged bar itself: a small slip must not count as a drop.
+      style={{ left: `max(0px, min(${front}%, ${bar}% - 11rem, 100% - 11rem))` }}
+    >
+      <span className="block font-semibold">Put first</span>
+      <span className="block truncate">{after ? `After ${after}, running now` : "Next on this machine"}</span>
+    </div>
+  );
+}
+
 /** Details next to the pointer (or the focused bar). */
-function HoverCard({ bar: b, x, top, bottom, machine }: { bar: Bar; x: number; top: number; bottom: number; machine: string }) {
+function HoverCard({ bar: b, x, top, bottom, machine, canCut }: { bar: Bar; x: number; top: number; bottom: number; machine: string; canCut: boolean }) {
   const s = b.session;
   const running = !!s && !s.checkOutAt;
   const below = bottom + 260 < window.innerHeight;
@@ -400,7 +438,7 @@ function HoverCard({ bar: b, x, top, bottom, machine }: { bar: Bar; x: number; t
         ))}
       </dl>
       {b.kind === "CUT_QUEUE" && b.op?.cutQueue?.reason && <p className="mt-2 border-t border-line pt-2">Goes first: {b.op.cutQueue.reason}</p>}
-      <p className="mt-2 text-xs text-muted">Click to see the progress of every step</p>
+      <p className="mt-2 text-xs text-muted">Click to see the progress of every step{canCut && ". Drag to put it first"}</p>
     </div>
   );
 }
