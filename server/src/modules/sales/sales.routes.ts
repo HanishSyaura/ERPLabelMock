@@ -7,7 +7,7 @@ import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
-import { refreshEstimates } from "../planning/estimate.service";
+import { refreshEstimates, suggestDelivery } from "../planning/estimate.service";
 import { statusIn } from "../planning/orders.routes";
 import type { Actor } from "../planning/orders.service";
 import * as quotes from "./quotation.service";
@@ -63,7 +63,7 @@ const orderSchema = z.object({
   customerPoNo: text(60),
   remarks: text(500),
   lines: z
-    .array(z.object({ bomId: z.uuid({ message: "Choose a Part Code" }), quantity: qty, deliveryDate: z.coerce.date({ message: "Enter the delivery date" }), unitPrice: z.union([z.literal(""), unitPrice]).nullish() }))
+    .array(z.object({ bomId: z.uuid({ message: "Choose a Part Code" }), quantity: qty, deliveryDate: z.coerce.date({ message: "Enter the delivery date" }), urgent: z.boolean().default(false), urgentReason: text(500), unitPrice: z.union([z.literal(""), unitPrice]).nullish() }))
     .min(1, "Add at least one Part Code")
     .max(50),
 });
@@ -127,6 +127,11 @@ export function salesRoutes(deps: Deps) {
     const f = query(req, z.object({ customerId }));
     res.json(ok((await orders.customerLabels(db, f.customerId)).map(({ quoted: _q, ...l }) => l)));
   });
+  /** When production can be ready with these quantities; nothing is stored. */
+  r.post("/delivery-dates", requirePermission("sales.order.manage"), async (req, res) => {
+    const input = body(req, z.object({ lines: z.array(z.object({ bomId: z.uuid(), quantity: qty })).min(1).max(50) }));
+    res.json(ok(await suggestDelivery(db, deps.now(), input.lines)));
+  });
   r.get("/orders", requirePermission("sales.order.view"), async (req, res) => {
     const f = query(req, listSchema);
     const status = statusIn(f.status, ["DRAFT", "CONFIRMED", "CANCELLED"] as const);
@@ -138,18 +143,23 @@ export function salesRoutes(deps: Deps) {
   });
   r.post("/orders", requirePermission("sales.order.manage"), async (req, res) => {
     const input = body(req, orderSchema);
-    const x = await db.$transaction((tx) => orders.createSalesOrder(tx, actor(req), input, deps.now()));
+    const ready = await suggestDelivery(db, deps.now(), input.lines);
+    const x = await db.$transaction((tx) => orders.createSalesOrder(tx, actor(req), input, ready, deps.now()));
     res.status(201).json(ok({ id: x.id, soNo: x.soNo }));
   });
   r.put("/orders/:id", requirePermission("sales.order.manage"), async (req, res) => {
     const { id } = params(req, idParam);
     const input = body(req, orderSchema);
-    await db.$transaction((tx) => orders.updateSalesOrder(tx, actor(req), id, input));
+    const ready = await suggestDelivery(db, deps.now(), input.lines);
+    await db.$transaction((tx) => orders.updateSalesOrder(tx, actor(req), id, input, ready, deps.now()));
     res.json(ok({ id }));
   });
   r.post("/orders/:id/send", requirePermission("sales.order.manage"), async (req, res) => {
     const { id } = params(req, idParam);
-    const made = await db.$transaction((tx) => orders.sendToProduction(tx, actor(req), id, deps.now()), { timeout: 30_000 });
+    const lines = await orders.linesToSend(db, id);
+    const dates = lines.length ? await suggestDelivery(db, deps.now(), lines.map((l) => ({ bomId: l.bomId, quantity: l.quantity.toString() }))) : [];
+    const ready = new Map(lines.map((l, i) => [l.lineNo, dates[i]!]));
+    const made = await db.$transaction((tx) => orders.sendToProduction(tx, actor(req), id, ready, deps.now()), { timeout: 30_000 });
     await estimate();
     res.json(ok({ status: "CONFIRMED", productionJobOrders: made }));
   });

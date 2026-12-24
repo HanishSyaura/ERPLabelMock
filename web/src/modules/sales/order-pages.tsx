@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { DataTable, ErrorState, LoadingState, PageHeader, SearchInput, type Column } from "@/components/common";
 import { FormDialog, useUrlFilters } from "@/components/forms";
 import { StatusBadge } from "@/components/status";
-import { Button, Card, Field, Input, Select } from "@/components/ui";
+import { Badge, Button, Card, Field, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import { formatDate, formatDateTime, formatQty } from "@/lib/utils";
 import { useAuth } from "@/stores/auth";
@@ -86,7 +86,10 @@ function LineCard({ line: l }: { line: SalesOrderLine }) {
           <Info label="Quantity"><span className="font-medium">{formatQty(l.quantity)} {l.uom}</span></Info>
           <Info label="Unit price">{formatPrice(l.unitPrice)}<span className="block text-xs text-muted">{l.priceSource ?? "Typed by Sales"}</span></Info>
           <Info label="Amount">{Number(l.amount).toLocaleString("en-MY", { minimumFractionDigits: 2 })}</Info>
-          <Info label="Delivery date">{formatDate(l.deliveryDate)}</Info>
+          <Info label="Delivery date">
+            <span className="font-medium">{formatDate(l.deliveryDate)}</span> {l.urgent && <Badge tone="warning">Urgent</Badge>}
+            {(l.urgent || l.suggestedDate) && <span className="block text-xs text-muted">{l.urgent ? `Customer's date${l.suggestedDate ? `, production's was ${formatDate(l.suggestedDate)}` : ""}. ${l.urgentReason ?? ""}` : l.suggestedDate && l.deliveryDate > l.suggestedDate ? `Customer's later date, production is ready on ${formatDate(l.suggestedDate)}` : "Date from production"}</span>}
+          </Info>
         </dl>
         <dl className="grid content-start gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[7rem_1fr]">
           <Info label="Description">{l.label.labelDescription}</Info>

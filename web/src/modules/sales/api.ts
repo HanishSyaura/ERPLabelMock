@@ -96,11 +96,25 @@ export interface SalesOrderLine {
   quantity: string;
   uom: string;
   deliveryDate: string;
+  /** The day production could be ready when the line was saved. */
+  suggestedDate: string | null;
+  urgent: boolean;
+  urgentReason: string | null;
   unitPrice: string;
   amount: string;
   priceSource: string | null;
   label: SalesLabel;
   pjo: { id: string; pjoNo: string; status: PjoStatus; jobStatus: WoStatus | null; estimatedStart: string | null; estimatedEnd: string | null; estimateNote: string | null } | null;
+}
+/** What production says about a quantity, worked out from the released Master Card and the orders already there. */
+export interface DeliverySuggestion {
+  /** "YYYY-MM-DD"; null = can't be worked out, see `note`. */
+  date: string | null;
+  readyAt: string | null;
+  steps: { process: string; machine: string; start: string; end: string; minutes: number }[];
+  /** When it is put before every order not started yet. */
+  urgentDate: string | null;
+  note: string | null;
 }
 export interface SalesOrder {
   id: string;
@@ -165,6 +179,9 @@ export const useSalesOrder = (id: string) => useQuery({ queryKey: ["sales", "ord
 export const useDeliveries = (p: ListParams) => useQuery({ queryKey: ["sales", "deliveries", p], queryFn: () => api.list<DeliveryRow>(`/sales/delivery-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const useDelivery = (id: string) => useQuery({ queryKey: ["sales", "deliveries", "detail", id], queryFn: () => api.get<DeliveryOrder>(`/sales/delivery-orders/${id}`), enabled: !!id });
 export const useSalesLabels = (customerId: string) => useQuery({ queryKey: ["sales", "labels", customerId], queryFn: () => api.get<SalesLabel[]>(`/sales/labels${qs({ customerId })}`), enabled: !!customerId });
+/** Reads only: a POST because it takes every line at once (they wait for the same machines). */
+export const useDeliveryDates = (lines: { bomId: string; quantity: string }[]) =>
+  useQuery({ queryKey: ["sales", "delivery-dates", lines], queryFn: () => api.post<DeliverySuggestion[]>("/sales/delivery-dates", { lines }), enabled: lines.length > 0, staleTime: 60_000 });
 
 export const quotationRef = (x: { quotationNo: string; revisionNo: number }) => (x.revisionNo ? `${x.quotationNo} (R${x.revisionNo})` : x.quotationNo);
 /** "0.08" -> "0.080": prices show at least three decimals, like the customer's quotation. */

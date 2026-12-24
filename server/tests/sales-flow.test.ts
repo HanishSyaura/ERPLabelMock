@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
+import { dayKey } from "../src/lib/day";
 import { tierFor } from "../src/modules/sales/price";
 import { setupDb } from "./db-helpers";
 
@@ -160,6 +161,53 @@ describe("sales order", () => {
     expect(await t.db.materialRequisition.count()).toBe(0);
     expect((await sales.post(`/sales/orders/${id}/send`).expect(422)).body.code).toBe("NOTHING_TO_SEND");
     expect((await sales.put(`/sales/orders/${id}`, orderBody([{ bomId: bom.id, quantity: 1, deliveryDate: "2026-11-20" }])).expect(422)).body.code).toBe("SALES_ORDER_NOT_DRAFT");
+  });
+
+  it("takes the delivery date from production, and an earlier one only for an urgent customer", async () => {
+    const bom = await readyLabel();
+    const ask = async (lines: object[], by = sales) => (await by.post("/sales/delivery-dates", { lines }).expect(200)).body.data;
+    // 20 min setup + 100 labels a minute, on a machine that never stops: 6 000 = 80 min, 720 000 = 5 days and 20 min.
+    const now = t.clock.now().getTime();
+    const [small] = await ask([{ bomId: bom.id, quantity: 6000 }]);
+    expect(small).toMatchObject({ date: dayKey(new Date(now + 80 * 60_000)), note: null, steps: [{ process: "Printing", machine: "FX-01", minutes: 80 }] });
+    const [first, second] = await ask([{ bomId: bom.id, quantity: 720_000 }, { bomId: bom.id, quantity: 720_000 }]);
+    expect(first.date).toBe(dayKey(new Date(now + 7220 * 60_000)));
+    expect(second.date).toBe(dayKey(new Date(now + 14_440 * 60_000)));
+    expect(await t.db.scheduleRun.count()).toBe(0);
+    await op.post("/sales/delivery-dates", { lines: [{ bomId: bom.id, quantity: 1 }] }).expect(403);
+
+    // Not earlier than production's date, and urgent only with a reason.
+    const line = { bomId: bom.id, quantity: 720_000, deliveryDate: dayKey(new Date(now + 24 * 3_600_000)) };
+    const early = await sales.post("/sales/orders", orderBody([line])).expect(422);
+    expect(early.body.issues).toMatchObject([{ path: "lines.0.deliveryDate", message: expect.stringContaining("Production is ready on") }]);
+    expect((await sales.post("/sales/orders", orderBody([{ ...line, urgent: true }])).expect(422)).body.issues).toMatchObject([{ path: "lines.0.urgentReason" }]);
+    expect((await sales.post("/sales/orders", orderBody([{ ...line, urgent: true, urgentReason: "Launch", deliveryDate: "2020-01-01" }])).expect(422)).body.issues).toMatchObject([{ path: "lines.0.deliveryDate", message: "This day has passed" }]);
+
+    // A later day needs no reason and keeps the normal priority.
+    const later = await newOrder([{ ...line, deliveryDate: dayKey(new Date(now + 40 * 24 * 3_600_000)) }]);
+    expect((await sales.get(`/sales/orders/${later}`).expect(200)).body.data.lines).toMatchObject([{ urgent: false, suggestedDate: `${first.date}T00:00:00.000Z` }]);
+
+    const normal = await newOrder([{ ...line, deliveryDate: first.date }]);
+    const waiting = await newOrder([{ ...line, deliveryDate: first.date }]);
+    const urgent = await newOrder([{ ...line, urgent: true, urgentReason: "Launch moved forward" }]);
+    expect((await sales.get(`/sales/orders/${urgent}`).expect(200)).body.data.lines).toMatchObject([{ urgent: true, urgentReason: "Launch moved forward", deliveryDate: `${line.deliveryDate}T00:00:00.000Z`, suggestedDate: `${first.date}T00:00:00.000Z` }]);
+    const [n] = await send(normal);
+    // The second draft was promised the same day: now it is behind the first one.
+    const moved = await sales.post(`/sales/orders/${waiting}/send`).expect(422);
+    expect(moved.body.code).toBe("DELIVERY_DATE_MOVED");
+    // Behind the order just sent, but as soon as that one when it is put first.
+    expect((await ask([line]))[0]).toMatchObject({ date: second.date, urgentDate: first.date });
+    const [u] = await send(urgent);
+    expect((await pjoOf(n!.id)).priority).toBe("NORMAL");
+    expect((await pjoOf(u!.id)).priority).toBe("URGENT");
+  });
+
+  it("says why production has no date, and then only an urgent order can be saved", async () => {
+    const bom = await readyLabel("Round lid label", false);
+    const line = { bomId: bom.id, quantity: 6000, deliveryDate: "2026-11-30" };
+    expect((await sales.post("/sales/delivery-dates", { lines: [line] }).expect(200)).body.data[0]).toMatchObject({ date: null, urgentDate: null, note: expect.stringContaining("no routine") });
+    expect((await sales.post("/sales/orders", orderBody([line])).expect(422)).body.issues[0].message).toContain("Production can't work out a date");
+    await newOrder([{ ...line, urgent: true, urgentReason: "Agreed with the planner" }]);
   });
 
   it("cancels its draft orders, not a released one, and can send a cancelled line again", async () => {

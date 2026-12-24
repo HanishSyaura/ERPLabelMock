@@ -3258,6 +3258,11 @@ model SalesOrderLine {
   quantity     Decimal             @db.Decimal(18, 4)
   uom          String              @db.VarChar(10)
   deliveryDate DateTime            @map("delivery_date") @db.Date
+  /// The day production could be ready, worked out when the line was saved; null = it could not be worked out.
+  suggestedDate DateTime?          @map("suggested_date") @db.Date
+  /// The customer needs it earlier than that: the date is the customer's, and production gets it as URGENT.
+  urgent       Boolean             @default(false)
+  urgentReason String?             @map("urgent_reason") @db.VarChar(500)
   unitPrice    Decimal             @map("unit_price") @db.Decimal(18, 6)
   /// Quotation tier the price came from, e.g. "QT-2026-00001 R1, from 5000"; null = typed by Sales.
   priceSource  String?             @map("price_source") @db.VarChar(120)
