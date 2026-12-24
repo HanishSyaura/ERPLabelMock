@@ -7,7 +7,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { RecordLabelDialog } from "@/modules/labels/record-label";
 import { DataTable, ErrorState, LoadingState, PageHeader, Paged, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge, statusLabel } from "@/components/status";
-import { Filter } from "@/components/table-tools";
+import { Filter, FilterText } from "@/components/table-tools";
 import { Badge, Button, Card, Field, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ReasonOption } from "./reason-select";
@@ -17,7 +17,7 @@ import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
 import { ReconciliationPanel } from "./reconciliation-panel";
-import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type FloorState, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoView } from "./api";
+import { jobCustomerLines, PJO_FILTERS, PRIORITIES, useJobCustomer, useProcesses, type PjoFilter, useRoutines, type FloorState, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoView } from "./api";
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
@@ -48,6 +48,11 @@ const PJO_STAGES: { id: PjoStage; label: string; empty: string; statuses: [strin
 
 const NO_JOB_FILTER = { jobStatus: "", due: "", completedFrom: "", completedOn: "" };
 
+/** The column filters in the address. */
+const pjoFilters = (get: (k: string) => string) => Object.fromEntries(PJO_FILTERS.map((k) => [k, get(k)])) as Record<PjoFilter, string>;
+/** Not shown for finished orders (no such column), so not kept when changing tab. */
+const OPEN_ONLY = { startFrom: "", startTo: "", endFrom: "", endTo: "", processId: "" };
+
 /** Old Daily jobs links (a tab until 2026-12-24): the same orders in the list. */
 function dailyTarget(section: string, date: string) {
   if (section === "completed") return `completedOn=${date || localDay()}`;
@@ -60,7 +65,7 @@ export function PjoListPage() {
   // The dashboard's figures open the orders whose job they counted, whatever their stage.
   const byJob = !!(get("jobStatus") || get("due") || get("completedFrom") || get("completedOn"));
   const stage = PJO_STAGES.find((s) => s.id === get("stage"))?.id ?? (byJob ? undefined : "planned");
-  const list = usePjos({ page: 1, pageSize: 1, q: get("q") });
+  const list = usePjos({ page: 1, pageSize: 1, q: get("q"), ...pjoFilters(get), ...OPEN_ONLY });
   const counts = list.data?.meta.stages;
   if (get("tab") === "daily") return <Navigate to={`/planning/production-job-order?${dailyTarget(get("section"), get("date"))}`} replace />;
   return (
@@ -69,7 +74,7 @@ export function PjoListPage() {
       <Tabs
         tabs={PJO_STAGES.map((s) => ({ id: s.id as string, label: <>{s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts?.[s.id] ?? "…"}</span></> }))}
         value={stage ?? ""}
-        onChange={(id) => set({ ...NO_JOB_FILTER, status: "", floor: "", stage: id })}
+        onChange={(id) => set({ ...NO_JOB_FILTER, ...OPEN_ONLY, status: "", floor: "", stage: id })}
       />
       <PjoTable key={stage ?? "all"} stage={stage} />
     </>
@@ -143,7 +148,9 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
   const navigate = useNavigate();
   const { get, set, page } = useUrlFilters();
   const [q, status, floor, jobStatus, due, completedFrom, completedOn] = [get("q"), get("status"), get("floor"), get("jobStatus"), get("due"), get("completedFrom"), get("completedOn")];
-  const list = usePjos({ page, q, status, stage, floor, jobStatus, due, completedFrom, completedOn });
+  const filter = pjoFilters(get);
+  const processes = useProcesses("ACTIVE");
+  const list = usePjos({ page, q, status, stage, floor, jobStatus, due, completedFrom, completedOn, ...filter });
   const current = PJO_STAGES.find((s) => s.id === stage);
   const finished = stage === "to_finish" || stage === "completed";
   const jobFilter = [
@@ -152,6 +159,29 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
     completedFrom && `Completed since ${formatDate(`${completedFrom}T00:00:00`)}`,
     completedOn && !finished && `Job completed on ${formatDate(`${completedOn}T00:00:00`)}`,
   ].filter(Boolean).join(", ");
+  const filtered = !!(status || floor || completedOn || Object.values(filter).some(Boolean));
+  const text = (k: PjoFilter, label: string, whole = false) => (
+    <Filter key={k} label={label} active={!!filter[k]}>
+      <FilterText label={label} whole={whole} value={filter[k]} onChange={(v) => set({ [k]: v })} />
+    </Filter>
+  );
+  const date = (k: PjoFilter, label: string) => (
+    <Filter key={k} label={label} active={!!filter[k]}>
+      <Input type="date" value={filter[k]} onChange={(e) => set({ [k]: e.target.value })} aria-label={label} />
+    </Filter>
+  );
+  const choice = (k: PjoFilter | "status", label: string, options: readonly (readonly [string, string])[]) => (
+    <Filter key={k} label={label} active={!!get(k)}>
+      <Select value={get(k)} onChange={(e) => set({ [k]: e.target.value })} aria-label={label}>
+        <option value="">All</option>
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </Select>
+    </Filter>
+  );
   const statusColumn: Column<PjoRow> = {
     key: "status",
     header: "Status",
@@ -228,16 +258,27 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
         toolbar={
           <>
             <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Part Code" />
-            {!!current?.statuses.length && (
-              <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-40" aria-label="Status">
-                <option value="">All statuses</option>
-                {current.statuses.map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </Select>
+            {text("pjoNo", "Production Job Order")}
+            {text("customer", "Customer")}
+            {text("salesOrder", "Sales order no.")}
+            {text("customerPo", "Customer PO no.")}
+            {text("partCode", "Part Code")}
+            {text("label", "Label Description")}
+            {text("qtyFrom", "Order Qty from", true)}
+            {text("qtyTo", "Order Qty to", true)}
+            {!finished && (
+              <>
+                {date("startFrom", "Estimated start from")}
+                {date("startTo", "Estimated start to")}
+                {date("endFrom", "Estimated end from")}
+                {date("endTo", "Estimated end to")}
+              </>
             )}
+            {date("requiredFrom", "Required from")}
+            {date("requiredTo", "Required to")}
+            {choice("priority", "Priority", PRIORITIES.map((v) => [v, statusLabel("priority", v)] as const))}
+            {!!current?.statuses.length && choice("status", "Status", current.statuses)}
+            {!finished && choice("processId", "Current process", (processes.data ?? []).map((p) => [p.id, p.name] as const))}
             {stage === "in_progress" && (
               <Filter label="Production now" active={!!floor}>
                 <Select value={floor} onChange={(e) => set({ floor: e.target.value })} aria-label="Production now">
@@ -255,6 +296,16 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
                 <Input type="date" value={completedOn} onChange={(e) => set({ completedOn: e.target.value })} aria-label="Job completed on" />
               </Filter>
             )}
+            {choice("material", "Material", [...["REQUESTED", "SHORT", "WAITING", "READY"].map((v) => [v, statusLabel("wms", v)] as const), ["NONE", "No material status"]])}
+            {text("artworkRev", "Artwork Rev", true)}
+            {text("bomRev", "BOM Rev", true)}
+            {filtered && (
+              <Filter label={"\u00a0"} active={false}>
+                <Button variant="ghost" onClick={() => set({ ...Object.fromEntries(PJO_FILTERS.map((k) => [k, ""])), status: "", floor: "", completedOn: "" })}>
+                  Clear filters
+                </Button>
+              </Filter>
+            )}
             {jobFilter && (
               <button type="button" onClick={() => set(NO_JOB_FILTER)} className="inline-flex items-center gap-1 rounded-md edge bg-info-soft px-2.5 py-1 text-xs font-medium" aria-label="Clear the filter">
                 {jobFilter} ×
@@ -268,7 +319,7 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
             )}
           </>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || floor || completedOn || jobFilter || !current ? "No Production Job Orders match your filters." : current.empty}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || filtered || jobFilter || !current ? "No Production Job Orders match your filters." : current.empty}</p>}
       />
   );
 }

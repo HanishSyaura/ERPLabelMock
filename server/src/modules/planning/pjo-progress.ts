@@ -44,6 +44,28 @@ export const FLOOR_WHERE: Record<FloorState, Prisma.ProductionJobOrderWhereInput
   PAUSED: { AND: [PJO_STAGE.in_progress], NOT: [running, onHold] },
 };
 
+/** Material statuses at the WMS, the worst first: an order shows the worst of its MRS. */
+export const MATERIAL_ORDER = ["REQUESTED", "SHORT", "WAITING", "READY"] as const;
+export const MATERIAL_FILTERS = [...MATERIAL_ORDER, "NONE"] as const;
+/** Orders by the material status they show; NONE = no status shown. */
+export function materialWhere(m: (typeof MATERIAL_FILTERS)[number]): Prisma.ProductionJobOrderWhereInput {
+  const has = (list: readonly (typeof MATERIAL_ORDER)[number][]): Prisma.ProductionJobOrderWhereInput => ({ workOrders: { some: { requisitions: { some: { status: { not: "CANCELLED" }, wmsStatus: { in: [...list] } } } } } });
+  if (m === "NONE") return { NOT: has(MATERIAL_ORDER) };
+  return { AND: [has([m])], NOT: has(MATERIAL_ORDER.slice(0, MATERIAL_ORDER.indexOf(m))) };
+}
+
+/** Open orders whose current step is this process: a running step, else the next one to do (as `current` below). */
+export async function pjosAtProcess(db: DbOrTx, processId: string): Promise<string[]> {
+  const rows = await db.$queryRaw<{ pjoId: string }[]>`
+    SELECT DISTINCT w.pjo_id AS pjoId
+    FROM work_order_processes s JOIN work_orders w ON w.id = s.work_order_id
+    WHERE s.process_id = ${processId} AND w.status NOT IN ('COMPLETED', 'CANCELLED') AND s.status <> 'COMPLETED'
+      AND (EXISTS (SELECT 1 FROM production_sessions r WHERE r.wo_process_id = s.id AND r.status = 'RUNNING')
+        OR (NOT EXISTS (SELECT 1 FROM production_sessions r WHERE r.work_order_id = w.id AND r.status = 'RUNNING')
+          AND NOT EXISTS (SELECT 1 FROM work_order_processes e WHERE e.work_order_id = w.id AND e.seq < s.seq AND e.status <> 'COMPLETED')))`;
+  return rows.map((r) => r.pjoId);
+}
+
 /** Progress of the orders whose production has started (the others are not in the map). */
 export async function pjoProgress(db: DbOrTx, pjoIds: string[], now: Date) {
   const jobs = pjoIds.length

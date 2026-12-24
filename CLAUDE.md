@@ -219,7 +219,7 @@ Run typecheck, test and build before declaring work done.
   Instruction show only when a card has them; Part Code and Art No are shown once.
 - **List filters (2026-12-23, user request):** one separate labelled `Filter` (`components/table-tools.tsx`) per column of a list, all filtered by
   the server. The Master Card list (`LABEL_FILTERS`) has them in the order of its columns: artwork with revision, Part Code, Label Description, Customer,
-  End User, UOM, Material Used, Status, Updated.
+  End User, UOM, Material Used, Status, Updated. The Production Job Order list too (`PJO_FILTERS`, 2026-12-24; they count in the numbers on its tabs).
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
@@ -256,7 +256,8 @@ Run typecheck, test and build before declaring work done.
 - **Zora UI concepts (2026-12-23, user request):** header: `ModuleSwitcher` ("Go to"), date and time, notifications as a
   dropdown (All / Unread, Mark all read; a row stays unread until opened), `HelpButton` (the user journeys; they are not in the sidebar, user request). Sidebar
   (`components/sidebar.tsx`): search, order, list / compact / grid, collapse, all kept per browser; Core and Configuration
-  group their pages in `sections` of `AREAS` (a new master page = add its id there). Every list with a toolbar (or
+  group their pages in `sections` of `AREAS` (a new master page = add its id there);
+  Sales and WMS list every page directly, one section per page, no sub-list (2026-12-24, user request). Every list with a toolbar (or
   `tools`) gets the grid tools in `DataTable`: `splitToolbar()` puts search left, choices with an "All" option
   (first option value "") behind Filter, what follows the `flex-1` spacer right; Columns, Download (CSV as on screen; a
   server-paged list gives its page), full screen, row numbers with ticks (`selectable={false}` when a table has its own),

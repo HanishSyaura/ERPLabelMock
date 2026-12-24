@@ -1,4 +1,4 @@
-import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Checkbox, Input, Select } from "./ui";
 
 /* Helpers of DataTable (common.tsx): what its toolbar holds, the text of a cell, the download. */
@@ -15,6 +15,20 @@ export function Filter({ label, children }: { label: string; active: boolean; ch
       {children}
     </div>
   );
+}
+
+/** Typed filter: searches shortly after the last key. */
+export function FilterText({ label, value, onChange, whole }: { label: string; value: string; onChange: (v: string) => void; whole?: boolean }) {
+  const [text, setText] = useState(value);
+  const change = useRef(onChange);
+  change.current = onChange;
+  useEffect(() => setText(value), [value]);
+  useEffect(() => {
+    const t = setTimeout(() => text.trim() !== value && change.current(text.trim()), 300);
+    return () => clearTimeout(t);
+  }, [text, value]);
+  // Only digits for a number: the server refuses anything else.
+  return <Input value={text} inputMode={whole ? "numeric" : undefined} onChange={(e) => setText(whole ? e.target.value.replace(/\D|^0+/g, "") : e.target.value)} aria-label={label} />;
 }
 
 /** A choice with an "All …" first option is a filter; one that always has a value stays in sight. */

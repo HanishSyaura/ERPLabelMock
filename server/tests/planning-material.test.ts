@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addDays, dayKey } from "../src/lib/day";
+import { addDays, dateColumn, dayKey } from "../src/lib/day";
 import { D } from "../src/lib/qty";
 import { roundUp } from "../src/modules/planning/material.service";
 import { setupDb } from "./db-helpers";
@@ -88,6 +88,57 @@ const reason = async (category: string, code: string) => (await w.planner.post("
 describe("PJO stages and progress", () => {
   const list = async (query: string) => (await w.planner.get(`/planning/production-job-orders?${query}`).expect(200)).body;
   const ids = async (query: string) => (await list(query)).data.map((p: { id: string }) => p.id);
+
+  it("filters the order list by each column", async () => {
+    const start = new Date(`${today()}T04:00:00Z`);
+    const p = await t.db.productionJobOrder.update({
+      where: { id: w.pjoId },
+      data: { customerRef: "Fresh Valley Sdn Bhd", salesOrderRef: "SO2600000001", customerPoRef: "PO-77", priority: "HIGH", requiredDate: dateColumn(addDays(today(), 3)), estimatedStart: start, estimatedEnd: new Date(start.getTime() + 86_400_000) },
+      include: { bom: true, artworkRevision: true, componentRevision: true },
+    });
+    const d = (n: number) => addDays(today(), n);
+    const cases: [match: string, other: string][] = [
+      [`pjoNo=${p.pjoNo.slice(-6)}`, "pjoNo=NOPE"],
+      ["customer=valley", "customer=cosmetics"],
+      ["salesOrder=0001", "salesOrder=0002"],
+      ["customerPo=PO-77", "customerPo=PO-78"],
+      ["partCode=A012", "partCode=B999"],
+      ["label=mango", "label=apple"],
+      ["qtyFrom=1000&qtyTo=1000", "qtyFrom=1001"],
+      ["qtyTo=1000", "qtyTo=999"],
+      [`startFrom=${d(0)}&startTo=${d(0)}`, `startFrom=${d(1)}`],
+      [`endFrom=${d(1)}&endTo=${d(1)}`, `endTo=${d(0)}`],
+      [`requiredFrom=${d(3)}&requiredTo=${d(3)}`, `requiredTo=${d(2)}`],
+      ["priority=HIGH", "priority=LOW"],
+      [`artworkRev=${p.artworkRevision.revisionNo}`, "artworkRev=99"],
+      [`bomRev=${p.componentRevision!.revisionNo}`, "bomRev=99"],
+      ["material=NONE", "material=READY"],
+    ];
+    for (const [match, other] of cases) {
+      expect(await ids(match), match).toEqual([w.pjoId]);
+      expect(await ids(other), other).toEqual([]);
+    }
+    // Together they narrow, and the tabs count the same orders.
+    expect(await ids("customer=valley&priority=LOW")).toEqual([]);
+    expect((await list("customer=cosmetics")).meta.stages.planned).toBe(0);
+    await w.planner.get("/planning/production-job-orders?requiredFrom=soon").expect(422);
+  });
+
+  it("filters by the worst material status and by the current process", async () => {
+    const [a, b] = [await newMrs(), await newMrs(10, 1)];
+    await t.db.materialRequisition.update({ where: { id: a.id }, data: { wmsStatus: "READY" } });
+    await t.db.materialRequisition.update({ where: { id: b.id }, data: { wmsStatus: "SHORT" } });
+    expect((await list("material=SHORT")).data[0]).toMatchObject({ id: w.pjoId, material: "SHORT" });
+    expect(await ids("material=READY")).toEqual([]);
+    expect(await ids("material=NONE")).toEqual([]);
+
+    const [print, slit] = (await t.db.workOrderProcess.findMany({ where: { workOrderId: w.wo.id }, orderBy: { seq: "asc" } })).map((s) => s.processId);
+    expect(await ids(`processId=${print}`)).toEqual([w.pjoId]);
+    expect(await ids(`processId=${slit}`)).toEqual([]);
+    await t.db.workOrderProcess.update({ where: { id: w.printStep }, data: { status: "COMPLETED" } });
+    expect(await ids(`processId=${print}`)).toEqual([]);
+    expect(await ids(`processId=${slit}`)).toEqual([w.pjoId]);
+  });
 
   it("moves an order through Planned, In Progress, To finish and Completed with its shopfloor progress", async () => {
     let r = await list("stage=planned");

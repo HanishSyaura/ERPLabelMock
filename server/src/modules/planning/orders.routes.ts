@@ -1,5 +1,5 @@
 import { autoSchedule } from "./auto-schedule.service";
-import { FLOOR_STATES, FLOOR_WHERE, PJO_STAGE, pjoProgress, pjoStage } from "./pjo-progress";
+import { FLOOR_STATES, FLOOR_WHERE, MATERIAL_FILTERS, MATERIAL_ORDER, materialWhere, PJO_STAGE, pjoProgress, pjosAtProcess, pjoStage } from "./pjo-progress";
 import { startBlockers, waitingForMaterial } from "./start-gate";
 import { Router, type Request } from "express";
 import { z } from "zod";
@@ -88,6 +88,34 @@ const listSchema = z.object({
   /** Job Orders completed on this plant day. */
   completedOn: z.string().regex(DAY_KEY, "Use YYYY-MM-DD").optional(),
 });
+const day = z.string().regex(DAY_KEY, "Enter a date").optional();
+const wholeNo = z.coerce.number().int().min(1).max(100_000).optional();
+const orderQty = z.coerce.number().min(0).max(1_000_000_000).optional();
+/** The order list: one filter per column (user request 2026-12-24). */
+const pjoListSchema = listSchema.extend({
+  pjoNo: z.string().trim().max(30).optional(),
+  customer: z.string().trim().max(120).optional(),
+  salesOrder: z.string().trim().max(60).optional(),
+  customerPo: z.string().trim().max(60).optional(),
+  partCode: z.string().trim().max(40).optional(),
+  label: z.string().trim().max(100).optional(),
+  qtyFrom: orderQty,
+  qtyTo: orderQty,
+  startFrom: day,
+  startTo: day,
+  endFrom: day,
+  endTo: day,
+  requiredFrom: day,
+  requiredTo: day,
+  priority: priority.optional(),
+  /** Process of the current step. */
+  processId: z.uuid().optional(),
+  material: z.enum(MATERIAL_FILTERS).optional(),
+  artworkRev: wholeNo,
+  bomRev: wholeNo,
+});
+/** From / to plant days (both included) of a moment. */
+const between = (from?: string, to?: string) => ({ ...(from ? { gte: dayRange(from).start } : {}), ...(to ? { lt: dayRange(to).end } : {}) });
 const WO_STATUSES = ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "COMPLETED", "ON_HOLD", "CANCELLED"] as const;
 const PJO_STATUSES = ["DRAFT", "RELEASED", "CLOSED", "CANCELLED"] as const;
 /** "A,B" status filter, validated against the enum (an unknown value is a 422, not a server error). */
@@ -99,7 +127,7 @@ export function statusIn<T extends string>(raw: string | undefined, allowed: rea
   return values as T[];
 }
 
-const worstMaterial = (mrs: { wmsStatus: WmsStatus | null }[]) => (["REQUESTED", "SHORT", "WAITING", "READY"] as const).find((s) => mrs.some((m) => m.wmsStatus === s)) ?? null;
+const worstMaterial = (mrs: { wmsStatus: WmsStatus | null }[]) => MATERIAL_ORDER.find((s) => mrs.some((m) => m.wmsStatus === s)) ?? null;
 
 const jobOf = (p: { splitJobs: boolean; workOrders: { status: string; processes: { status: string; process: { name: string } }[] }[] }) => {
   const w = p.splitJobs ? undefined : p.workOrders[0];
@@ -217,10 +245,29 @@ export function orderRoutes(deps: Deps) {
 
   // ----- Production Job Order -------------------------------------------
   r.get("/production-job-orders", requirePermission("planning.pjo.view"), async (req, res) => {
-    const f = query(req, listSchema);
+    const f = query(req, pjoListSchema);
     const pjoStatus = statusIn(f.status, PJO_STATUSES);
     const jobStatus = statusIn(f.jobStatus, WO_STATUSES);
+    const atProcess = f.processId ? await pjosAtProcess(db, f.processId) : null;
+    // Column filters count in the tabs too.
     const search: Prisma.ProductionJobOrderWhereInput = {
+      AND: [
+        ...(f.pjoNo ? [{ pjoNo: { contains: f.pjoNo } }] : []),
+        ...(f.customer ? [{ customerRef: { contains: f.customer } }] : []),
+        ...(f.salesOrder ? [{ salesOrderRef: { contains: f.salesOrder } }] : []),
+        ...(f.customerPo ? [{ customerPoRef: { contains: f.customerPo } }] : []),
+        ...(f.partCode ? [{ bom: codeContains(f.partCode) }] : []),
+        ...(f.label ? [{ artworkRevision: { labelDescription: { contains: f.label } } }] : []),
+        ...(f.qtyFrom !== undefined || f.qtyTo !== undefined ? [{ orderQty: { gte: f.qtyFrom, lte: f.qtyTo } }] : []),
+        ...(f.startFrom || f.startTo ? [{ estimatedStart: between(f.startFrom, f.startTo) }] : []),
+        ...(f.endFrom || f.endTo ? [{ estimatedEnd: between(f.endFrom, f.endTo) }] : []),
+        ...(f.requiredFrom || f.requiredTo ? [{ requiredDate: { ...(f.requiredFrom ? { gte: dateColumn(f.requiredFrom) } : {}), ...(f.requiredTo ? { lte: dateColumn(f.requiredTo) } : {}) } }] : []),
+        ...(f.priority ? [{ priority: f.priority }] : []),
+        ...(atProcess ? [{ id: { in: atProcess } }] : []),
+        ...(f.material ? [materialWhere(f.material)] : []),
+        ...(f.artworkRev ? [{ artworkRevision: { revisionNo: f.artworkRev } }] : []),
+        ...(f.bomRev ? [{ componentRevision: { revisionNo: f.bomRev } }] : []),
+      ],
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
       ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { workOrders: { some: { woNo: { contains: f.q } } } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
