@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import type { DbOrTx } from "../../lib/prisma";
 import { addDays, DAY_KEY, dateColumn, dayKey, dayRange } from "../../lib/day";
 import { D, isQtyInput, q } from "../../lib/qty";
@@ -307,7 +307,7 @@ export function orderRoutes(deps: Deps) {
   });
   r.patch("/production-job-orders/:id", requirePermission("planning.pjo.create"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, pjoSchema.partial());
+    const input = changes(req, pjoSchema.partial());
     await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction((tx) => svc.updatePjo(tx, actor(req), id, input));
     res.json(ok({ saved: true }));
@@ -528,7 +528,7 @@ export function orderRoutes(deps: Deps) {
   });
   r.patch("/work-orders/:id", requirePermission("planning.jo.create"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, woSchema.omit({ pjoId: true }).partial());
+    const input = changes(req, woSchema.omit({ pjoId: true }).partial());
     await db.$transaction((tx) => svc.updateWorkOrder(tx, actor(req), id, input));
     res.json(ok({ saved: true }));
   });

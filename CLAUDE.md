@@ -399,6 +399,8 @@ Run typecheck, test and build before declaring work done.
 - **Routes:** feature routers in `FEATURE_ROUTES` (`server/src/app.ts`).
   Validate with `body/query/params(req, zodSchema)`; throw `errors.*`
   (`lib/errors.ts`), never build error responses in routes. Success = `ok()`.
+  An update reads its input with `changes(req, schema.partial())`: only the fields sent, never a default
+  (`.partial()` alone fills defaults in). New update route = a test in `server/tests/partial-updates.test.ts`.
 - **Permissions:** every route uses `requirePermission(key)` with a key from
   `server/src/modules/access/catalog.ts`. Never check role names. New key →
   catalog + role templates; `db:seed` grants new keys to template roles once.

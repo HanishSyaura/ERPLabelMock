@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, params, query } from "../../lib/http";
 import type { DbOrTx, Tx } from "../../lib/prisma";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -223,7 +223,7 @@ export function referenceRoutes(deps: Deps) {
     r.patch(`/${m.path}/:id`, m.manage, async (req, res) => {
       const user = requireUser(req);
       const { id } = params(req, idParam);
-      const input = body(req, m.create.omit({ code: true }).partial()) as Record<string, unknown>;
+      const input = changes(req, m.create.omit({ code: true }).partial()) as Record<string, unknown>;
       const row = await db.$transaction(async (tx) => {
         const before = await of(tx).findUnique({ where: { id } });
         if (!before) throw errors.notFound(m.label);
@@ -281,7 +281,7 @@ export function referenceRoutes(deps: Deps) {
   });
   r.patch("/locations/:id", MANAGE_REFS, async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, locationSchema.omit({ code: true }).extend({ status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
+    const input = changes(req, locationSchema.omit({ code: true }).extend({ status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
     const row = await db.$transaction(async (tx) => {
       const before = await tx.storageLocation.findUnique({ where: { id }, include: { warehouse: true } });
       if (!before) throw errors.notFound("Location");

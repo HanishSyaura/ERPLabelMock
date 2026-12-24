@@ -5,7 +5,7 @@ import type { Deps } from "../../deps";
 import type { Prisma } from "../../generated/prisma/client";
 import { DAY_KEY, dateColumnKey } from "../../lib/day";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { userNames } from "../../lib/users";
 import { requirePermission } from "../../middleware/auth";
@@ -203,7 +203,7 @@ export function sampleRoutes(deps: Deps) {
 
   r.patch("/:id", MANAGE, async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, z.object(requestShape).partial());
+    const input = changes(req, z.object(requestShape).partial());
     await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction((tx) => svc.updateRequest(tx, actor(req), id, input));
     res.json(ok({ id }));

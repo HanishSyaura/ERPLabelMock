@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { D, isQtyInput, q } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
@@ -299,7 +299,7 @@ export function materialRoutes(deps: Deps) {
   r.patch("/:id", requirePermission("bom.material.manage"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, updateSchema);
+    const input = changes(req, updateSchema);
     const now = deps.now();
     const part = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM materials WHERE id = ${id} FOR UPDATE`;
