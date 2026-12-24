@@ -11,6 +11,7 @@ import { rejectHold } from "../shopfloor/reject-limit";
 import { recomputeMachine, resumedStatus } from "../shopfloor/state";
 import { releaseMrs } from "../wms/stock.service";
 import { autoMrs } from "./material.service";
+import { nextPjoNo } from "./order-no";
 import { checkReasonId } from "./reasons";
 import { startBlockers } from "./start-gate";
 
@@ -97,7 +98,7 @@ export async function createSamplePjo(tx: Tx, a: Actor, cardId: string, input: O
 
 export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date, sampleCardId?: string) {
   const frozen = await freezeFor(tx, input.bomId, sampleCardId);
-  const pjoNo = await nextNumber(tx, "PJO", now);
+  const pjoNo = await nextPjoNo(tx, input.salesOrderRef, now);
   const pjo = await tx.productionJobOrder.create({
     data: {
       pjoNo,

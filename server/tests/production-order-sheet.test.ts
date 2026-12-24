@@ -72,6 +72,16 @@ describe("Production Order sheet", () => {
     expect(s.sheets[0]).toMatchObject({ woNo: pjo.pjoNo, steps: [], materials: [{ materialCode: "PPWTC250", required: null }] });
   });
 
+  it("numbers an order made by hand from its sales order no., and keeps PJO-<year> without one", async () => {
+    const make = async (salesOrderRef?: string) => (await admin.post("/planning/production-job-orders", { bomId, orderQty: 100, uom: "PCS", salesOrderRef }).expect(201)).body.data.pjoNo;
+    expect(await make("SO2600016182")).toBe("P26-16182-01");
+    expect(await make("SO2600016182")).toBe("P26-16182-02");
+    // The year is the sales order's own; another sales order starts at 01, also for two at the same moment.
+    expect(await make("SO2500016182")).toBe("P25-16182-01");
+    expect((await Promise.all([make("SO2600016183"), make("SO2600016183")])).sort()).toEqual(["P26-16183-01", "P26-16183-02"]);
+    expect(await make()).toBe("PJO-2026-00001");
+  });
+
   it("needs the permission to see Production Job Orders", async () => {
     await t.createUser("nobody", []);
     await (await t.login("nobody")).get("/planning/production-job-orders/00000000-0000-4000-8000-000000000000/sheet").expect(403);

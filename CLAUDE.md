@@ -161,6 +161,9 @@ Run typecheck, test and build before declaring work done.
   **Letterhead picture (2026-12-23, user request):** `document_settings.letterhead`, one PNG / JPEG of the whole letterhead (Document Templates ›
   Company letterhead). When set it prints across the top of every document, the Master Card included, in place of logo and company text;
   `header.showLetterhead` turns it off per template (missing on an older template = on).
+- **Order numbers (2026-12-24, user request):** sales order `SO<YY><8 digits>` (`SO2600016182`), Production Job Order
+  `P<YY>-<last 5 digits of the sales order>-<NN>` (`P26-16182-02`, NN = running number within that sales order, never reused), made only by
+  `nextSoNo()` / `nextPjoNo()` (`planning/order-no.ts`). Without a sales order no. (sample, order by hand) it stays `PJO-<year>-<number>`.
 - **Production Order sheet (2026-12-24, user request):** the PJO prints as the customer's own form (`DocTypeDef.sheet`, serif, letterhead
   picture, no footer): `productionOrder()` in `documents/data.ts`, content only from `productionSheet()` (`planning/production-sheet.ts`,
   `GET …/production-job-orders/:id/sheet`). **One barcode = the job no.**, never one per process; a draft prints the same from its Master Card.

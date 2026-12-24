@@ -147,9 +147,9 @@ describe("sales order", () => {
     const bom = await readyLabel();
     const id = await newOrder([{ bomId: bom.id, quantity: 6000, deliveryDate: "2026-11-20" }, { bomId: bom.id, quantity: 6000, deliveryDate: "2026-11-25" }]);
     const made = await send(id);
-    expect(made).toHaveLength(2);
+    expect(made.map((m) => m.pjoNo)).toEqual(["P26-00001-01", "P26-00001-02"]);
     const [a, b] = [await pjoOf(made[0]!.id), await pjoOf(made[1]!.id)];
-    expect(a).toMatchObject({ status: "DRAFT", splitJobs: false, orderQty: "6000", customerRef: "Test customer A012", customerPoRef: "PO-9", salesOrderRef: "SO-2026-00001", salesOrder: { id }, workOrders: [], route: ["Printing"], plan: null });
+    expect(a).toMatchObject({ status: "DRAFT", splitJobs: false, orderQty: "6000", customerRef: "Test customer A012", customerPoRef: "PO-9", salesOrderRef: "SO2600000001", salesOrder: { id }, workOrders: [], route: ["Printing"], plan: null });
     // 20 min setup + 60 min run, the second order behind the first (same machine).
     const now = t.clock.now().getTime();
     const min = (v: string) => (new Date(v).getTime() - now) / 60_000;

@@ -48,7 +48,7 @@ export function NewPjoJourneyPage() {
   const routines = useRoutines();
   const [step, setStep] = useState<StepId>("product");
   const [pick, setPick] = useState<Pick | null>(null);
-  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", customerRef: "", requiredDate: "", priority: "NORMAL", orderType: "", soItemRemark: "", remarks: "" });
+  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", salesOrderRef: "", customerRef: "", requiredDate: "", priority: "NORMAL", orderType: "", soItemRemark: "", remarks: "" });
   const [routineId, setRoutineId] = useState("");
   const [releaseOrder, setReleaseOrder] = useState(can("planning.pjo.release"));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -127,6 +127,7 @@ export function NewPjoJourneyPage() {
         uom: order.uom,
         requiredDate: order.requiredDate || null,
         priority: order.priority,
+        salesOrderRef: order.salesOrderRef,
         customerRef: order.customerRef,
         orderType: order.orderType,
         soItemRemark: order.soItemRemark,
@@ -180,6 +181,7 @@ export function NewPjoJourneyPage() {
                 </Select>
               )}
             </Field>
+            <Field label="Sales order no." hint="The order number comes from it: SO2600016182 gives P26-16182-01. Without one it is PJO and the year.">{(p) => <Input {...p} maxLength={60} value={order.salesOrderRef} onChange={(e) => setOrder((o) => ({ ...o, salesOrderRef: e.target.value }))} />}</Field>
             <Field label="Customer PO / reference">{(p) => <Input {...p} value={order.customerRef} onChange={(e) => setOrder((o) => ({ ...o, customerRef: e.target.value }))} />}</Field>
             <Field label="Required date">{(p) => <Input {...p} type="date" value={order.requiredDate} onChange={(e) => setOrder((o) => ({ ...o, requiredDate: e.target.value }))} />}</Field>
             <Field label="Priority">

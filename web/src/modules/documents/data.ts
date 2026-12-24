@@ -338,7 +338,7 @@ export function sampleDocument(type: DocType): DocData {
     case "PJO":
       return productionOrder(
         {
-          pjoNo: "PJO-SAMPLE", customerName: "Sample customer", area: "RAWANG", salesOrderRef: "SO2600000000", customerPoRef: "PO-000000", createdAt: new Date().toISOString(), requiredDate: new Date().toISOString(), uom: "PCS", soQty: "5000", soUom: "SET", soItemRemark: null, orderType: "SAMPLE",
+          pjoNo: "P26-16182-02", customerName: "Sample customer", area: "RAWANG", salesOrderRef: "SO2600016182", customerPoRef: "PO-000000", createdAt: new Date().toISOString(), requiredDate: new Date().toISOString(), uom: "PCS", soQty: "5000", soUom: "SET", soItemRemark: null, orderType: "SAMPLE",
           remarks: "Sample remarks text from the record.", preparedBy: "Sample name", partCode: "X000-00000", description: "Sample label", artworkFileId: "", heightMm: 100, widthMm: 80, colours: "4 COL + VARNISH", pcsPerRoll: 2000, packQty: 2, form: "Roll", cartonsPerPallet: null, winding: 3, printingDirection: null, dieLocation: "F3",
           sheets: [],
         },

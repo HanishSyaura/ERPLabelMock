@@ -1,7 +1,6 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { errors, type FieldIssue } from "../../lib/errors";
-import { nextNumber } from "../../lib/numbering";
 import type { Db, DbOrTx, Tx } from "../../lib/prisma";
 import { D, q } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
@@ -10,6 +9,7 @@ import { artworkDetails, measurementText } from "../bom/bom.service";
 import type { CardSpec } from "../bom/product.service";
 import type { DeliverySuggestion } from "../planning/estimate.service";
 import { cancelPjo, createPjo, type Actor } from "../planning/orders.service";
+import { nextSoNo } from "../planning/order-no";
 import { price, priceOf, quotationRef, quotedPrices } from "./price";
 import { logTransfer, transferLog } from "./transfer-log";
 
@@ -129,7 +129,7 @@ const urgentLines = (lines: { lineNo: number; urgent: boolean; deliveryDate: Dat
 export async function createSalesOrder(tx: Tx, a: Actor, input: SalesOrderInput, ready: DeliverySuggestion[], now: Date) {
   const data = await header(tx, input);
   const lines = await lineRows(tx, input, ready, now);
-  const x = await tx.salesOrder.create({ data: { ...data, soNo: await nextNumber(tx, "SO", now), createdById: a.user.id, updatedById: a.user.id, lines: { create: lines } } });
+  const x = await tx.salesOrder.create({ data: { ...data, soNo: await nextSoNo(tx, now), createdById: a.user.id, updatedById: a.user.id, lines: { create: lines } } });
   await audit(tx, a, x, "SALES_ORDER_CREATED", { next: { lines: lines.length, urgent: urgentLines(lines) } });
   return x;
 }
