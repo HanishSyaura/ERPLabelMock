@@ -271,6 +271,12 @@ Run typecheck, test and build before declaring work done.
   `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
   The page has no table of the planned steps (2026-12-24, user request; the timeline shows them),
   only "Not planned"; the review of a draft plan keeps its table.
+- **Cut queue by drag and drop (2026-12-24, user request):** on the timeline a planned bar can be dropped in one place only, the front of
+  its own machine's queue, right after the job running now (`useQueueDrag`, `onCut`). It is Urgent insert with the Job Order already
+  chosen: `UrgentDialog drop` asks the reason, `ReviewDialog drop` shows impact and decision; leaving discards the draft. Never the
+  middle of the queue, never another machine row: the scheduler still picks the machine. Touch and keyboard use Urgent insert.
+  The list of a machine (`MachineJobsDialog`, any day) has the same with a handle per job: drag it to the top, or press it.
+  Drag logic for both: `queue-drag.tsx`.
 - **Production time (2026-12-08, user request):** no production in a break,
   during a breakdown or outside the shifts. `workedSpans()` (`calendar.rules.ts`)
   is the one rule for sessions: timeline, session list and utilisation use it
