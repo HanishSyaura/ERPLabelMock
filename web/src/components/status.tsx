@@ -98,11 +98,6 @@ const MAPS = {
     CLOSED: ["Closed", "info"],
     CANCELLED: ["Cancelled", "neutral"],
   },
-  material: {
-    NONE: ["No material issued", "danger"],
-    PARTIAL: ["Material partly issued", "warning"],
-    ISSUED: ["Material issued", "success"],
-  },
   qc: {
     IN_INSPECTION: ["In inspection", "primary"],
     PASSED: ["Passed", "success"],

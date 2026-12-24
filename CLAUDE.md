@@ -474,11 +474,11 @@ Run typecheck, test and build before declaring work done.
   never mix them; Job Orders are never completed automatically. Quantity rules
   only in `processQuantities()` / `checkAddition()`. Output rows are
   append-only; never move historical output between machines.
-- **Planning ops & material (`server/src/modules/planning/{daily,material,completion}.service.ts`):**
-  No Pre-Plan (removed 2026-11-23): Daily Job Information reads Job Orders
-  directly (Planned = released PJO, no session yet; In Progress = has a
-  session, not completed; Completed = completed that day). PJO list stages:
-  planned / in_progress / completed (`PJO_STAGE`, orders.routes.ts). MRS lines come only from the PJO's frozen BOM
+- **Planning ops & material (`server/src/modules/planning/{material,completion}.service.ts`):**
+  No Pre-Plan (removed 2026-11-23), no Daily jobs (removed 2026-12-24, user request: it repeated the tabs of the
+  order list). PJO list stages = its tabs: planned / in_progress / to_finish (job done, only Finish order left) /
+  completed, and what runs now, output today per step and finished quantity, all only in `pjo-progress.ts`
+  (`stage=started` = in progress + to finish; `floor=`, `completedOn=` filters). MRS lines come only from the PJO's frozen BOM
   revision. Every material movement goes through `recordMovement()` inside
   `idempotent()`; limits live there (issue ≤ requested; additional only
   after full issue + reason; return / reject / scrap ≤ out on line).

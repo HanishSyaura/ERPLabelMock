@@ -168,7 +168,7 @@ export function IssueMaterialJourney() {
           </Card>
           <NextJourney
             items={[
-              { label: "Run the job", detail: "Operators Check In on the handheld by scanning the job's barcode.", action: <Link to="/planning/production-job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
+              { label: "Run the job", detail: "Operators Check In on the handheld by scanning the job's barcode.", action: <Link to="/planning/production-job-order?stage=in_progress" className="text-xs text-primary hover:underline">Orders in progress</Link> },
               { label: "Returns, rejects and scrap", detail: "Unused, damaged or scrapped material goes back through Material Movement.", action: <Link to="/planning/material-movement" className="text-xs text-primary hover:underline">Material Movement</Link> },
             ]}
           />

@@ -3,46 +3,13 @@ import { api, qs } from "@/lib/api";
 import type { MaterialNeed, MaterialRequirement } from "@/modules/bom/material-need";
 import { formatQty } from "@/lib/utils";
 import type { BookedLot, WmsStatus, WmsView } from "@/modules/wms/api";
-import type { PjoStatus, Priority, WoStatus } from "./api";
+import type { PjoStatus, WoStatus } from "./api";
 
-/** Daily Job Information, MRS movements, Production Order Complete Utility. */
+/** MRS movements, Production Order Complete Utility. */
 
-export type MaterialState = "NONE" | "PARTIAL" | "ISSUED";
 export type MrsStatus = "OPEN" | "PARTIALLY_ISSUED" | "ISSUED" | "CLOSED" | "CANCELLED";
 export type MovementType = "ISSUE" | "ADDITIONAL_ISSUE" | "RETURN" | "REJECT" | "SCRAP";
 export type ReasonCategory = "ADDITIONAL_ISSUE" | "REJECT" | "SCRAP" | "DOWNTIME" | "BREAKDOWN" | "MACHINE_CHANGE" | "HOLD";
-
-export interface DailyJob {
-  stage: "PLANNED" | "IN_PROGRESS" | "COMPLETED";
-  id: string;
-  woNo: string;
-  status: WoStatus;
-  holdReason: string | null;
-  quantity: string;
-  uom: string;
-  plannedDate: string | null;
-  priority: Priority;
-  completedAt: string | null;
-  pjo: { id: string; pjoNo: string; customerRef: string | null; requiredDate: string | null };
-  fatherCode: string;
-  labelDescription: string;
-  steps: { done: number; total: number };
-  current: { seq: number; name: string; status: string; goodQty: string; rejectQty: string } | null;
-  machine: { code: string; name: string } | null;
-  running: boolean;
-  finishedQty: string;
-  outputToday: { good: string; reject: string };
-  material: MaterialState;
-}
-export interface DailyData {
-  date: string;
-  previous: string;
-  next: string;
-  summary: { planned: number; inProgress: number; running: number; onHold: number; completed: number };
-  planned: DailyJob[];
-  inProgress: DailyJob[];
-  completed: DailyJob[];
-}
 
 export interface MrsLineView {
   id: string;
@@ -161,7 +128,6 @@ export const MOVEMENT_PERMISSION: Record<MovementType, string> = {
   SCRAP: "shopfloor.scrap.record",
 };
 
-export const useDaily = (date: string) => useQuery({ queryKey: ["planning", "daily", date], queryFn: () => api.get<DailyData>(`/planning/daily${qs({ date })}`), placeholderData: (p) => p });
 export const useMrsList = (p: { page: number; pageSize?: number; q?: string; status?: string; withOnHand?: string; activeJob?: string }) =>
   useQuery({ queryKey: ["planning", "mrs", p], queryFn: () => api.list<MrsRow>(`/material/requisitions${qs(p)}`), placeholderData: (prev) => prev });
 export const useMrs = (id: string | null) => useQuery({ queryKey: ["planning", "mrs", "detail", id], queryFn: () => api.get<MrsDetail>(`/material/requisitions/${id}`), enabled: !!id });
@@ -177,11 +143,6 @@ export const shiftDay = (key: string, n: number) => {
   const [y, m, d] = key.split("-").map(Number) as [number, number, number];
   return localDay(new Date(y, m - 1, d + n));
 };
-export const dayLabel = (key: string) => {
-  const [y, m, d] = key.split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d).toLocaleDateString("en-MY", { weekday: "short", day: "numeric", month: "short" });
-};
-
 /** IQC lots of an MRS line's part, newest first (issuable = passed or accepted at IQC). */
 export interface IqcLot {
   lotRef: string;

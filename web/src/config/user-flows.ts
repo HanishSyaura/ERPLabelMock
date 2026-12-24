@@ -197,7 +197,7 @@ const ALL_FLOWS: SystemFlow[] = [
       { id: "order", title: "Production Job Order", permission: "planning.pjo.create", keyIn: ["Product, sales order no. and customer PO no. (keyed in from Sales), order quantity, required date, priority", "Release order (tick)"], result: "Released order with its barcode; its MRS is made and sent to the WMS. An order from Sales is already there as a draft: release it from its page." },
       { id: "schedule", title: "Auto schedule", permission: "planning.schedule.manage", keyIn: ["Plan ahead (days)", "Frozen window (hours)"], result: "A draft plan for every open step." },
       { id: "review", title: "Review & apply", permission: "planning.schedule.manage", keyIn: ["Check late and not-planned steps", "Apply (or discard)"], result: "Handhelds follow the applied plan." },
-      { id: "daily", title: "Daily jobs", permission: "planning.daily.view", keyIn: ["Day to follow"], result: "Planned, in progress and completed Job Orders for the day." },
+      { id: "follow", title: "Follow the orders", permission: "planning.pjo.view", keyIn: ["Tab: planned, in progress, to finish or completed"], result: "What runs now, on which machine, and the output of today." },
     ],
   },
   {
