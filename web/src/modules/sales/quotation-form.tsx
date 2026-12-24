@@ -10,6 +10,7 @@ import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import type { BomRow } from "@/modules/bom/api";
+import { NewFatherCodeDialog } from "@/modules/bom/bom-dialogs";
 import { useCustomers, type Customer } from "@/modules/master-data/reference-api";
 import { CustomerSelect, UomSelect } from "@/modules/master-data/reference-pickers";
 import { quotationRef, todayInput, useQuotation, type LabelForm, type PriceTier, type Quotation } from "./api";
@@ -43,7 +44,7 @@ function QuotationForm({ quotation: x, customers }: { quotation?: Quotation; cus
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
-  const { session } = useAuth();
+  const { session, can } = useAuth();
   const { field, handle, setError } = useFormError();
   const [customerCode, setCustomerCode] = useState(x?.customerCode ?? "");
   const [quoteDate, setQuoteDate] = useState(x?.quoteDate.slice(0, 10) ?? todayInput());
@@ -53,6 +54,8 @@ function QuotationForm({ quotation: x, customers }: { quotation?: Quotation; cus
   });
   const [items, setItems] = useState<Item[]>(() => x?.items.map((i) => ({ key: nextKey++, label: { id: i.bomId, label: i.partCode, hint: i.labelDescription }, form: i.form, uom: i.uom, remarks: i.remarks ?? "", prices: i.prices })) ?? [newItem()]);
   const customer = customers.find((c) => c.code === customerCode);
+  /** The item a new Part Code is being made for. */
+  const [newCodeFor, setNewCodeFor] = useState<number | null>(null);
   const setItem = (key: number, patch: Partial<Item>) => setItems((l) => l.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   const setTier = (i: Item, k: number, patch: Partial<PriceTier>) => setItem(i.key, { prices: i.prices.map((p, n) => (n === k ? { ...p, ...patch } : p)) });
 
@@ -106,17 +109,23 @@ function QuotationForm({ quotation: x, customers }: { quotation?: Quotation; cus
           <Card key={i.key} title={`Item ${n + 1}`} actions={<RemoveButton label={`Remove item ${n + 1}`} disabled={items.length === 1} onClick={() => setItems((l) => l.filter((y) => y.key !== i.key))} />}>
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
               <div className="grid content-start gap-4 sm:grid-cols-2">
-                <LookupField
-                  label="Part Code"
-                  required
-                  className="sm:col-span-2"
-                  error={field(`items.${n}.bomId`)}
-                  placeholder={customer ? `Search ${customer.code} labels` : "Choose the customer first, or search"}
-                  value={i.label}
-                  onChange={(label) => setItem(i.key, { label })}
-                  queryKey={`sales-part-codes-${customerCode}`}
-                  search={async (q) => (await api.list<BomRow>(`/boms${qs({ q: q || (customer ? `${customer.code}-` : ""), status: "ACTIVE", pageSize: 20 })}`)).data.map((b) => ({ id: b.id, label: b.fatherCode, hint: b.labelDescription }))}
-                />
+                <div className="min-w-0 sm:col-span-2">
+                  <LookupField
+                    label="Part Code"
+                    required
+                    error={field(`items.${n}.bomId`)}
+                    placeholder={customer ? `Search ${customer.code} labels` : "Choose the customer first, or search"}
+                    value={i.label}
+                    onChange={(label) => setItem(i.key, { label })}
+                    queryKey={`sales-part-codes-${customerCode}`}
+                    search={async (q) => (await api.list<BomRow>(`/boms${qs({ q: q || (customer ? `${customer.code}-` : ""), status: "ACTIVE", pageSize: 20 })}`)).data.map((b) => ({ id: b.id, label: b.fatherCode, hint: b.labelDescription }))}
+                  />
+                  {!i.label && can("bom.create") && (
+                    <Button size="sm" className="mt-2" icon={<Plus className="size-4" />} onClick={() => setNewCodeFor(i.key)}>
+                      New Part Code
+                    </Button>
+                  )}
+                </div>
                 <Field label="Form">
                   {(p) => (
                     <Select {...p} value={i.form} onChange={(e) => setItem(i.key, { form: e.target.value as LabelForm })}>
@@ -154,6 +163,20 @@ function QuotationForm({ quotation: x, customers }: { quotation?: Quotation; cus
           <Button type="submit" variant="primary" loading={save.isPending}>Save draft</Button>
         </div>
       </form>
+      {/* Outside the form: creating the Part Code must not save the quotation. */}
+      {newCodeFor !== null && (
+        <NewFatherCodeDialog
+          customer={customerCode}
+          intro="The new Part Code goes straight into this quotation."
+          onClose={() => setNewCodeFor(null)}
+          onCreated={(b) => {
+            setItem(newCodeFor, { label: { id: b.id, label: b.fatherCode, hint: b.labelDescription } });
+            if (!customerCode) chooseCustomer(b.customerCode);
+            setNewCodeFor(null);
+            void qc.invalidateQueries({ queryKey: ["lookup"] });
+          }}
+        />
+      )}
     </>
   );
 }
