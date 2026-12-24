@@ -30,6 +30,10 @@ export function sessionMiddleware(deps: Deps): RequestHandler {
       deviceId: deviceHeader ? deviceHeader.slice(0, 80) : null,
       user: null,
       sessionId: null,
+      fingerprint: () => {
+        const { clientTxnId: _, ...sent } = (req.body ?? {}) as Record<string, unknown>;
+        return sha256(`${req.method} ${req.originalUrl} ${JSON.stringify(sent)}`);
+      },
     };
     req.ctx = ctx;
 

@@ -1,18 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronRight, PenLine } from "lucide-react";
+import { ClipboardList, PenLine } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Badge, Spinner } from "@/components/ui";
-import { api, ApiError, qs } from "@/lib/api";
+import { Badge, Button, Spinner } from "@/components/ui";
+import { api, qs } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { HandoverFloorView, type HandoverFloor } from "@/modules/shopfloor/handover-floor";
 import { useProcesses } from "@/modules/planning/api";
 import { useAuth } from "@/stores/auth";
-import { Alert, FormScreen, TextInput } from "./handheld-app";
-import { ModuleBand } from "./handheld-home";
+import { ScreenTitle } from "./handheld-home";
+import { TxButton, TxError, useTransaction } from "./transaction";
+import { Actions, Alert, allowLeave, FormScreen, Panel, RowButton, Section, TextInput } from "./ui";
+import { useSteps } from "./use-params";
 
 /** Handheld › Production › Shift handover: read and receive the last one, or write one. Same API as the desktop page. */
-
 interface Handover {
   id: string;
   day: string;
@@ -34,144 +35,99 @@ interface FloorAnswer {
   snapshot: HandoverFloor | null;
 }
 
-function Saved({ text }: { text: string }) {
-  return (
-    <div role="status" className="alert alert-success text-base">
-      <CheckCircle2 className="size-5" /> {text}
-    </div>
-  );
-}
-
-function ErrorBox({ error }: { error: ApiError | null }) {
-  if (!error) return null;
-  return (
-    <Alert tone="danger">
-      <p>{error.message}</p>
-      {error.issues.map((i) => (
-        <p key={i.path}>• {i.message}</p>
-      ))}
-    </Alert>
-  );
-}
-
-const asApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(0, "UNKNOWN", "Something went wrong."));
-
 export function HandheldHandover() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const qc = useQueryClient();
+  const steps = useSteps();
   const record = can("shopfloor.handover.record");
   const list = useQuery({ queryKey: ["handovers", "hh"], queryFn: () => api.get<Handover[]>(`/shopfloor/handovers${qs({ open: "1", page: 1, pageSize: 10 })}`) });
   // Already received: still readable on the floor (an operator who comes in after the shift leader received it).
   const recent = useQuery({ queryKey: ["handovers", "hh", "recent"], queryFn: () => api.get<Handover[]>(`/shopfloor/handovers${qs({ page: 1, pageSize: 10 })}`) });
   const received = (recent.data ?? []).filter((h) => h.receivedAt).slice(0, 5);
-  const [open, setOpen] = useState<Handover | null>(null);
-  const [writing, setWriting] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const openId = steps.params.get("id");
+  const open = openId ? [...(list.data ?? []), ...(recent.data ?? [])].find((h) => h.id === openId) : undefined;
+  const back = () => steps.back("do", "id");
   const finished = (text: string) => {
+    allowLeave();
     setDone(text);
-    setOpen(null);
-    setWriting(false);
+    back();
     void qc.invalidateQueries({ queryKey: ["handovers"] });
+    void qc.invalidateQueries({ queryKey: ["hh"] });
   };
 
-  if (writing) return <WriteForm onCancel={() => setWriting(false)} onDone={() => finished("Handover saved. The next shift sees it in the notifications.")} />;
-  if (open) return <ReadForm h={open} record={record} onCancel={() => setOpen(null)} onDone={() => finished(`${open.shift.name}, ${formatDate(open.day)} received.`)} />;
+  if (steps.params.get("do") === "write" && record) return <WriteForm onCancel={back} onDone={() => finished("Handover saved. The next shift sees it in the notifications.")} />;
+  if (open) return <ReadForm h={open} record={record} onCancel={back} onDone={() => finished(`${open.shift.name}, ${formatDate(open.day)} received.`)} />;
 
+  const show = (h: Handover) => <Row key={h.id} h={h} onOpen={() => (setDone(null), steps.open({ id: h.id }))} />;
   return (
-    <div className="space-y-4">
-      <ModuleBand module="production" title="Shift handover" onBack={() => navigate("/hh/module/production")} />
-      {done && <Saved text={done} />}
+    <div className="space-y-5">
+      <ScreenTitle icon={ClipboardList} title="Shift handover" onBack={() => navigate("/hh?home=1")} />
+      {done && <Alert tone="success">{done}</Alert>}
       {record && (
-        <button type="button" className="btn btn-primary btn-xl h-14 w-full justify-start" onClick={() => (setDone(null), setWriting(true))}>
-          <PenLine className="size-6" /> Write a handover
-        </button>
+        <Button size="xl" variant="primary" className="w-full" icon={<PenLine className="size-6" />} onClick={() => (setDone(null), steps.open({ do: "write" }))}>
+          Write a handover
+        </Button>
       )}
-      <h2 className="text-lg font-semibold">Not received yet</h2>
-      {list.isPending ? (
-        <Spinner />
-      ) : list.error ? (
-        <Alert tone="danger">{(list.error as Error).message}</Alert>
-      ) : !list.data.length ? (
-        <p className="text-base text-muted">Every handover was received.</p>
-      ) : (
-        <div className="grid gap-2">
-          {list.data.map((h) => (
-            <Row key={h.id} h={h} onOpen={() => (setDone(null), setOpen(h))} />
-          ))}
-        </div>
-      )}
-      {received.length > 0 && (
-        <>
-          <h2 className="text-lg font-semibold">Received recently</h2>
-          <div className="grid gap-2">
-            {received.map((h) => (
-              <Row key={h.id} h={h} onOpen={() => (setDone(null), setOpen(h))} />
-            ))}
-          </div>
-        </>
-      )}
+      <div className="grid items-start gap-5 md:grid-cols-2">
+        <Section title="Not received yet">
+          {list.data ? list.data.length ? list.data.map(show) : <p className="text-base text-muted">Every handover was received.</p> : list.error ? <Alert tone="danger">{(list.error as Error).message}</Alert> : <Spinner />}
+        </Section>
+        {received.length > 0 && <Section title="Received recently">{received.map(show)}</Section>}
+      </div>
     </div>
   );
 }
 
-function Row({ h, onOpen }: { h: Handover; onOpen: () => void }) {
-  return (
-    <button type="button" onClick={onOpen} className="flex min-h-16 w-full items-center gap-3 rounded-md edge press bg-surface p-3 text-left">
-      <span className="min-w-0 flex-1">
-        <span className="block text-lg font-semibold">
-          {h.shift.name}, {formatDate(h.day)}
-          {h.area && `, ${h.area}`}
-        </span>
-        <span className="line-clamp-2 block text-sm text-muted">{h.notes}</span>
-        <span className="block text-xs text-muted">
+const Row = ({ h, onOpen }: { h: Handover; onOpen: () => void }) => (
+  <RowButton
+    title={`${h.shift.name}, ${formatDate(h.day)}${h.area ? `, ${h.area}` : ""}`}
+    sub={
+      <>
+        <span className="line-clamp-2 block text-text">{h.notes}</span>
+        <span className="block">
           {h.givenBy}, {formatDateTime(h.givenAt)}
-          {h.receivedAt && ` · received by ${h.receivedBy ?? "—"}`}
+          {h.receivedAt && `, received by ${h.receivedBy ?? "—"}`}
         </span>
-      </span>
-      {h.mine && <Badge tone="neutral">Yours</Badge>}
-      <ChevronRight className="size-6 text-muted" />
-    </button>
-  );
-}
+      </>
+    }
+    aside={h.mine && <Badge tone="neutral">Yours</Badge>}
+    onClick={onOpen}
+  />
+);
 
 function ReadForm({ h, record, onCancel, onDone }: { h: Handover; record: boolean; onCancel: () => void; onDone: () => void }) {
   const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-  const receive = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await api.post(`/shopfloor/handovers/${h.id}/receive`, { note: note.trim() || null });
-      onDone();
-    } catch (e) {
-      setError(asApiError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const tx = useTransaction();
+  const receive = () => tx.run(`/shopfloor/handovers/${h.id}/receive`, { note: note.trim() || null }, onDone);
+  const mayReceive = !h.receivedAt && record && !h.mine;
   return (
-    <FormScreen title={`${h.shift.name}, ${formatDate(h.day)}${h.area ? `, ${h.area}` : ""}`} subtitle={`From ${h.givenBy ?? "—"}, ${formatDateTime(h.givenAt)}`} onCancel={onCancel}>
-      <p className="rounded-md edge bg-surface p-3 text-lg whitespace-pre-line">{h.notes}</p>
-      <div className="rounded-md edge bg-surface p-3">
+    <FormScreen title={`${h.shift.name}, ${formatDate(h.day)}${h.area ? `, ${h.area}` : ""}`} subtitle={`From ${h.givenBy ?? "—"}, ${formatDateTime(h.givenAt)}`} onCancel={onCancel} cancelLabel="Back" dirty={!!note}>
+      <Panel>
+        <p className="text-lg whitespace-pre-line">{h.notes}</p>
+      </Panel>
+      <Panel>
         <HandoverFloorView floor={h.floor} links={false} />
-      </div>
+      </Panel>
       {h.receivedAt ? (
         <p className="text-base text-muted">
           Received by {h.receivedBy ?? "—"}, {formatDateTime(h.receivedAt)}
           {h.receivedNote && `: ${h.receivedNote}`}
         </p>
-      ) : record && !h.mine ? (
+      ) : (
+        !mayReceive && <p className="text-base text-muted">{h.mine ? "Somebody from the next shift receives it." : "You may read it; receiving needs the right to record handovers."}</p>
+      )}
+      {mayReceive && (
         <>
           <TextInput label="Note (optional)" value={note} onChange={setNote} />
-          <ErrorBox error={error} />
-          <button type="button" className="btn btn-primary btn-xl h-14 w-full" disabled={saving} onClick={() => void receive()}>
-            {saving && <span className="loading loading-spinner" />} I have read it, receive
-          </button>
+          <TxError tx={tx} onRetry={receive} />
+          <Actions>
+            <TxButton tx={tx} size="xl" variant="primary" className="flex-1" onClick={receive}>
+              I have read it, receive
+            </TxButton>
+          </Actions>
         </>
-      ) : (
-        <p className="text-base text-muted">{h.mine ? "Somebody from the next shift receives it." : "You may read it; receiving needs the right to record handovers."}</p>
       )}
     </FormScreen>
   );
@@ -183,25 +139,14 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
   const [notes, setNotes] = useState("");
   const [area, setArea] = useState("");
   const processes = useProcesses("ACTIVE");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  const tx = useTransaction();
   const chosen = shiftId || floor.data?.shiftId || "";
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await api.post("/shopfloor/handovers", { day: floor.data?.day, shiftId: chosen, area: area || null, notes });
-      onDone();
-    } catch (e) {
-      setError(asApiError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const save = () => tx.run("/shopfloor/handovers", { day: floor.data?.day, shiftId: chosen, area: area || null, notes }, onDone);
   return (
-    <FormScreen title="Write a shift handover" subtitle={floor.data ? `Day ${formatDate(floor.data.day)}` : undefined} onCancel={onCancel}>
+    <FormScreen title="Write a shift handover" subtitle={floor.data ? `Day ${formatDate(floor.data.day)}` : undefined} onCancel={onCancel} dirty={!!notes.trim()}>
+      {floor.error && !floor.data && <Alert tone="danger">{(floor.error as Error).message}</Alert>}
       <label className="block">
-        <span className="mb-1 block text-base font-medium">Shift that leaves</span>
+        <span className="mb-1.5 block text-base font-medium">Shift that leaves</span>
         <select value={chosen} onChange={(e) => setShiftId(e.target.value)} className="select h-14 w-full text-lg">
           <option value="">Choose…</option>
           {floor.data?.shifts.map((s) => (
@@ -212,7 +157,7 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
         </select>
       </label>
       <label className="block">
-        <span className="mb-1 block text-base font-medium">Area</span>
+        <span className="mb-1.5 block text-base font-medium">Area</span>
         <select value={area} onChange={(e) => setArea(e.target.value)} className="select h-14 w-full text-lg">
           <option value="">Whole floor</option>
           {processes.data?.map((p) => (
@@ -223,17 +168,19 @@ function WriteForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => v
         </select>
       </label>
       <label className="block">
-        <span className="mb-1 block text-base font-medium">What the next shift must know</span>
+        <span className="mb-1.5 block text-base font-medium">What the next shift must know</span>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={5} maxLength={2000} className="textarea w-full text-lg" />
       </label>
-      <details className="rounded-md edge bg-surface p-3">
-        <summary className="cursor-pointer text-base font-medium">Added automatically</summary>
+      <details className="rounded-box border border-edge bg-base-100 p-3">
+        <summary className="flex min-h-11 cursor-pointer items-center text-base font-medium">Added automatically</summary>
         <div className="mt-3">{floor.data?.snapshot ? <HandoverFloorView floor={floor.data.snapshot} links={false} /> : floor.isPending ? <Spinner /> : <p className="text-sm text-muted">Choose a shift that has started.</p>}</div>
       </details>
-      <ErrorBox error={error} />
-      <button type="button" className="btn btn-primary btn-xl h-14 w-full" disabled={saving || !notes.trim() || !chosen} onClick={() => void save()}>
-        {saving && <span className="loading loading-spinner" />} Hand over
-      </button>
+      <TxError tx={tx} onRetry={save} />
+      <Actions>
+        <TxButton tx={tx} size="xl" variant="primary" className="flex-1" disabled={!notes.trim() || !chosen} onClick={save}>
+          Hand over
+        </TxButton>
+      </Actions>
     </FormScreen>
   );
 }

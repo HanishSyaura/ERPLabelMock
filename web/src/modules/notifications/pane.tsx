@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { CutQueueNote } from "@/modules/planning/cut-queue-note";
 import { MachineDownNote } from "@/modules/planning/machine-down";
 import { when } from "@/modules/planning/schedule-timeline";
-import { groupByType, useHideNotification, useNotifications, type Area, type Notification, type Severity } from "./api";
+import { groupByType, useHideNotification, useNotifications, type Area, type LinkFor, type Notification, type Severity } from "./api";
 
 /**
  * Notification pane: everything that waits for somebody, worst first; the same
@@ -25,7 +25,15 @@ const SEV: Record<Severity, { label: string; icon: LucideIcon; cls: string }> = 
 };
 const AREAS: Record<Area, string> = { MACHINES: "Machines", SCHEDULE: "Schedule", ORDERS: "Orders", MATERIAL: "Material", QUALITY: "Quality" };
 
-export default function NotificationPane({ isNew, onRead, onClose }: { isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
+/** The notification without its desktop buttons, for the handheld. */
+const plainReason = (n: Notification) =>
+  n.detail?.kind === "down"
+    ? `${n.detail.down.status === "BREAKDOWN" ? "Broken down" : "Not available"}${n.detail.down.stuck.length ? `; stopped: ${n.detail.down.stuck.map((s) => s.woNo).join(", ")}` : ""}.`
+    : n.detail?.kind === "cut"
+      ? `${n.detail.cut.woNo} makes way for ${n.detail.cut.urgentWoNo} on ${n.detail.cut.machine.code}.`
+      : n.reason;
+
+export default function NotificationPane({ isNew, onRead, onClose, linkFor }: { isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void; linkFor?: LinkFor }) {
   const list = useNotifications();
   const [area, setArea] = useState<Area | null>(null);
   const panel = useRef<HTMLElement>(null);
@@ -94,7 +102,7 @@ export default function NotificationPane({ isNew, onRead, onClose }: { isNew: (k
           ) : (
             <ul className="divide-y divide-line">
               {groupByType(shown).map((g) =>
-                g.length === 1 ? <Item key={g[0]!.key} n={g[0]!} fresh={isNew(g[0]!.key)} onRead={onRead} onClose={onClose} /> : <Group key={g[0]!.type} items={g} isNew={isNew} onRead={onRead} onClose={onClose} />,
+                g.length === 1 ? <Item key={g[0]!.key} n={g[0]!} fresh={isNew(g[0]!.key)} onRead={onRead} onClose={onClose} linkFor={linkFor} /> : <Group key={g[0]!.type} items={g} isNew={isNew} onRead={onRead} onClose={onClose} linkFor={linkFor} />,
               )}
             </ul>
           )}
@@ -107,7 +115,7 @@ export default function NotificationPane({ isNew, onRead, onClose }: { isNew: (k
 
 const NewTag = ({ count }: { count?: number }) => <span className="ml-2 rounded-sm border-[1.5px] border-edge bg-action px-1.5 text-xs font-semibold text-on-fill">{count ? `${count} new` : "New"}</span>;
 
-function Group({ items, isNew, onRead, onClose }: { items: Notification[]; isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
+function Group({ items, isNew, onRead, onClose, linkFor }: { items: Notification[]; isNew: (key: string) => boolean; onRead: (keys: string[]) => void; onClose: () => void; linkFor?: LinkFor }) {
   const S = SEV[items[0]!.severity];
   const fresh = items.filter((n) => isNew(n.key)).length;
   return (
@@ -126,7 +134,7 @@ function Group({ items, isNew, onRead, onClose }: { items: Notification[]; isNew
         </summary>
         <ul className="divide-y divide-line border-t border-line bg-surface-2">
           {items.map((n) => (
-            <Item key={n.key} n={n} fresh={isNew(n.key)} inGroup onRead={onRead} onClose={onClose} />
+            <Item key={n.key} n={n} fresh={isNew(n.key)} inGroup onRead={onRead} onClose={onClose} linkFor={linkFor} />
           ))}
         </ul>
       </details>
@@ -134,9 +142,10 @@ function Group({ items, isNew, onRead, onClose }: { items: Notification[]; isNew
   );
 }
 
-function Item({ n, fresh, inGroup, onRead, onClose }: { n: Notification; fresh: boolean; inGroup?: boolean; onRead: (keys: string[]) => void; onClose: () => void }) {
+function Item({ n, fresh, inGroup, onRead, onClose, linkFor }: { n: Notification; fresh: boolean; inGroup?: boolean; onRead: (keys: string[]) => void; onClose: () => void; linkFor?: LinkFor }) {
   const S = SEV[n.severity];
-  const d = n.detail;
+  const d = linkFor ? undefined : n.detail;
+  const path = linkFor ? linkFor(n) : n.path;
   return (
     <li className={cn("grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 px-4 py-3 text-sm", fresh && "bg-primary-soft")} onClick={fresh ? () => onRead([n.key]) : undefined}>
       <S.icon className={cn("mt-0.5 size-5", S.cls)} aria-label={S.label} />
@@ -155,11 +164,15 @@ function Item({ n, fresh, inGroup, onRead, onClose }: { n: Notification; fresh: 
           <CutQueueNote cut={d.cut} />
         ) : (
           <>
-            <p>{n.reason}</p>
+            <p>{plainReason(n)}</p>
             <p>
-              <Link to={n.path} onClick={onClose} className="font-medium text-primary hover:underline">
-                {n.action}
-              </Link>{" "}
+              {path ? (
+                <Link to={path} onClick={onClose} className={cn("font-medium text-primary hover:underline", linkFor && "inline-flex min-h-11 items-center text-base")}>
+                  {n.action}
+                </Link>
+              ) : (
+                <span>{n.action}, on the web</span>
+              )}{" "}
               <span className="text-muted">({n.role})</span>
             </p>
           </>

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, setCsrfToken, setUnauthenticatedHandler } from "@/lib/api";
 import { AuthContext, type AuthValue, type SessionInfo } from "./auth-context";
 
@@ -26,6 +26,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const session = me.data ?? null;
   const [signedOut, setSignedOut] = useState(false);
+  const lastUser = useRef<string | null>(null);
+  useEffect(() => {
+    if (session) lastUser.current = session.user.id;
+  }, [session]);
   useEffect(() => setCsrfToken(session?.csrfToken ?? null), [session?.csrfToken]);
   useEffect(() => setUnauthenticatedHandler(() => qc.setQueryData(ME_KEY, null)), [qc]);
 
@@ -52,7 +56,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const s = await api.post<SessionInfo>("/auth/login", { username, password });
       setCsrfToken(s.csrfToken);
       setSignedOut(false);
-      dropOtherQueries();
+      // The same person back after the session ran out keeps the records on screen (and the
+      // handheld form being filled in); they are loaded again. Anybody else starts clean.
+      if (lastUser.current === s.user.id) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
+      else dropOtherQueries();
       qc.setQueryData(ME_KEY, s);
       return s;
     },
@@ -64,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setCsrfToken(null);
       setSignedOut(true);
+      lastUser.current = null;
       qc.setQueryData(ME_KEY, null);
       dropOtherQueries();
     }
