@@ -3,7 +3,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { z } from "zod";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
@@ -137,7 +137,7 @@ export function qcMasterRoutes(deps: Deps) {
   r.patch("/defects/:id", requirePermission("qc.defect.manage"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, defectSchema.omit({ code: true }).partial());
+    const input = changes(req, defectSchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.defectCode.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Defect");
@@ -201,7 +201,7 @@ export function qcMasterRoutes(deps: Deps) {
   r.patch("/inspection-templates/:id", requirePermission("qc.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, inspTemplateSchema.omit({ code: true, type: true }).partial());
+    const input = changes(req, inspTemplateSchema.omit({ code: true, type: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.inspectionTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Inspection template");
@@ -260,7 +260,7 @@ export function qcMasterRoutes(deps: Deps) {
   r.patch("/label-templates/:id", requirePermission("qc.label.template.manage"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, labelTemplatePatchSchema);
+    const input = changes(req, labelTemplatePatchSchema);
     const row = await db.$transaction(async (tx) => {
       const before = await tx.labelTemplate.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Label template");
