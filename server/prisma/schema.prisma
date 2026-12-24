@@ -355,6 +355,8 @@ model Material {
   componentLines          BomComponentLine[]
   inspections             QcInspection[]
   mrsLines                MrsLine[]
+  demoStockLots           DemoStockLot[]
+  purchaseRequestLines    PurchaseRequestLine[]
   materialTxns            MaterialTransaction[]
   sonCodes                BomSonCode[]
   colourStandardRevisions ColourStandardRevision[]
@@ -547,6 +549,8 @@ model Bom {
   product             Product?
   finishedPart        Material?              @relation("PartArtwork")
   printTools          PrintTool[]
+  quotationItems      QuotationItem[]
+  salesOrderLines     SalesOrderLine[]
 
   @@index([descriptionKey])
   @@index([status, updatedAt])
@@ -565,6 +569,8 @@ model BomArtworkRevision {
   colourCount            Int?                 @map("colour_count")
   labelHeightMm          Decimal?             @map("label_height_mm") @db.Decimal(10, 3)
   labelWidthMm           Decimal?             @map("label_width_mm") @db.Decimal(10, 3)
+  /// Round label: H = W = the diameter.
+  labelRound             Boolean              @default(false) @map("label_round")
   /// CREATED | ARTWORK_REPLACED | DESCRIPTION_CHANGED | DETAILS_CHANGED | ARTWORK_AND_DESCRIPTION | RESTORED
   changeType             String               @map("change_type") @db.VarChar(30)
   changeNote             String?              @map("change_note") @db.VarChar(500)
@@ -577,6 +583,7 @@ model BomArtworkRevision {
   masterCards            MasterCardRevision[]
   printTools             PrintTool[]
   approvals              CustomerApproval[]
+  quotationItems         QuotationItem[]
 
   @@unique([bomId, revisionNo])
   @@index([fileId])
@@ -1004,6 +1011,14 @@ model ProductionJobOrder {
   closureNote          String?               @map("closure_note") @db.VarChar(500)
   /// Closed with authorised exceptions (warnings overridden).
   closureOverride      Boolean               @default(false) @map("closure_override")
+  /// true = orders from before 2026-12-23: Job Orders are made by hand. false = one order, one job
+  /// (its work order has the PJO number and is made on release).
+  splitJobs            Boolean               @default(true) @map("split_jobs")
+  /// Estimate from the scheduler (material not checked); null with the reason in estimateNote.
+  estimatedStart       DateTime?             @map("estimated_start") @db.DateTime(3)
+  estimatedEnd         DateTime?             @map("estimated_end") @db.DateTime(3)
+  estimatedAt          DateTime?             @map("estimated_at") @db.DateTime(3)
+  estimateNote         String?               @map("estimate_note") @db.VarChar(500)
   createdAt            DateTime              @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt            DateTime              @updatedAt @map("updated_at") @db.DateTime(3)
   createdById          String                @map("created_by") @db.Char(36)
@@ -1014,8 +1029,10 @@ model ProductionJobOrder {
   product              Product?              @relation(fields: [productId], references: [id], onDelete: Restrict)
   masterCardRevision   MasterCardRevision?   @relation(fields: [masterCardRevisionId], references: [id], onDelete: Restrict)
 
-  workOrders  WorkOrder[]
-  sampleRound SampleRound?
+  workOrders     WorkOrder[]
+  sampleRound    SampleRound?
+  salesOrderLine SalesOrderLine?
+  deliveryOrders DeliveryOrder[]
 
   @@index([status, requiredDate])
   @@index([bomId])
@@ -1042,6 +1059,10 @@ model WorkOrder {
   completedAt      DateTime?          @map("completed_at") @db.DateTime(3)
   completedById    String?            @map("completed_by") @db.Char(36)
   completionNote   String?            @map("completion_note") @db.VarChar(500)
+  /// A supervisor allowed the start before the planned day.
+  earlyStartAt     DateTime?          @map("early_start_at") @db.DateTime(3)
+  earlyStartById   String?            @map("early_start_by") @db.Char(36)
+  earlyStartNote   String?            @map("early_start_note") @db.VarChar(500)
   createdAt        DateTime           @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt        DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
   createdById      String             @map("created_by") @db.Char(36)
@@ -1574,23 +1595,27 @@ model ReasonCode {
 
 /// Material Requisition Sheet for one Job Order; lines come from the frozen BOM revision of its PJO.
 model MaterialRequisition {
-  id          String    @id @default(uuid()) @db.Char(36)
-  mrsNo       String    @unique @map("mrs_no") @db.VarChar(30)
-  workOrderId String    @map("work_order_id") @db.Char(36)
-  status      MrsStatus @default(OPEN)
-  remarks     String?   @db.VarChar(500)
-  closedAt    DateTime? @map("closed_at") @db.DateTime(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
-  createdById String    @map("created_by") @db.Char(36)
-  updatedById String    @map("updated_by") @db.Char(36)
-  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  id          String     @id @default(uuid()) @db.Char(36)
+  mrsNo       String     @unique @map("mrs_no") @db.VarChar(30)
+  workOrderId String     @map("work_order_id") @db.Char(36)
+  status      MrsStatus  @default(OPEN)
+  remarks     String?    @db.VarChar(500)
+  /// Where the request stands in the demo WMS; null = never sent there.
+  wmsStatus   WmsStatus? @map("wms_status")
+  closedAt    DateTime?  @map("closed_at") @db.DateTime(3)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById String     @map("created_by") @db.Char(36)
+  updatedById String     @map("updated_by") @db.Char(36)
+  workOrder   WorkOrder  @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
 
-  lines        MrsLine[]
-  transactions MaterialTransaction[]
+  lines            MrsLine[]
+  transactions     MaterialTransaction[]
+  purchaseRequests PurchaseRequest[]
 
   @@index([workOrderId])
   @@index([status])
+  @@index([wmsStatus])
   @@map("material_requisitions")
 }
 
@@ -1619,6 +1644,8 @@ model MrsLine {
   sonCode             BomSonCode?         @relation(fields: [sonCodeId], references: [id], onDelete: Restrict)
 
   transactions MaterialTransaction[]
+  bookings     DemoBooking[]
+  requestLines PurchaseRequestLine[]
 
   @@unique([mrsId, lineNo])
   @@index([materialId])
@@ -1973,26 +2000,40 @@ enum LabelStatus {
 }
 
 /// One carton label from a released OQC. Printed values are frozen in data.
+enum LabelDestination {
+  /// Kept in stock: the carton goes to the WMS.
+  STOCK
+  /// Delivered directly: the carton goes on a draft delivery order in Sales.
+  DELIVERY
+}
+
 model ShippingLabel {
-  id            String        @id @default(uuid()) @db.Char(36)
-  labelNo       String        @unique @map("label_no") @db.VarChar(30)
-  inspectionId  String        @map("inspection_id") @db.Char(36)
-  templateId    String        @map("template_id") @db.Char(36)
-  cartonNo      Int           @map("carton_no")
-  cartonCount   Int           @map("carton_count")
-  qty           Decimal       @db.Decimal(18, 4)
-  uom           String        @db.VarChar(10)
-  data          Json
-  status        LabelStatus   @default(ACTIVE)
-  printCount    Int           @default(0) @map("print_count")
-  lastPrintedAt DateTime?     @map("last_printed_at") @db.DateTime(3)
-  voidReason    String?       @map("void_reason") @db.VarChar(255)
-  createdAt     DateTime      @default(now()) @map("created_at") @db.DateTime(3)
-  createdById   String        @map("created_by") @db.Char(36)
-  inspection    QcInspection  @relation(fields: [inspectionId], references: [id], onDelete: Restrict)
-  template      LabelTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  id              String            @id @default(uuid()) @db.Char(36)
+  labelNo         String            @unique @map("label_no") @db.VarChar(30)
+  inspectionId    String            @map("inspection_id") @db.Char(36)
+  templateId      String            @map("template_id") @db.Char(36)
+  cartonNo        Int               @map("carton_no")
+  cartonCount     Int               @map("carton_count")
+  qty             Decimal           @db.Decimal(18, 4)
+  uom             String            @db.VarChar(10)
+  data            Json
+  status          LabelStatus       @default(ACTIVE)
+  printCount      Int               @default(0) @map("print_count")
+  lastPrintedAt   DateTime?         @map("last_printed_at") @db.DateTime(3)
+  voidReason      String?           @map("void_reason") @db.VarChar(255)
+  /// Where the carton goes; null = made before the choice existed (2026-12-24).
+  destination     LabelDestination?
+  /// Delivery order the carton is on (destination DELIVERY only).
+  deliveryOrderId String?           @map("delivery_order_id") @db.Char(36)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  createdById     String            @map("created_by") @db.Char(36)
+  inspection      QcInspection      @relation(fields: [inspectionId], references: [id], onDelete: Restrict)
+  template        LabelTemplate     @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  deliveryOrder   DeliveryOrder?    @relation(fields: [deliveryOrderId], references: [id], onDelete: Restrict)
 
   @@index([inspectionId])
+  @@index([deliveryOrderId])
+  @@index([destination, status])
   @@map("shipping_labels")
 }
 
@@ -2895,6 +2936,8 @@ model Customer {
   createdById           String?      @map("created_by") @db.Char(36)
   updatedById           String?      @map("updated_by") @db.Char(36)
   endUsers              EndUser[]
+  quotations            Quotation[]
+  salesOrders           SalesOrder[]
 
   @@index([name])
   @@map("customers")
@@ -3048,4 +3091,320 @@ model QualityDeviation {
   @@index([status])
   @@index([workOrderId])
   @@map("quality_deviations")
+}
+
+// ---------------------------------------------------------------------------
+// Demo Sales (user request 2026-12-23): stands in for the real Sales module
+// until it exists. The MES only gets what the transfer buttons send.
+// ---------------------------------------------------------------------------
+
+enum QuotationStatus {
+  DRAFT
+  ISSUED
+  /// A newer revision was issued.
+  SUPERSEDED
+  CANCELLED
+}
+
+enum LabelForm {
+  ROLL
+  SHEET
+}
+
+/// One row per revision of a quotation (QT-2026-00001 R0, R1 ...).
+model Quotation {
+  id           String          @id @default(uuid()) @db.Char(36)
+  quotationNo  String          @map("quotation_no") @db.VarChar(30)
+  revisionNo   Int             @default(0) @map("revision_no")
+  status       QuotationStatus @default(DRAFT)
+  quoteDate    DateTime        @map("quote_date") @db.Date
+  customerId   String          @map("customer_id") @db.Char(36)
+  /// Printed as entered; they start with the Customer Master.
+  customerName String          @map("customer_name") @db.VarChar(200)
+  address      String?         @db.VarChar(500)
+  attn         String?         @db.VarChar(120)
+  tel          String?         @db.VarChar(40)
+  mobile       String?         @db.VarChar(40)
+  email        String?         @db.VarChar(120)
+  preparedBy   String?         @map("prepared_by") @db.VarChar(120)
+  salesPerson  String?         @map("sales_person") @db.VarChar(120)
+  salesMobile  String?         @map("sales_mobile") @db.VarChar(40)
+  salesEmail   String?         @map("sales_email") @db.VarChar(120)
+  remarks      String?         @db.VarChar(1000)
+  issuedAt     DateTime?       @map("issued_at") @db.DateTime(3)
+  issuedById   String?         @map("issued_by") @db.Char(36)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String          @map("created_by") @db.Char(36)
+  updatedById  String          @map("updated_by") @db.Char(36)
+  customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  items QuotationItem[]
+
+  @@unique([quotationNo, revisionNo])
+  @@index([customerId, status])
+  @@map("quotations")
+}
+
+/// Description, material, colours and measurement come from the artwork revision.
+model QuotationItem {
+  id                String             @id @default(uuid()) @db.Char(36)
+  quotationId       String             @map("quotation_id") @db.Char(36)
+  lineNo            Int                @map("line_no")
+  bomId             String             @map("bom_id") @db.Char(36)
+  artworkRevisionId String             @map("artwork_revision_id") @db.Char(36)
+  form              LabelForm          @default(ROLL)
+  uom               String             @db.VarChar(10)
+  remarks           String?            @db.VarChar(500)
+  quotation         Quotation          @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  bom               Bom                @relation(fields: [bomId], references: [id], onDelete: Restrict)
+  artworkRevision   BomArtworkRevision @relation(fields: [artworkRevisionId], references: [id], onDelete: Restrict)
+
+  prices QuotationPrice[]
+
+  @@unique([quotationId, lineNo])
+  @@index([bomId])
+  @@map("quotation_items")
+}
+
+/// Price from this quantity (MOQ) up to the next one.
+model QuotationPrice {
+  id        String        @id @default(uuid()) @db.Char(36)
+  itemId    String        @map("item_id") @db.Char(36)
+  moq       Decimal       @db.Decimal(18, 4)
+  unitPrice Decimal       @map("unit_price") @db.Decimal(18, 6)
+  item      QuotationItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, moq])
+  @@map("quotation_prices")
+}
+
+enum SalesOrderStatus {
+  DRAFT
+  /// Sent to production: every line has its Production Job Order.
+  CONFIRMED
+  CANCELLED
+}
+
+model SalesOrder {
+  id           String           @id @default(uuid()) @db.Char(36)
+  soNo         String           @unique @map("so_no") @db.VarChar(30)
+  status       SalesOrderStatus @default(DRAFT)
+  orderDate    DateTime         @map("order_date") @db.Date
+  customerId   String           @map("customer_id") @db.Char(36)
+  customerPoNo String?          @map("customer_po_no") @db.VarChar(60)
+  remarks      String?          @db.VarChar(500)
+  confirmedAt  DateTime?        @map("confirmed_at") @db.DateTime(3)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String           @map("created_by") @db.Char(36)
+  updatedById  String           @map("updated_by") @db.Char(36)
+  customer     Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  lines          SalesOrderLine[]
+  deliveryOrders DeliveryOrder[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("sales_orders")
+}
+
+enum DeliveryOrderStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+/// Demo delivery order (user request 2026-12-24): made as a draft by shipping labels for direct
+/// delivery. One draft per sales order, or per Production Job Order without a sales order.
+model DeliveryOrder {
+  id           String              @id @default(uuid()) @db.Char(36)
+  doNo         String              @unique @map("do_no") @db.VarChar(30)
+  status       DeliveryOrderStatus @default(DRAFT)
+  salesOrderId String?             @map("sales_order_id") @db.Char(36)
+  /// Only when there is no sales order.
+  pjoId        String?             @map("pjo_id") @db.Char(36)
+  customerName String?             @map("customer_name") @db.VarChar(200)
+  customerPoNo String?             @map("customer_po_no") @db.VarChar(60)
+  deliveryDate DateTime?           @map("delivery_date") @db.Date
+  address      String?             @db.VarChar(500)
+  attn         String?             @db.VarChar(120)
+  tel          String?             @db.VarChar(40)
+  remarks      String?             @db.VarChar(500)
+  issuedAt     DateTime?           @map("issued_at") @db.DateTime(3)
+  issuedById   String?             @map("issued_by") @db.Char(36)
+  cancelReason String?             @map("cancel_reason") @db.VarChar(500)
+  createdAt    DateTime            @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String              @map("created_by") @db.Char(36)
+  updatedById  String              @map("updated_by") @db.Char(36)
+  salesOrder   SalesOrder?         @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  pjo          ProductionJobOrder? @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+
+  cartons ShippingLabel[]
+
+  @@index([salesOrderId])
+  @@index([pjoId])
+  @@index([status])
+  @@map("delivery_orders")
+}
+
+/// One label, one delivery date = one Production Job Order.
+model SalesOrderLine {
+  id           String              @id @default(uuid()) @db.Char(36)
+  salesOrderId String              @map("sales_order_id") @db.Char(36)
+  lineNo       Int                 @map("line_no")
+  bomId        String              @map("bom_id") @db.Char(36)
+  quantity     Decimal             @db.Decimal(18, 4)
+  uom          String              @db.VarChar(10)
+  deliveryDate DateTime            @map("delivery_date") @db.Date
+  /// The day production could be ready, worked out when the line was saved; null = it could not be worked out.
+  suggestedDate DateTime?          @map("suggested_date") @db.Date
+  /// The customer needs it earlier than that: the date is the customer's, and production gets it as URGENT.
+  urgent       Boolean             @default(false)
+  urgentReason String?             @map("urgent_reason") @db.VarChar(500)
+  unitPrice    Decimal             @map("unit_price") @db.Decimal(18, 6)
+  /// Quotation tier the price came from, e.g. "QT-2026-00001 R1, from 5000"; null = typed by Sales.
+  priceSource  String?             @map("price_source") @db.VarChar(120)
+  pjoId        String?             @unique @map("pjo_id") @db.Char(36)
+  salesOrder   SalesOrder          @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  bom          Bom                 @relation(fields: [bomId], references: [id], onDelete: Restrict)
+  pjo          ProductionJobOrder? @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+
+  @@unique([salesOrderId, lineNo])
+  @@index([bomId])
+  @@map("sales_order_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Demo WMS and purchase requests: they stand in for the real modules.
+// ---------------------------------------------------------------------------
+
+enum WmsStatus {
+  /// The WMS has not checked its stock yet.
+  REQUESTED
+  /// Not enough stock, and no purchase request for the rest.
+  SHORT
+  /// The rest is on a purchase request or waits for IQC.
+  WAITING
+  /// Everything still to issue is booked.
+  READY
+  /// Bookings given back: the MRS was cancelled or closed.
+  RELEASED
+}
+
+enum DemoLotStatus {
+  /// Waits for IQC: can't be booked.
+  QC_HOLD
+  AVAILABLE
+  REJECTED
+}
+
+enum PurchaseRequestStatus {
+  OPEN
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+/// Stock of the demo WMS, one row per material and lot. Totals change with bookings and movements.
+model DemoStockLot {
+  id           String               @id @default(uuid()) @db.Char(36)
+  materialId   String               @map("material_id") @db.Char(36)
+  lotRef       String               @map("lot_ref") @db.VarChar(60)
+  uom          String               @db.VarChar(10)
+  status       DemoLotStatus
+  receivedQty  Decimal              @map("received_qty") @db.Decimal(18, 4)
+  onHandQty    Decimal              @map("on_hand_qty") @db.Decimal(18, 4)
+  /// Part of the quantity on hand that is booked for an MRS.
+  bookedQty    Decimal              @default(0) @map("booked_qty") @db.Decimal(18, 4)
+  /// Purchase request line it came from; null = stock added by hand.
+  prLineId     String?              @map("pr_line_id") @db.Char(36)
+  receivedAt   DateTime             @map("received_at") @db.DateTime(3)
+  receivedById String               @map("received_by") @db.Char(36)
+  material     Material             @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  prLine       PurchaseRequestLine? @relation(fields: [prLineId], references: [id], onDelete: Restrict)
+
+  bookings DemoBooking[]
+
+  @@unique([materialId, lotRef])
+  @@map("demo_stock_lots")
+}
+
+/// Stock of one lot kept for one MRS line; goes down as it is issued.
+model DemoBooking {
+  id        String       @id @default(uuid()) @db.Char(36)
+  lotId     String       @map("lot_id") @db.Char(36)
+  mrsLineId String       @map("mrs_line_id") @db.Char(36)
+  qty       Decimal      @db.Decimal(18, 4)
+  createdAt DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  lot       DemoStockLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  mrsLine   MrsLine      @relation(fields: [mrsLineId], references: [id], onDelete: Restrict)
+
+  @@unique([lotId, mrsLineId])
+  @@index([mrsLineId])
+  @@map("demo_bookings")
+}
+
+/// Purchase request for what the stock is short of on one MRS.
+model PurchaseRequest {
+  id           String                @id @default(uuid()) @db.Char(36)
+  prNo         String                @unique @map("pr_no") @db.VarChar(30)
+  mrsId        String                @map("mrs_id") @db.Char(36)
+  status       PurchaseRequestStatus @default(OPEN)
+  cancelReason String?               @map("cancel_reason") @db.VarChar(500)
+  createdAt    DateTime              @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String                @map("created_by") @db.Char(36)
+  updatedById  String                @map("updated_by") @db.Char(36)
+  mrs          MaterialRequisition   @relation(fields: [mrsId], references: [id], onDelete: Restrict)
+
+  lines PurchaseRequestLine[]
+
+  @@index([mrsId])
+  @@index([status])
+  @@map("purchase_requests")
+}
+
+model PurchaseRequestLine {
+  id          String          @id @default(uuid()) @db.Char(36)
+  prId        String          @map("pr_id") @db.Char(36)
+  lineNo      Int             @map("line_no")
+  mrsLineId   String          @map("mrs_line_id") @db.Char(36)
+  materialId  String          @map("material_id") @db.Char(36)
+  uom         String          @db.VarChar(10)
+  qty         Decimal         @db.Decimal(18, 4)
+  receivedQty Decimal         @default(0) @map("received_qty") @db.Decimal(18, 4)
+  pr          PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Restrict)
+  mrsLine     MrsLine         @relation(fields: [mrsLineId], references: [id], onDelete: Restrict)
+  material    Material        @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  lots DemoStockLot[]
+
+  @@unique([prId, lineNo])
+  @@index([mrsLineId])
+  @@map("purchase_request_lines")
+}
+
+/// What was sent between the demo modules and the MES (send / receive log). Rows are only added.
+model DemoTransfer {
+  id         BigInt   @id @default(autoincrement())
+  fromModule String   @map("from_module") @db.VarChar(20)
+  toModule   String   @map("to_module") @db.VarChar(20)
+  message    String   @db.VarChar(60)
+  /// Record that was sent.
+  sourceType String   @map("source_type") @db.VarChar(40)
+  sourceId   String   @map("source_id") @db.Char(36)
+  sourceRef  String   @map("source_ref") @db.VarChar(60)
+  /// Record it became or updated on the other side.
+  targetType String?  @map("target_type") @db.VarChar(40)
+  targetId   String?  @map("target_id") @db.Char(36)
+  targetRef  String?  @map("target_ref") @db.VarChar(60)
+  detail     String?  @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  userId     String   @map("user_id") @db.Char(36)
+
+  @@index([sourceType, sourceId])
+  @@index([targetType, targetId])
+  @@map("demo_transfers")
 }

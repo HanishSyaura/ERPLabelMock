@@ -9,8 +9,8 @@ import type { CardSpec } from "../bom/product.service";
 import { activeCustomer, partCodeOf } from "../bom/art-no";
 import { createFatherCode } from "../bom/bom.service";
 import { createDraft, createProduct, freezeForSample, updateDraft } from "../bom/product.service";
-import { createSamplePjo, createWorkOrder, releaseWorkOrder, type Actor } from "../planning/orders.service";
-import { createMrs, mrsTemplate } from "../planning/material.service";
+import { createSamplePjo, createSingleJob, type Actor } from "../planning/orders.service";
+import { autoMrs } from "../planning/material.service";
 
 /**
  * Sample management. A request (what is wanted, for whom) is accepted or
@@ -167,8 +167,7 @@ export async function startRound(tx: Tx, a: Actor, requestId: string, input: Rou
   if (card.status === "DRAFT") await freezeForSample(tx, a, card.productId, card.id, ref);
   else if (card.status === "SUPERSEDED") throw errors.validation([{ path: "cardId", message: `Rev ${card.revisionNo} is superseded. Choose the current revision or a new draft.` }]);
   const pjo = await createSamplePjo(tx, a, card.id, { orderQty: input.quantity, uom: r.uom, requiredDate: r.requiredDate, priority: r.priority, customerRef: r.customerName, productRef: r.requestNo, remarks: `Sample ${ref}` }, now);
-  const wo = await createWorkOrder(tx, a, { pjoId: pjo.id, quantity: input.quantity, plannedDate: input.plannedDate, remarks: `Sample ${ref}` }, now);
-  await releaseWorkOrder(tx, a, wo.id, now);
+  const wo = await createSingleJob(tx, a, pjo, { plannedDate: input.plannedDate, remarks: `Sample ${ref}` }, now);
   const mrs = await sampleMrs(tx, a, wo.id, ref, now);
   const round = await tx.sampleRound.create({ data: { requestId, roundNo, cardRevisionId: card.id, pjoId: pjo.id, workOrderId: wo.id, quantity: D(input.quantity), uom: r.uom, note: input.note, plannedVariants: input.plannedVariants, startedAt: now, startedById: a.user.id } });
   await audit(tx, a, r, "SAMPLE_ROUND_STARTED", { next: { round: roundNo, cardRevision: card.revisionNo, frozen: card.status === "DRAFT", pjoNo: pjo.pjoNo, woNo: wo.woNo, mrsNo: mrs?.mrsNo ?? null, quantity: q(input.quantity), uom: r.uom, ...(input.plannedVariants ? { plannedVariants: input.plannedVariants } : {}) }, remarks: input.note });
@@ -181,10 +180,7 @@ export async function startRound(tx: Tx, a: Actor, requestId: string, input: Rou
  * are left out; none at all = no MRS (the planner makes one by hand).
  */
 async function sampleMrs(tx: Tx, a: Actor, workOrderId: string, ref: string, now: Date) {
-  const tpl = await mrsTemplate(tx, workOrderId);
-  const lines = tpl.lines.filter((l) => l.suggestedQty && Number(l.suggestedQty) > 0).map((l) => ({ sonCodeId: l.sonCodeId, requestedQty: l.suggestedQty! }));
-  if (!lines.length) return null;
-  return createMrs(tx, a, { workOrderId, remarks: `Sample ${ref}: worked out from the Master Card`, lines }, now);
+  return autoMrs(tx, a, workOrderId, `Sample ${ref}: worked out from the Master Card`, now);
 }
 
 /** Internal approval: the sample is good enough to leave (customer request) or is the approved sample (internal request). */

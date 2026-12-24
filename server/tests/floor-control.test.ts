@@ -31,7 +31,7 @@ beforeEach(async () => {
   const file = (await admin.upload("label.png", await png("#f00")).expect(201)).body.data.file.id;
   bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Label" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: stock }] }).expect(201);
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 1000, uom: "PCS", customerRef: "ACME" }).expect(201)).body.data.id;
   await admin.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
   wo = (await admin.post("/planning/work-orders", { pjoId: pjo, quantity: 1000, processIds: [print] }).expect(201)).body.data.id;
   woNo = (await admin.post(`/planning/work-orders/${wo}/release`).expect(200), await t.db.workOrder.findUniqueOrThrow({ where: { id: wo } })).woNo;

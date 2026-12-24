@@ -44,6 +44,7 @@ const FIX: Record<UnscheduledReason, { action: string; path: string | null }> = 
   UNIT_MISMATCH: { action: "Complete the die data on the Master Card, or enter the speed in the same unit", path: "/master-data/machine" },
   BEYOND_HORIZON: { action: "Add shifts or machines, or agree a new date", path: "/master-data/shift-calendar" },
   PREVIOUS_STEP: { action: "", path: null },
+  WAITING_FOR_MATERIAL: { action: "Check the stock or the purchase request; it is planned again when the material is ready", path: "/planning/material-requisition-sheet" },
 };
 
 export async function deliveryCheck(db: DbOrTx, now: Date) {
@@ -134,7 +135,8 @@ export async function deliveryCheck(db: DbOrTx, now: Date) {
     // 2. Is it in the plan, and is the shopfloor keeping up with it?
     if (job && open.length) {
       const failed = forecast.unscheduled.filter((u) => u.workOrderId === w.id && u.reason !== "PREVIOUS_STEP" && !(u.reason === "NO_MACHINE" && stuckOn.has(u.woProcessId)));
-      for (const u of failed) add("NOT_PLANNABLE", "risk", `${u.process} can't be planned: ${u.detail}.`, FIX[u.reason].action, u.reason === "UNIT_MISMATCH" && w.pjo.masterCardRevision ? `/bom/master-card/${w.pjo.masterCardRevision.productId}` : FIX[u.reason].path);
+      for (const u of failed) if (u.reason === "WAITING_FOR_MATERIAL") add("WAITING_FOR_MATERIAL", "risk", u.detail, FIX[u.reason].action, w.requisitions[0] ? `/planning/material-requisition-sheet/${w.requisitions[0].id}` : FIX[u.reason].path);
+      else add("NOT_PLANNABLE", "risk", `${u.process} can't be planned: ${u.detail}.`, FIX[u.reason].action, u.reason === "UNIT_MISMATCH" && w.pjo.masterCardRevision ? `/bom/master-card/${w.pjo.masterCardRevision.productId}` : FIX[u.reason].path);
       const applied = input.appliedOps.filter((o) => o.workOrderId === w.id);
       const missing = job.steps.filter((s) => !s.completed && s.remainingQty > 0 && !s.runningMachineId && !applied.some((o) => o.woProcessId === s.woProcessId));
       if (!failed.length && missing.length) add("NOT_IN_PLAN", "risk", `${missing.map((s) => s.processName).join(", ")} ${missing.length === 1 ? "is" : "are"} not in the applied plan.`, "Run Auto schedule", null);
@@ -173,7 +175,7 @@ export async function deliveryCheck(db: DbOrTx, now: Date) {
     }
 
     // 4. Material and die.
-    if (open.length && w.pjo.componentRevisionId) {
+    if (open.length && w.pjo.componentRevisionId && !job?.waitingFor) {
       const soon: Severity = started || (firstStart && firstStart.getTime() < now.getTime() + MATERIAL_SOON) ? "risk" : "info";
       const lines = w.requisitions.filter((m) => m.status !== "CLOSED").flatMap((m) => m.lines.map((l) => ({ l, m })));
       const short = lines.filter(({ l }) => lineBalances(l).remainingToIssue.greaterThan(0));

@@ -36,6 +36,41 @@ const MAPS = {
     CLOSED: ["Closed", "success"],
     CANCELLED: ["Cancelled", "neutral"],
   },
+  quotation: {
+    DRAFT: ["Draft", "neutral"],
+    ISSUED: ["Issued", "success"],
+    SUPERSEDED: ["Replaced", "neutral"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
+  salesOrder: {
+    DRAFT: ["Draft", "neutral"],
+    CONFIRMED: ["Sent to production", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
+  deliveryOrder: {
+    DRAFT: ["Draft", "warning"],
+    ISSUED: ["Issued", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
+  /** Material of an MRS at the WMS. */
+  wms: {
+    REQUESTED: ["Requested", "info"],
+    SHORT: ["Short of material", "danger"],
+    WAITING: ["Waiting for material", "warning"],
+    READY: ["Material ready", "success"],
+    RELEASED: ["Closed", "neutral"],
+  },
+  stockLot: {
+    QC_HOLD: ["Waiting for IQC", "warning"],
+    AVAILABLE: ["Available", "success"],
+    REJECTED: ["Rejected at IQC", "danger"],
+  },
+  purchaseRequest: {
+    OPEN: ["Ordered", "info"],
+    PARTIALLY_RECEIVED: ["Partly received", "warning"],
+    RECEIVED: ["Received", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
   process: {
     PENDING: ["Pending", "neutral"],
     RUNNING: ["Running", "primary"],

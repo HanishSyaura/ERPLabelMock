@@ -8,7 +8,7 @@
  * Keys are added per phase. A key for a function that is not built yet is
  * still listed so roles can be prepared, and its menu says "not built yet".
  */
-export type ModuleKey = "system" | "bom" | "planning" | "shopfloor" | "qc" | "sample" | "reports";
+export type ModuleKey = "system" | "bom" | "planning" | "shopfloor" | "qc" | "sample" | "sales" | "wms" | "reports";
 
 export interface PermissionDef {
   key: string;
@@ -93,6 +93,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("shopfloor", "Shift Handover", "shopfloor.handover.record", "Write a shift handover and receive one"),
   p("shopfloor", "Roll Tracking", "shopfloor.roll.view", "View rolls, where they are and what they came from"),
   p("shopfloor", "Roll Tracking", "shopfloor.roll.manage", "Register, split, join, move, hold and use rolls"),
+  p("shopfloor", "Check In / Check Out", "shopfloor.start.early", "Allow a Job Order to start before its planned day"),
   p("shopfloor", "Machine Change", "shopfloor.machine.change", "Request a machine change"),
   p("shopfloor", "Machine Change", "shopfloor.machine.change.approve", "Approve machine changes (own requests apply immediately)"),
   p("shopfloor", "Handheld", "shopfloor.device.manage", "Assign handheld devices to machines"),
@@ -131,6 +132,19 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("sample", "Sample Request", "sample.accept", "Accept or decline sample requests from customers"),
   p("sample", "Sample Request", "sample.approve", "Approve or fail a sample before it leaves"),
 
+  // F. Demo Sales (stands in for the real Sales module)
+  p("sales", "Quotation (demo)", "sales.quotation.view", "View quotations and their prices"),
+  p("sales", "Quotation (demo)", "sales.quotation.manage", "Make, issue and revise quotations, and transfer them to the Master Card"),
+  p("sales", "Sales Order (demo)", "sales.order.view", "View sales orders and their prices"),
+  p("sales", "Sales Order (demo)", "sales.order.manage", "Make sales orders and send them to production (makes the draft Production Job Orders)"),
+  p("sales", "Delivery Order (demo)", "sales.delivery.view", "View delivery orders"),
+  p("sales", "Delivery Order (demo)", "sales.delivery.manage", "Complete, issue and cancel the draft delivery orders made by direct delivery labels"),
+
+  // G. Demo WMS (stands in for the real WMS and Purchase modules)
+  p("wms", "Material request (demo)", "wms.view", "View material requests, stock and purchase requests of the demo WMS"),
+  p("wms", "Material request (demo)", "wms.stock.manage", "Check and book stock, add stock and receive purchase requests"),
+  p("wms", "Purchase request (demo)", "wms.pr.manage", "Raise and cancel purchase requests for material that is short"),
+
   // Reports & dashboards (Phase 6)
   p("reports", "Reports", "reports.view", "View dashboards and reports"),
   p("reports", "Reports", "reports.export", "Export reports (Excel / CSV / PDF)"),
@@ -139,7 +153,8 @@ export const PERMISSIONS: readonly PermissionDef[] = [
 export const PERMISSION_KEYS = new Set(PERMISSIONS.map((x) => x.key));
 
 const all = (prefix: string) => PERMISSIONS.filter((x) => x.key.startsWith(prefix)).map((x) => x.key);
-const views = PERMISSIONS.filter((x) => /\.view$/.test(x.key) && x.module !== "system").map((x) => x.key);
+/** Prices are for Sales and Management only, so the sales views are not in every role. */
+const views = PERMISSIONS.filter((x) => /\.view$/.test(x.key) && x.module !== "system" && x.module !== "sales").map((x) => x.key);
 
 export interface RoleTemplate {
   code: string;
@@ -216,6 +231,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "planning.mrs.view",
       "planning.mrs.issue",
       "planning.mrs.additional",
+      ...all("wms."),
       "shopfloor.mrs.return",
       "shopfloor.mrs.reject",
       "qc.iqc.view",
@@ -274,6 +290,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "sample.view",
       "sample.manage",
       "sample.accept",
+      ...all("sales."),
       "bom.approval.manage",
       "qc.oqc.view",
       "qc.ncr.view",
@@ -287,6 +304,6 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "MANAGEMENT",
     name: "Management",
     description: "Read-only access to every module, dashboards and reports.",
-    permissions: [...views, "reports.export"],
+    permissions: [...views, "sales.quotation.view", "sales.order.view", "sales.delivery.view", "reports.export"],
   },
 ].map((r) => ({ ...r, permissions: [...new Set(r.permissions)] }));

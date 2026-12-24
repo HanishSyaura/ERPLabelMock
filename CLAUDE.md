@@ -246,13 +246,16 @@ Run typecheck, test and build before declaring work done.
   (first option value "") behind Filter, what follows the `flex-1` spacer right; Columns, Download (CSV as on screen; a
   server-paged list gives its page), full screen, row numbers with ticks (`selectable={false}` when a table has its own),
   column menu (sort, group, pin, hide). Pass toolbar items in a fragment, not a wrapping div. Floating panels = `PopMenu`.
-- **Machine Schedule timeline (2026-12-08):** `schedule-timeline.tsx` shows one
-  day by default: real sessions left of now, the applied plan right of it, by
-  machine (grouped by process) or by Job Order. Hover = details, click =
-  `WipDialog` (progress per process and the cut queue), never a page jump.
+- **Machine Schedule timeline (2026-12-08; 24 hours and machines only 2026-12-24, user request):** `schedule-timeline.tsx`
+  shows real sessions left of now, the applied plan right of it, one row per machine (grouped by process, never by Job
+  Order) and one column per hour. A board day is always 24 hours from the earliest shift of the Shift Calendar
+  (`boardDays()`; 08:00 without shifts), so a night shift stays with the day it starts on. Working hours are DAY
+  08:00–20:00 and NIGHT 20:00–08:00, kept in the Shift Calendar, never in code. Hover = details; click a bar =
+  `WipDialog` (progress per process and the cut queue); click a machine = `MachineJobsDialog`, every job assigned to it on
+  any day (`GET /planning/schedule/machines/:id/jobs`, `machineJobs()`); never a page jump.
   `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
-  A day is a working day of the Shift Calendar (`boardDays()`): first shift to
-  the end of the last, so a night shift stays with the day it starts on.
+  The page has no table of the planned steps (2026-12-24, user request; the timeline shows them),
+  only "Not planned"; the review of a draft plan keeps its table.
 - **Production time (2026-12-08, user request):** no production in a break,
   during a breakdown or outside the shifts. `workedSpans()` (`calendar.rules.ts`)
   is the one rule for sessions: timeline, session list and utilisation use it
@@ -398,6 +401,8 @@ Run typecheck, test and build before declaring work done.
 - **Routes:** feature routers in `FEATURE_ROUTES` (`server/src/app.ts`).
   Validate with `body/query/params(req, zodSchema)`; throw `errors.*`
   (`lib/errors.ts`), never build error responses in routes. Success = `ok()`.
+  An update reads its input with `changes(req, schema.partial())`: only the fields sent, never a default
+  (`.partial()` alone fills defaults in). New update route = a test in `server/tests/partial-updates.test.ts`.
 - **Permissions:** every route uses `requirePermission(key)` with a key from
   `server/src/modules/access/catalog.ts`. Never check role names. New key →
   catalog + role templates; `db:seed` grants new keys to template roles once.

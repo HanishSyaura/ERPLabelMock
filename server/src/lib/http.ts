@@ -17,6 +17,14 @@ export function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S
 }
 
 export const body = <S extends z.ZodType>(req: Request, schema: S) => parse(schema, req.body ?? {});
+/**
+ * Input of an update: only the fields that were sent. A field left out keeps its value, also when
+ * the schema has a default for it or turns "nothing" into null (`.partial()` alone does not stop that).
+ */
+export function changes<S extends z.ZodObject>(req: Request, schema: S): z.infer<S> {
+  const sent = (req.body ?? {}) as object;
+  return Object.fromEntries(Object.entries(body(req, schema)).filter(([k]) => Object.hasOwn(sent, k))) as z.infer<S>;
+}
 export const query = <S extends z.ZodType>(req: Request, schema: S) => parse(schema, req.query);
 export const params = <S extends z.ZodType>(req: Request, schema: S) => parse(schema, req.params);
 

@@ -2,6 +2,7 @@ import type { Deps } from "../../deps";
 import { dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { hasPermission, type AuthUser } from "../../middleware/context";
 import { cardsBehindApprovedColours } from "../bom/approval.service";
+import { currentRun } from "../planning/schedule.service";
 import { deliveryCheck } from "../planning/delivery.service";
 import { unaccountedWarnings } from "../planning/reconciliation";
 import { interruptionView, openInterruptions } from "../shopfloor/cut-queue.service";
@@ -30,6 +31,7 @@ const SCHEDULE = "/planning/machine-schedule";
 const GROUPS = [
   { code: "BEHIND", severity: "high", type: "Behind the plan", role: "Production Supervisor", action: "Run Auto schedule", path: `${SCHEDULE}?open=auto` },
   { code: "NOT_PLANNABLE", severity: "medium", type: "Can't be planned", role: "Production Planner", action: "See what is missing", path: null },
+  { code: "WAITING_FOR_MATERIAL", severity: "medium", type: "Waiting for material", role: "Material Controller", action: "See the Job Orders", path: null },
   { code: "NOT_IN_PLAN", severity: "medium", type: "Not in the applied plan", role: "Production Planner", action: "Run Auto schedule", path: `${SCHEDULE}?open=auto` },
   { code: "ON_HOLD", severity: "medium", type: "On hold", role: "Production Supervisor", action: "Solve the problem and release the hold", path: null },
 ] as const;
@@ -63,6 +65,11 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
     if (can("planning.schedule.manage") || can("planning.schedule.urgent"))
       for (const d of await db.scheduleRun.findMany({ where: { status: "DRAFT" }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, runNo: true, kind: true, createdAt: true } }))
         add({ key: `draft-${d.id}`, severity: "medium", type: "Draft plan", record: d.runNo, reason: `${d.kind === "URGENT_INSERT" ? "Urgent insert" : "Auto schedule"} calculated, but not applied or discarded.`, at: d.createdAt, role: "Production Planner", action: "Review the draft", path: `${SCHEDULE}?review=${d.id}`, detail: { kind: "draft", id: d.id } });
+
+    // The plan changed by itself: tell the planner for a day.
+    const plan = await currentRun(db);
+    if (plan?.decidedAt && (plan.summary as { automatic?: boolean }).automatic && deps.now().getTime() - plan.decidedAt.getTime() < 24 * 3_600_000)
+      add({ key: `auto-${plan.id}`, severity: "low", type: "Plan updated by itself", record: plan.runNo, reason: `${plan.reason}.`, at: plan.decidedAt, role: "Production Planner", action: "See the plan", path: SCHEDULE });
 
     for (const { code, path, ...g } of GROUPS) {
       const jobs = check.jobs.filter((j) => j.issues.some((i) => i.code === code));
@@ -138,6 +145,13 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
         action: "Release a new Master Card revision",
         path: `/bom/master-card/${c.productId}`,
       });
+  for (const [permission, wmsStatus, type, action, severity] of [["wms.stock.manage", "REQUESTED", "Material requested", "Check the stock", "medium"], ["wms.pr.manage", "SHORT", "Short of material", "Raise a purchase request", "high"]] as const)
+    if (can(permission))
+      for (const m of await db.materialRequisition.findMany({ where: { wmsStatus, status: { in: ["OPEN", "PARTIALLY_ISSUED"] } }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, mrsNo: true, createdAt: true, workOrder: { select: { pjo: { select: { pjoNo: true } } } } } }))
+        out.push({ key: `wms-${m.id}-${wmsStatus}`, area: "MATERIAL", severity, type, record: m.mrsNo, reason: `For ${m.workOrder.pjo.pjoNo}.`, at: m.createdAt, role: "Material Controller", action, path: `/wms/material-request/${m.id}` });
+  if (can("sales.delivery.manage"))
+    for (const x of await db.deliveryOrder.findMany({ where: { status: "DRAFT", cartons: { some: {} } }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, doNo: true, customerName: true, createdAt: true, _count: { select: { cartons: true } } } }))
+      out.push({ key: `do-${x.id}`, area: "ORDERS", severity: "medium", type: "Draft delivery order", record: x.doNo, reason: `${x.customerName ? `${x.customerName}: ` : ""}${x._count.cartons} carton${x._count.cartons === 1 ? "" : "s"} for direct delivery.`, at: x.createdAt, role: "Sales / Customer Service", action: "Check and issue it", path: `/sales/delivery-order/${x.id}` });
   if (can("sample.accept"))
     for (const s of await db.sampleRequest.findMany({ where: { status: "REQUESTED" }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, requestNo: true, description: true, customerName: true, createdAt: true } }))
       out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "Sales / Customer Service", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });

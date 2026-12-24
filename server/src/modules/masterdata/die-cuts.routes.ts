@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { q } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -131,7 +131,7 @@ export function dieCutRoutes(deps: Deps) {
   r.patch("/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, updateSchema);
+    const input = changes(req, updateSchema);
     const row = await db.$transaction(async (tx) => {
       const found = await tx.dieCut.findUnique({ where: { id } });
       if (!found) throw errors.notFound("Die");
