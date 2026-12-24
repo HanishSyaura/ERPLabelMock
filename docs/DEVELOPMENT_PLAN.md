@@ -585,7 +585,7 @@ The manual maintenance journey is now "Take a machine out of use".
   out keeps the form; a lost refresh no longer closes a form; requests give up after 20 s; "today" on
   a machine is the working day of the Shift Calendar. `server/tests/shopfloor.test.ts`.
 - **Look:** MES colour, logo, fonts, cards and badges of the web, light and dark; one set of parts (`ui.tsx`).
-- **Workflow:** one scan field on the start screen for every barcode, own work and waiting work first;
+- **Workflow:** one scan field on the start screen for every barcode and a few buttons, the lists one step in;
   Output and Check Out always at the bottom, the rest under More; review before Check Out; Back goes
   back one step and asks before entries are lost; notifications open the handheld screen; an IQC lot left
   halfway is found again under Waiting lots.

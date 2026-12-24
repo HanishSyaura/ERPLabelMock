@@ -7,13 +7,14 @@ import { api } from "@/lib/api";
 import { formatDateTime, formatQty } from "@/lib/utils";
 import type { Candidate, Change } from "@/modules/shopfloor/monitor-pages";
 import { useAuth } from "@/stores/auth";
-import { ScreenTitle } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { TxError, useTransaction } from "./transaction";
 import { Alert, ErrorPanel, Panel, RowButton, Section } from "./ui";
 import { useSteps } from "./use-params";
 
 /** Machine changes on the floor: ask for one, see the answer; supervisors decide here too. */
 export function HandheldChanges() {
+  const listPath = useListPath("production");
   const navigate = useNavigate();
   const { can } = useAuth();
   const steps = useSteps();
@@ -55,7 +56,7 @@ export function HandheldChanges() {
 
   return (
     <div className="space-y-5">
-      <ScreenTitle icon={ArrowLeftRight} title="Machine changes" onBack={() => navigate("/hh?home=1")} />
+      <ScreenTitle icon={ArrowLeftRight} title="Machine changes" onBack={() => navigate(listPath)} />
       {can("shopfloor.machine.change") && (
         <Button size="xl" variant="primary" className="w-full" onClick={() => steps.open({ do: "pick" })}>
           {approver ? "Move a job" : "Request a machine change"}
