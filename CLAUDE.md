@@ -254,6 +254,8 @@ Run typecheck, test and build before declaring work done.
   `WipDialog` (progress per process and the cut queue); click a machine = `MachineJobsDialog`, every job assigned to it on
   any day (`GET /planning/schedule/machines/:id/jobs`, `machineJobs()`); never a page jump.
   `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
+  The page has no table of the planned steps (2026-12-24, user request; the timeline shows them),
+  only "Not planned"; the review of a draft plan keeps its table.
 - **Production time (2026-12-08, user request):** no production in a break,
   during a breakdown or outside the shifts. `workedSpans()` (`calendar.rules.ts`)
   is the one rule for sessions: timeline, session list and utilisation use it
