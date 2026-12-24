@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ColourStandard, ColourStandardRevision, Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -200,9 +200,7 @@ export function colourStandardRoutes(deps: Deps) {
   r.patch("/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const parsed = body(req, z.object(headShape).partial());
-    // Optional text turns an absent field into null: keep only what was sent.
-    const input = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in (req.body as object))) as typeof parsed;
+    const input = changes(req, z.object(headShape).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await lockStandard(tx, id);
       const change = diff(before as Record<string, unknown>, input);

@@ -4,7 +4,7 @@ import type { Deps } from "../../deps";
 import type { Prisma } from "../../generated/prisma/client";
 import { addDays, DAY_KEY, dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { nextNumber } from "../../lib/numbering";
 import type { Tx } from "../../lib/prisma";
 import { userNames } from "../../lib/users";
@@ -72,7 +72,7 @@ export function maintenanceRoutes(deps: Deps) {
   r.patch("/plans/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, z.object(planShape).partial());
+    const input = changes(req, z.object(planShape).partial());
     await db.$transaction(async (tx) => {
       const p = await tx.maintenancePlan.findUnique({ where: { id }, include: { machine } });
       if (!p) throw errors.notFound("Maintenance plan");

@@ -4,7 +4,7 @@ import type { Prisma } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { passwordProblems } from "../../lib/crypto";
 import { errors } from "../../lib/errors";
-import { body, idParam, listQuery, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, listQuery, ok, pageMeta, params, query } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser, type AuthUser } from "../../middleware/context";
@@ -170,7 +170,7 @@ export function userRoutes(deps: Deps) {
   r.patch("/:id", requirePermission("system.users.manage"), async (req, res) => {
     const actor = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, updateSchema);
+    const input = changes(req, updateSchema);
     const updated = await db.$transaction(async (tx) => {
       const before = await tx.user.findUnique({ where: { id } });
       if (!before) throw errors.notFound("User");

@@ -4,7 +4,7 @@ import type { Deps } from "../../deps";
 import type { Ncr, Prisma } from "../../generated/prisma/client";
 import { DAY_KEY, dateColumn, dateColumnKey, dayKey } from "../../lib/day";
 import { errors, type FieldIssue } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { nextNumber } from "../../lib/numbering";
 import type { Tx } from "../../lib/prisma";
 import { D, isQtyInput } from "../../lib/qty";
@@ -143,9 +143,8 @@ export function ncrRoutes(deps: Deps) {
 
   r.patch("/:id", MANAGE, async (req, res) => {
     const { id } = params(req, idParam);
-    const parsed = body(req, updateSchema);
-    await checkUoms(db, [{ path: "uom", uom: parsed.uom }], { allowInactive: true });
-    const input = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in (req.body as object))) as typeof parsed;
+    const input = changes(req, updateSchema);
+    await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
     await db.$transaction(async (tx) => {
       const before = await lock(tx, id);
       const change = diff({ ...before, qty: dec(before.qty) } as Record<string, unknown>, { ...input, ...(input.qty == null ? {} : { qty: dec(D(input.qty)) }) });
