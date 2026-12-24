@@ -83,7 +83,8 @@ export interface Routine {
   masterCardCount: number;
 }
 
-export type PjoStage = "planned" | "in_progress" | "completed";
+export type PjoStage = "planned" | "in_progress" | "to_finish" | "completed";
+export type FloorState = "RUNNING" | "ON_HOLD" | "PAUSED";
 /** A sample's order or Job Order points back to its Sample Request. */
 export interface SampleLink {
   requestId: string;
@@ -114,6 +115,17 @@ export interface PjoRow {
   estimatedEnd: string | null;
   estimateNote: string | null;
   job: { status: WoStatus; currentProcess: string | null; processCount: number; completedProcesses: number } | null;
+  /** The shopfloor side of an order that has started. */
+  progress: {
+    state: FloorState | "DONE";
+    holdReason: string | null;
+    stepsDone: number;
+    stepsTotal: number;
+    current: { process: string; machines: { code: string; name: string }[] }[];
+    outputToday: { process: string; good: string; reject: string }[];
+    finishedQty: string;
+    completedAt: string | null;
+  } | null;
   /** Material at the WMS; null = nothing requested there. */
   material: WmsStatus | null;
   requiredDate: string | null;
@@ -313,7 +325,7 @@ export const useMachines = (p: { q?: string; status?: string; categoryId?: strin
   useQuery({ queryKey: ["planning", "machines", p], queryFn: () => api.get<Machine[]>(`/planning/machines${qs(p)}`) });
 export const useDevices = (enabled = true) => useQuery({ queryKey: ["planning", "devices"], queryFn: () => api.get<Device[]>("/planning/handheld-devices"), enabled });
 export const useRoutines = () => useQuery({ queryKey: ["shopfloor", "routines"], queryFn: () => api.get<Routine[]>("/shopfloor/routines") });
-export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage; jobStatus?: string; due?: string; completedFrom?: string }) =>
+export const usePjos = (p: { page: number; pageSize?: number; q?: string; status?: string; stage?: PjoStage | "started"; floor?: string; jobStatus?: string; due?: string; completedFrom?: string; completedOn?: string }) =>
   useQuery({ queryKey: ["planning", "pjos", p], queryFn: () => api.list<PjoRow>(`/planning/production-job-orders${qs(p)}`), placeholderData: (prev) => prev });
 export const usePjo = (id: string) => useQuery({ queryKey: ["planning", "pjos", "detail", id], queryFn: () => api.get<PjoDetail>(`/planning/production-job-orders/${id}`) });
 export const useWorkOrders = (p: { page: number; q?: string; status?: string; pjoId?: string; due?: string; completedFrom?: string }) =>

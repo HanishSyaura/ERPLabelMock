@@ -1,4 +1,5 @@
 import { autoSchedule } from "./auto-schedule.service";
+import { FLOOR_STATES, FLOOR_WHERE, PJO_STAGE, pjoProgress, pjoStage } from "./pjo-progress";
 import { startBlockers, waitingForMaterial } from "./start-gate";
 import { Router, type Request } from "express";
 import { z } from "zod";
@@ -70,7 +71,10 @@ const listSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
   q: z.string().trim().max(60).optional(),
   status: z.string().max(200).optional(),
-  stage: z.enum(["planned", "in_progress", "completed"]).optional(),
+  /** "started" = in progress or to finish (orders that Finish order can take). */
+  stage: z.enum(["planned", "in_progress", "to_finish", "completed", "started"]).optional(),
+  /** Orders in production by what happens now. */
+  floor: z.enum(FLOOR_STATES).optional(),
   pjoId: z.uuid().optional(),
   /** Production Job Orders by the status of their job, "A,B". */
   jobStatus: z.string().max(200).optional(),
@@ -78,6 +82,8 @@ const listSchema = z.object({
   due: z.enum(["overdue", "today", "week"]).optional(),
   /** Job Orders completed on or after this plant day. */
   completedFrom: z.string().regex(DAY_KEY, "Use YYYY-MM-DD").optional(),
+  /** Job Orders completed on this plant day. */
+  completedOn: z.string().regex(DAY_KEY, "Use YYYY-MM-DD").optional(),
 });
 const WO_STATUSES = ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "COMPLETED", "ON_HOLD", "CANCELLED"] as const;
 const PJO_STATUSES = ["DRAFT", "RELEASED", "CLOSED", "CANCELLED"] as const;
@@ -89,21 +95,6 @@ export function statusIn<T extends string>(raw: string | undefined, allowed: rea
   if (bad) throw errors.validation([{ path: "status", message: `Unknown status ${bad}` }]);
   return values as T[];
 }
-
-/**
- * PJO stage for the list sections:
- * - planned: draft, or released with no production session on any Job Order yet;
- * - in_progress: released and production has started on a Job Order;
- * - completed: closed (Production Order Complete Utility) or cancelled.
- */
-const STARTED: Prisma.ProductionJobOrderWhereInput = { workOrders: { some: { sessions: { some: {} } } } };
-const PJO_STAGE: Record<"planned" | "in_progress" | "completed", Prisma.ProductionJobOrderWhereInput> = {
-  planned: { OR: [{ status: "DRAFT" }, { status: "RELEASED", NOT: STARTED }] },
-  in_progress: { status: "RELEASED", ...STARTED },
-  completed: { status: { in: ["CLOSED", "CANCELLED"] } },
-};
-const pjoStage = (p: { status: string; workOrders: { _count: { sessions: number } }[] }) =>
-  p.status === "CLOSED" || p.status === "CANCELLED" ? "completed" : p.status === "RELEASED" && p.workOrders.some((w) => w._count.sessions > 0) ? "in_progress" : "planned";
 
 const worstMaterial = (mrs: { wmsStatus: WmsStatus | null }[]) => (["REQUESTED", "SHORT", "WAITING", "READY"] as const).find((s) => mrs.some((m) => m.wmsStatus === s)) ?? null;
 
@@ -199,7 +190,7 @@ const masterCardView = (p: { product: { productCode: string; currentCardRevNo: n
     : null;
 
 /** Jobs by status, required date and completion day: one rule for the list of jobs and the orders that have them. */
-function jobWhere(status: (typeof WO_STATUSES)[number][] | undefined, f: { due?: "overdue" | "today" | "week"; completedFrom?: string }, now: Date): Prisma.WorkOrderWhereInput {
+function jobWhere(status: (typeof WO_STATUSES)[number][] | undefined, f: { due?: "overdue" | "today" | "week"; completedFrom?: string; completedOn?: string }, now: Date): Prisma.WorkOrderWhereInput {
   const todayKey = dayKey(now);
   const dueWhere: Record<"overdue" | "today" | "week", Prisma.DateTimeNullableFilter> = {
     overdue: { lt: dateColumn(todayKey) },
@@ -210,6 +201,7 @@ function jobWhere(status: (typeof WO_STATUSES)[number][] | undefined, f: { due?:
     ...(status ? { status: { in: status } } : {}),
     ...(f.due ? { status: { in: (status ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
     ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
+    ...(f.completedOn ? { completedAt: { gte: dayRange(f.completedOn).start, lt: dayRange(f.completedOn).end } } : {}),
   };
 }
 
@@ -229,9 +221,9 @@ export function orderRoutes(deps: Deps) {
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
       ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { workOrders: { some: { woNo: { contains: f.q } } } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
-    const byJob = jobStatus || f.due || f.completedFrom ? [{ workOrders: { some: jobWhere(jobStatus, f, deps.now()) } }] : [];
-    const where: Prisma.ProductionJobOrderWhereInput = { AND: [search, ...byJob, ...(f.stage ? [PJO_STAGE[f.stage]] : [])] };
-    const [total, rows, planned, inProgress, completed] = await Promise.all([
+    const byJob = jobStatus || f.due || f.completedFrom || f.completedOn ? [{ workOrders: { some: jobWhere(jobStatus, f, deps.now()) } }] : [];
+    const where: Prisma.ProductionJobOrderWhereInput = { AND: [search, ...byJob, ...(f.stage === "started" ? [{ OR: [PJO_STAGE.in_progress, PJO_STAGE.to_finish] }] : f.stage ? [PJO_STAGE[f.stage]] : []), ...(f.floor ? [FLOOR_WHERE[f.floor]] : [])] };
+    const [total, rows, planned, inProgress, toFinish, completed] = await Promise.all([
       db.productionJobOrder.count({ where }),
       db.productionJobOrder.findMany({
         where,
@@ -250,8 +242,10 @@ export function orderRoutes(deps: Deps) {
       }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.planned] } }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.in_progress] } }),
+      db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.to_finish] } }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.completed] } }),
     ]);
+    const progress = await pjoProgress(db, rows.map((p) => p.id), deps.now());
     res.json(
       ok(
         rows.map((p) => ({
@@ -282,10 +276,12 @@ export function orderRoutes(deps: Deps) {
           estimateNote: p.estimateNote,
           /** Where the one job of the order stands (null when split or not released). */
           job: jobOf(p),
+          /** The shopfloor side of an order that has started (null = not started). */
+          progress: progress.get(p.id) ?? null,
           /** Material at the WMS: the worst of its MRS (null = none sent). */
           material: worstMaterial(p.workOrders.flatMap((w) => w.requisitions)),
         })),
-        { ...pageMeta(f.page, f.pageSize, total), stages: { planned, in_progress: inProgress, completed } },
+        { ...pageMeta(f.page, f.pageSize, total), stages: { planned, in_progress: inProgress, to_finish: toFinish, completed } },
       ),
     );
   });

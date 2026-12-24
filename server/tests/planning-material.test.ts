@@ -7,7 +7,7 @@ import { roundUp } from "../src/modules/planning/material.service";
 import { setupDb } from "./db-helpers";
 
 /**
- * Daily Job Information, PJO stages, MRS (issue / additional / return / reject /
+ * PJO stages and progress, MRS (issue / additional / return / reject /
  * scrap) and the Production Order Complete Utility.
  */
 const t = setupDb();
@@ -85,43 +85,51 @@ async function newMrs(face = 100, ink = 5) {
 }
 const reason = async (category: string, code: string) => (await w.planner.post("/material/reasons", { category, code, description: `${code} reason` }).expect(201)).body.data.id as string;
 
-describe("Daily Job Information and PJO stages", () => {
-  it("pulls Job Orders straight from production orders into Planned, In Progress and Completed", async () => {
-    let daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
-    expect(daily.planned.map((r: { woNo: string }) => r.woNo)).toEqual([w.wo.woNo]);
-    expect(daily.planned[0]).toMatchObject({ stage: "PLANNED", steps: { done: 0, total: 2 }, current: { name: "Printing" }, material: "NONE" });
-    expect(daily.inProgress).toHaveLength(0);
-    let stages = (await w.planner.get("/planning/production-job-orders?stage=planned").expect(200)).body;
-    expect(stages.data.map((p: { id: string }) => p.id)).toEqual([w.pjoId]);
-    expect(stages.meta.stages).toEqual({ planned: 1, in_progress: 0, completed: 0 });
+describe("PJO stages and progress", () => {
+  const list = async (query: string) => (await w.planner.get(`/planning/production-job-orders?${query}`).expect(200)).body;
+  const ids = async (query: string) => (await list(query)).data.map((p: { id: string }) => p.id);
+
+  it("moves an order through Planned, In Progress, To finish and Completed with its shopfloor progress", async () => {
+    let r = await list("stage=planned");
+    expect(r.data[0]).toMatchObject({ id: w.pjoId, stage: "planned", progress: null });
+    expect(r.meta.stages).toEqual({ planned: 1, in_progress: 0, to_finish: 0, completed: 0 });
 
     // Starting production moves it to In Progress (still there while paused between sessions).
     const s = (await w.admin.post("/shopfloor/check-in", { machineId: w.machines.fx1, workOrderId: w.wo.id, clientTxnId: txn() }).expect(201)).body.data.sessionId;
-    daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
-    expect(daily.planned).toHaveLength(0);
-    expect(daily.inProgress[0]).toMatchObject({ stage: "IN_PROGRESS", running: true, machine: { code: "FX-01" }, current: { name: "Printing" } });
+    r = await list("stage=in_progress&floor=RUNNING");
+    expect(r.data[0]).toMatchObject({ stage: "in_progress", progress: { state: "RUNNING", stepsDone: 0, stepsTotal: 2, current: [{ process: "Printing", machines: [{ code: "FX-01" }] }], outputToday: [], completedAt: null } });
+    expect(await ids("floor=PAUSED")).toEqual([]);
+
     await w.admin.post(`/shopfloor/sessions/${s}/check-out`, { type: "COMPLETED", totalGood: 1000, waste: [{ type: "SETUP", qty: 4, unit: "PCS" }], clientTxnId: txn() }).expect(200);
-    daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
-    expect(daily.inProgress[0]).toMatchObject({ running: false, steps: { done: 1, total: 2 }, current: { name: "Slitting" }, outputToday: { good: "1000", reject: "4" } });
-    stages = (await w.planner.get("/planning/production-job-orders?stage=in_progress").expect(200)).body;
-    expect(stages.data).toHaveLength(1);
-    expect(stages.data[0].stage).toBe("in_progress");
-    expect(stages.meta.stages).toEqual({ planned: 0, in_progress: 1, completed: 0 });
+    r = await list("stage=in_progress&floor=PAUSED");
+    expect(r.data[0].progress).toMatchObject({ state: "PAUSED", stepsDone: 1, current: [{ process: "Slitting" }], outputToday: [{ process: "Printing", good: "1000", reject: "4" }] });
+    expect(r.meta.stages).toEqual({ planned: 0, in_progress: 1, to_finish: 0, completed: 0 });
+    expect(await ids("floor=RUNNING")).toEqual([]);
+
+    await w.admin.post(`/planning/work-orders/${w.wo.id}/hold`, { reason: "Colour query" }).expect(200);
+    expect((await list("floor=ON_HOLD")).data[0].progress).toMatchObject({ state: "ON_HOLD", holdReason: "Colour query" });
+    expect(await ids("floor=PAUSED")).toEqual([]);
+    await w.admin.post(`/planning/work-orders/${w.wo.id}/unhold`).expect(200);
 
     const s2 = (await w.admin.post("/shopfloor/check-in", { machineId: w.machines.sl1, workOrderId: w.wo.id, clientTxnId: txn() }).expect(201)).body.data.sessionId;
     await w.admin.post(`/shopfloor/sessions/${s2}/check-out`, { type: "COMPLETED", totalGood: 990, totalReject: 0, remarks: "short 10", clientTxnId: txn() }).expect(200);
     await w.admin.post(`/planning/work-orders/${w.wo.id}/complete`, { note: "Short by 10" }).expect(200);
-    daily = (await w.planner.get(`/planning/daily?date=${today()}`).expect(200)).body.data;
-    expect(daily.inProgress).toHaveLength(0);
-    expect(daily.completed[0]).toMatchObject({ stage: "COMPLETED", finishedQty: "990", steps: { done: 2, total: 2 } });
-    expect(daily.summary).toMatchObject({ planned: 0, inProgress: 0, completed: 1 });
-    // Completed is per day: nothing was completed yesterday.
-    const other = (await w.planner.get(`/planning/daily?date=${addDays(today(), -1)}`).expect(200)).body.data;
-    expect(other.completed).toHaveLength(0);
+
+    // The job is done, the order is not closed yet: nothing is in progress any more.
+    r = await list("stage=to_finish");
+    expect(r.data[0]).toMatchObject({ stage: "to_finish", progress: { state: "DONE", stepsDone: 2, finishedQty: "990", current: [] } });
+    expect(r.data[0].progress.completedAt).toBeTruthy();
+    // Steps are never added together.
+    expect(r.data[0].progress.outputToday).toEqual([{ process: "Printing", good: "1000", reject: "4" }, { process: "Slitting", good: "990", reject: "0" }]);
+    expect(r.meta.stages).toEqual({ planned: 0, in_progress: 0, to_finish: 1, completed: 0 });
+    expect(await ids("stage=started")).toEqual([w.pjoId]);
+    expect(await ids(`completedOn=${today()}`)).toEqual([w.pjoId]);
+    expect(await ids(`completedOn=${addDays(today(), -1)}`)).toEqual([]);
 
     await w.admin.post(`/planning/completion/${w.pjoId}/complete`, { override: true, note: "Customer accepted 990" }).expect(200);
-    stages = (await w.planner.get("/planning/production-job-orders?stage=completed").expect(200)).body;
-    expect(stages.data.map((p: { id: string; stage: string }) => [p.id, p.stage])).toEqual([[w.pjoId, "completed"]]);
+    r = await list("stage=completed");
+    expect(r.data[0]).toMatchObject({ id: w.pjoId, stage: "completed", progress: { finishedQty: "990" } });
+    expect(await ids("stage=started")).toEqual([]);
   });
 });
 

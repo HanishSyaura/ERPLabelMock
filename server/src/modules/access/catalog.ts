@@ -58,7 +58,6 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("planning", "Job Order", "planning.jo.release", "Release, prioritise and cancel Job Orders"),
   p("planning", "Job Order", "planning.jo.hold", "Put a Job Order on hold and release the hold (production or quality reasons)"),
   p("planning", "Job Order", "planning.jo.complete", "Confirm Job Order (Work Order) completion"),
-  p("planning", "Daily Job Information", "planning.daily.view", "View Daily Job Information"),
   p("planning", "Production Schedule", "planning.schedule.view", "View the production schedule (machine timeline)"),
   p("planning", "Production Schedule", "planning.schedule.manage", "Run auto scheduling and apply the schedule"),
   p("planning", "Production Schedule", "planning.schedule.urgent", "Insert urgent Job Orders ahead of the queue (reschedule)"),
@@ -179,7 +178,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   {
     code: "PRODUCTION_PLANNER",
     name: "Production Planner",
-    description: "BOM and Planning: job orders, daily job information, MRS, planning masters.",
+    description: "BOM and Planning: job orders, MRS, planning masters.",
     permissions: [...views, ...all("bom."), ...all("planning."), "sample.manage", "reports.export"].filter(
       (k) => k !== "planning.completion.override",
     ),

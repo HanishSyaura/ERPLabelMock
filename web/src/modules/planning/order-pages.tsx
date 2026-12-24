@@ -7,6 +7,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { RecordLabelDialog } from "@/modules/labels/record-label";
 import { DataTable, ErrorState, LoadingState, PageHeader, Paged, SearchInput, Tabs, type Column } from "@/components/common";
 import { checkoutLabel, StatusBadge, statusLabel } from "@/components/status";
+import { Filter } from "@/components/table-tools";
 import { Badge, Button, Card, Field, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ReasonOption } from "./reason-select";
@@ -16,7 +17,7 @@ import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
 import { ReconciliationPanel } from "./reconciliation-panel";
-import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoView } from "./api";
+import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type FloorState, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoView } from "./api";
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
@@ -24,7 +25,7 @@ import { SampleNotice } from "@/modules/sample/sample-link";
 import { ApproveRejectDialog } from "./approve-reject-dialog";
 import { CorrectOutputDialog } from "./correct-output-dialog";
 import { AuthorizeDialog, ChangeMachineDialog, EarlyStartDialog, JobOrderDialog } from "./order-dialogs";
-import { DailyJobsTab } from "./daily-page";
+import { localDay } from "./ops-api";
 import { PriorityDialog } from "./schedule-page";
 
 const Info = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -41,47 +42,128 @@ const Info = ({ label, children }: { label: string; children: ReactNode }) => (
 const PJO_STAGES: { id: PjoStage; label: string; empty: string; statuses: [string, string][] }[] = [
   { id: "planned", label: "Planned", empty: "No Production Job Orders waiting for production.", statuses: [["DRAFT", "Draft"], ["RELEASED", "Released"]] },
   { id: "in_progress", label: "In Progress", empty: "No Production Job Orders in production.", statuses: [] },
+  { id: "to_finish", label: "To finish", empty: "No orders are waiting for Finish order.", statuses: [] },
   { id: "completed", label: "Completed", empty: "No completed Production Job Orders yet.", statuses: [["CLOSED", "Closed"], ["CANCELLED", "Cancelled"]] },
 ];
 
-const NO_JOB_FILTER = { jobStatus: "", due: "", completedFrom: "" };
+const NO_JOB_FILTER = { jobStatus: "", due: "", completedFrom: "", completedOn: "" };
 
-/** Planning › Production Job Order: the orders by stage, and the day's jobs. */
+/** Old Daily jobs links (a tab until 2026-12-24): the same orders in the list. */
+function dailyTarget(section: string, date: string) {
+  if (section === "completed") return `completedOn=${date || localDay()}`;
+  return `stage=${section === "planned" ? "planned" : "in_progress"}`;
+}
+
+/** Planning › Production Job Order: the orders by stage. */
 export function PjoListPage() {
-  const { can } = useAuth();
   const { get, set } = useUrlFilters();
-  const stages = can("planning.pjo.view");
-  const daily = can("planning.daily.view") && (get("tab") === "daily" || !stages);
   // The dashboard's figures open the orders whose job they counted, whatever their stage.
-  const byJob = !!(get("jobStatus") || get("due") || get("completedFrom"));
+  const byJob = !!(get("jobStatus") || get("due") || get("completedFrom") || get("completedOn"));
   const stage = PJO_STAGES.find((s) => s.id === get("stage"))?.id ?? (byJob ? undefined : "planned");
-  const list = usePjos({ page: 1, pageSize: 1, q: daily ? "" : get("q") });
+  const list = usePjos({ page: 1, pageSize: 1, q: get("q") });
   const counts = list.data?.meta.stages;
-  const tabs = [
-    ...(stages ? PJO_STAGES.map((s) => ({ id: s.id as string, label: <>{s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts?.[s.id] ?? "…"}</span></> })) : []),
-    ...(can("planning.daily.view") ? [{ id: "daily", label: <>Daily jobs</> }] : []),
-  ];
+  if (get("tab") === "daily") return <Navigate to={`/planning/production-job-order?${dailyTarget(get("section"), get("date"))}`} replace />;
   return (
     <>
-      <PageHeader title="Production Job Order" description={daily ? "Jobs waiting to start, in production, and completed on the chosen day." : "One order, one job. It comes from the sales order as a draft and starts on the shopfloor after the planner releases it."} crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
-      <Tabs tabs={tabs} value={daily ? "daily" : (stage ?? "")} onChange={(id) => set({ ...NO_JOB_FILTER, status: "", date: "", section: "", tab: id === "daily" ? id : "", stage: id === "daily" ? "" : id })} />
-      {daily ? <DailyJobsTab /> : <PjoTable stage={stage} />}
+      <PageHeader title="Production Job Order" description="One order, one job. It comes from the sales order as a draft and starts on the shopfloor after the planner releases it." crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
+      <Tabs
+        tabs={PJO_STAGES.map((s) => ({ id: s.id as string, label: <>{s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts?.[s.id] ?? "…"}</span></> }))}
+        value={stage ?? ""}
+        onChange={(id) => set({ ...NO_JOB_FILTER, status: "", floor: "", stage: id })}
+      />
+      <PjoTable key={stage ?? "all"} stage={stage} />
     </>
   );
 }
+
+const FLOOR: Record<FloorState, { label: string; tone: "primary" | "warning" | "danger" }> = {
+  RUNNING: { label: "Running", tone: "primary" },
+  PAUSED: { label: "Paused", tone: "warning" },
+  ON_HOLD: { label: "On hold", tone: "danger" },
+};
+
+const requiredColumn: Column<PjoRow> = { key: "req", header: "Required", hideOnMobile: true, cell: (p) => formatDate(p.requiredDate) };
+
+/** In Progress: what runs now, how far it is and what was made today. */
+const PROGRESS_COLUMNS: Column<PjoRow>[] = [
+  {
+    key: "step",
+    header: "Current step / machine",
+    cell: (p) =>
+      p.progress?.current.length
+        ? p.progress.current.map((c, i) => (
+            <div key={i}>
+              <p className="whitespace-nowrap">{c.process}</p>
+              <p className="text-xs text-muted sm:whitespace-nowrap">{c.machines.length ? c.machines.map((m) => `${m.code} – ${m.name}`).join(", ") : "No machine yet"}</p>
+            </div>
+          ))
+        : "—",
+  },
+  {
+    key: "progress",
+    header: "Progress",
+    cell: ({ progress: s }) => {
+      if (!s) return "—";
+      const pct = s.stepsTotal ? Math.round((s.stepsDone / s.stepsTotal) * 100) : 0;
+      return (
+        <div className="min-w-28">
+          <p className="text-xs whitespace-nowrap text-muted">
+            {s.stepsDone} / {s.stepsTotal} steps
+          </p>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label="Steps done" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      );
+    },
+  },
+  {
+    key: "today",
+    header: "Output today",
+    cell: (p) =>
+      p.progress?.outputToday.length
+        ? p.progress.outputToday.map((o, i) => (
+            <p key={i} className="text-xs whitespace-nowrap tabular-nums">
+              {o.process}: {formatQty(o.good)}
+              {o.reject !== "0" && <span className="text-danger"> / {formatQty(o.reject)} reject</span>}
+            </p>
+          ))
+        : "—",
+  },
+];
+
+/** To finish and Completed: what was made and when the job was done. */
+const DONE_COLUMNS: Column<PjoRow>[] = [
+  { key: "fin", header: "Finished / ordered", className: "text-right", cell: (p) => <span className="whitespace-nowrap tabular-nums">{p.progress ? formatQty(p.progress.finishedQty) : "—"} / {formatQty(p.orderQty)} {p.uom}</span> },
+  { key: "done", header: "Job completed", cell: (p) => (p.progress?.completedAt ? <span className="whitespace-nowrap">{formatDateTime(p.progress.completedAt)}</span> : "—") },
+];
 
 function PjoTable({ stage }: { stage?: PjoStage }) {
   const { can } = useAuth();
   const navigate = useNavigate();
   const { get, set, page } = useUrlFilters();
-  const [q, status, jobStatus, due, completedFrom] = [get("q"), get("status"), get("jobStatus"), get("due"), get("completedFrom")];
-  const list = usePjos({ page, q, status, stage, jobStatus, due, completedFrom });
+  const [q, status, floor, jobStatus, due, completedFrom, completedOn] = [get("q"), get("status"), get("floor"), get("jobStatus"), get("due"), get("completedFrom"), get("completedOn")];
+  const list = usePjos({ page, q, status, stage, floor, jobStatus, due, completedFrom, completedOn });
   const current = PJO_STAGES.find((s) => s.id === stage);
+  const finished = stage === "to_finish" || stage === "completed";
   const jobFilter = [
     jobStatus && jobStatus.split(",").map((s) => statusLabel("wo", s)).join(" or "),
     due && ({ overdue: "Overdue", today: "Due today", week: "Due this week" }[due] ?? due),
     completedFrom && `Completed since ${formatDate(`${completedFrom}T00:00:00`)}`,
+    completedOn && !finished && `Job completed on ${formatDate(`${completedOn}T00:00:00`)}`,
   ].filter(Boolean).join(", ");
+  const statusColumn: Column<PjoRow> = {
+    key: "status",
+    header: "Status",
+    cell: (p) => (
+      <div className="space-y-0.5">
+        {stage === "in_progress" && p.progress && p.progress.state !== "DONE" ? <Badge tone={FLOOR[p.progress.state].tone}>{FLOOR[p.progress.state].label}</Badge> : p.job && p.status === "RELEASED" ? <StatusBadge kind="wo" value={p.job.status} /> : <StatusBadge kind="pjo" value={p.status} />}
+        {stage === "in_progress" && p.progress?.state === "ON_HOLD" && p.progress.holdReason && <p className="line-clamp-2 max-w-48 text-xs text-muted">{p.progress.holdReason}</p>}
+        {stage !== "in_progress" && p.job?.currentProcess && p.status === "RELEASED" && <p className="text-xs whitespace-nowrap text-muted">{p.job.currentProcess}, {p.job.completedProcesses} of {p.job.processCount} done</p>}
+        {p.splitJobs && <p className="text-xs whitespace-nowrap text-muted">{p.jobOrderCount} Job Order{p.jobOrderCount === 1 ? "" : "s"}</p>}
+      </div>
+    ),
+  };
   const columns: Column<PjoRow>[] = [
     { key: "art", header: "Artwork", cell: (p) => <ArtworkThumb file={p.artworkFile} className="size-12" /> },
     {
@@ -106,7 +188,9 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
         </div>
       ),
     },
+    ...(finished || completedOn ? DONE_COLUMNS : [
     { key: "qty", header: "Order Qty", className: "text-right", cell: (p) => <span className="whitespace-nowrap tabular-nums">{formatQty(p.orderQty)} {p.uom}</span> },
+    ...(stage === "in_progress" ? [statusColumn, ...PROGRESS_COLUMNS] : []),
     {
       key: "dates",
       header: "Estimated start / end",
@@ -121,19 +205,10 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
           <span className="line-clamp-2 max-w-48 text-xs text-muted">{p.estimateNote ?? "—"}</span>
         ),
     },
-    { key: "req", header: "Required", hideOnMobile: true, cell: (p) => formatDate(p.requiredDate) },
+    ] satisfies Column<PjoRow>[]),
+    requiredColumn,
     { key: "prio", header: "Priority", hideOnMobile: true, cell: (p) => <StatusBadge kind="priority" value={p.priority} /> },
-    {
-      key: "status",
-      header: "Status",
-      cell: (p) => (
-        <div className="space-y-0.5">
-          {p.job && p.status === "RELEASED" ? <StatusBadge kind="wo" value={p.job.status} /> : <StatusBadge kind="pjo" value={p.status} />}
-          {p.job?.currentProcess && p.status === "RELEASED" && <p className="text-xs whitespace-nowrap text-muted">{p.job.currentProcess}, {p.job.completedProcesses} of {p.job.processCount} done</p>}
-          {p.splitJobs && <p className="text-xs whitespace-nowrap text-muted">{p.jobOrderCount} Job Order{p.jobOrderCount === 1 ? "" : "s"}</p>}
-        </div>
-      ),
-    },
+    ...(stage === "in_progress" ? [] : [statusColumn]),
     { key: "material", header: "Material", hideOnMobile: true, cell: (p) => (p.material ? <StatusBadge kind="wms" value={p.material} /> : "—") },
     { key: "rev", header: "Revision", hideOnMobile: true, cell: (p) => <span className="text-xs whitespace-nowrap text-muted">Artwork {String(p.artworkRevision).padStart(2, "0")}, BOM {p.componentRevision ? String(p.componentRevision).padStart(2, "0") : "—"}</span> },
   ];
@@ -163,6 +238,23 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
                 ))}
               </Select>
             )}
+            {stage === "in_progress" && (
+              <Filter label="Production now" active={!!floor}>
+                <Select value={floor} onChange={(e) => set({ floor: e.target.value })} aria-label="Production now">
+                  <option value="">All</option>
+                  {Object.entries(FLOOR).map(([v, f]) => (
+                    <option key={v} value={v}>
+                      {f.label}
+                    </option>
+                  ))}
+                </Select>
+              </Filter>
+            )}
+            {finished && (
+              <Filter label="Job completed on" active={!!completedOn}>
+                <Input type="date" value={completedOn} onChange={(e) => set({ completedOn: e.target.value })} aria-label="Job completed on" />
+              </Filter>
+            )}
             {jobFilter && (
               <button type="button" onClick={() => set(NO_JOB_FILTER)} className="inline-flex items-center gap-1 rounded-md edge bg-info-soft px-2.5 py-1 text-xs font-medium" aria-label="Clear the filter">
                 {jobFilter} ×
@@ -176,7 +268,7 @@ function PjoTable({ stage }: { stage?: PjoStage }) {
             )}
           </>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || jobFilter || !current ? "No Production Job Orders match your filters." : current.empty}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || floor || completedOn || jobFilter || !current ? "No Production Job Orders match your filters." : current.empty}</p>}
       />
   );
 }
