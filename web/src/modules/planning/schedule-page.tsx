@@ -16,7 +16,7 @@ import { DeliveryCheck, useDelivery } from "./delivery-check";
 import { localDay, shiftDay } from "./ops-api";
 import { MachineJobsDialog } from "./machine-jobs-dialog";
 import { hours, REASON_LABEL, useScheduleBoard, useScheduleRun, type ScheduleOp, type ScheduleRun } from "./schedule-api";
-import { moved, ms, Timeline, when } from "./schedule-timeline";
+import { moved, ms, Timeline, when, type CutDrop } from "./schedule-timeline";
 import { WipDialog } from "./wip-dialog";
 
 /**
@@ -51,6 +51,8 @@ function ScheduleBoard() {
   const from = picked ?? board.data?.range.from ?? localDay();
   const [review, setReview] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"auto" | "urgent" | null>(null);
+  /** A bar dropped at the front of its queue: first the reason, then (runId) the impact and the decision. */
+  const [cut, setCut] = useState<{ drop: CutDrop; runId?: string } | null>(null);
   const [wip, setWip] = useState<string | null>(null);
   const [machineId, setMachineId] = useState<string | null>(null);
   const machine = board.data?.machines.find((m) => m.id === machineId);
@@ -104,13 +106,15 @@ function ScheduleBoard() {
         <>
           <RunStrip run={run} />
           <DeliveryCheck onOpen={setWip} />
-          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} />
+          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} onCut={can("planning.schedule.urgent") ? (drop) => setCut({ drop }) : undefined} />
           {run && run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
         </>
       )}
 
       {dialog === "auto" && <AutoDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
       {dialog === "urgent" && <UrgentDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
+      {cut && !cut.runId && <UrgentDialog drop={cut.drop} horizonDays={run?.summary.horizonDays} onClose={() => setCut(null)} onDone={(runId) => setCut({ ...cut, runId })} />}
+      {cut?.runId && <ReviewDialog id={cut.runId} drop={cut.drop} onClose={() => setCut(null)} />}
       {machine && <MachineJobsDialog machine={machine} onOpen={setWip} onClose={() => setMachineId(null)} />}
       {wip && <WipDialog workOrderId={wip} runId={run?.id ?? null} interruptions={board.data?.interruptions ?? []} onOpen={setWip} onClose={() => setWip(null)} />}
       {review && <ReviewDialog id={review} onClose={() => setReview(null)} />}
@@ -255,12 +259,14 @@ export function AutoDialog({ onClose, onDone }: { onClose: () => void; onDone: (
   );
 }
 
-export function UrgentDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
+/** `drop` = the Job Order was chosen by dragging its bar, so only the reason is asked (nothing frozen: it goes first). */
+export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onClose: () => void; onDone: (id: string) => void; drop?: CutDrop; horizonDays?: number }) {
   const [search, setSearch] = useState("");
-  const [form, setForm] = useState({ workOrderId: "", reason: "", horizonDays: "14", frozenHours: "0" });
+  const [form, setForm] = useState({ workOrderId: drop?.workOrderId ?? "", reason: "", horizonDays: String(horizonDays), frozenHours: "0" });
   const wos = useQuery({
     queryKey: ["planning", "wos", "urgent-pick", search],
     queryFn: () => api.list<WoRow>(`/planning/work-orders${qs({ status: "RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED", q: search, pageSize: 50 })}`),
+    enabled: !drop,
   });
   const { field, handle } = useFormError();
   const base = { workOrderId: form.workOrderId, horizonDays: Number(form.horizonDays), frozenHours: Number(form.frozenHours) };
@@ -274,7 +280,7 @@ export function UrgentDialog({ onClose, onDone }: { onClose: () => void; onDone:
       open
       size="lg"
       onClose={onClose}
-      title="Urgent insert"
+      title={drop ? `Put ${drop.woNo} first?` : "Urgent insert"}
       description="Puts one Job Order right after the job running now and replans everything after it. A running job is never stopped. You see which Job Orders move and which become late before applying; applying also sets the Job Order to Urgent."
       footer={
         <>
@@ -286,31 +292,54 @@ export function UrgentDialog({ onClose, onDone }: { onClose: () => void; onDone:
       }
     >
       <form id="urgent-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
-        <div className="sm:col-span-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search Job Order, order, Part Code" />
-        </div>
-        <Field label="Job Order" required className="sm:col-span-2" error={field("workOrderId")}>
-          {(p) => (
-            <Select {...p} value={form.workOrderId} onChange={(e) => setForm((f) => ({ ...f, workOrderId: e.target.value }))}>
-              <option value="">Choose…</option>
-              {wos.data?.data.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.woNo} · {w.pjoNo} · {w.fatherCode} ({w.status.toLowerCase().replace(/_/g, " ")})
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        {drop ? (
+          <p className="text-sm sm:col-span-2">
+            <b>{drop.woNo}</b>, {drop.process} on {drop.machineCode}. All its open steps are planned first.
+            {field("workOrderId") && <span className="mt-1 block text-danger">{field("workOrderId")}</span>}
+          </p>
+        ) : (
+          <>
+            <div className="sm:col-span-2">
+              <SearchInput value={search} onChange={setSearch} placeholder="Search Job Order, order, Part Code" />
+            </div>
+            <Field label="Job Order" required className="sm:col-span-2" error={field("workOrderId")}>
+              {(p) => (
+                <Select {...p} value={form.workOrderId} onChange={(e) => setForm((f) => ({ ...f, workOrderId: e.target.value }))}>
+                  <option value="">Choose…</option>
+                  {wos.data?.data.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.woNo} · {w.pjoNo} · {w.fatherCode} ({w.status.toLowerCase().replace(/_/g, " ")})
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </>
+        )}
         <Field label="Reason" required className="sm:col-span-2" error={field("reason")}>
           {(p) => <Textarea {...p} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} placeholder="e.g. Customer line stopped, needs labels by tomorrow 08:00" />}
         </Field>
-        <HorizonFields form={form} set={(k, v) => setForm((f) => ({ ...f, [k]: v }))} field={field} />
+        {!drop && <HorizonFields form={form} set={(k, v) => setForm((f) => ({ ...f, [k]: v }))} field={field} />}
       </form>
     </Dialog>
   );
 }
 
-export function ReviewDialog({ id, onClose }: { id: string; onClose: () => void }) {
+/** Where the dropped step really goes: the scheduler takes the machine that finishes it earliest, and its earlier steps come first. */
+function DropResult({ run, drop }: { run: ScheduleRun; drop: CutDrop }) {
+  const op = run.operations.filter((o) => o.woProcessId === drop.woProcessId).sort((a, b) => a.plannedStart.localeCompare(b.plannedStart))[0];
+  if (!op) return <p className="rounded-md bg-warning-soft p-3 text-sm">{drop.process} of {drop.woNo} can't be planned. See the reason under "Not planned".</p>;
+  const elsewhere = op.machineId !== drop.machineId;
+  return (
+    <p className={cn("rounded-md p-3 text-sm", elsewhere ? "bg-warning-soft" : "bg-info-soft")}>
+      {drop.process} of <b>{drop.woNo}</b> starts {formatDateTime(op.plannedStart)} on <b>{op.machineCode}</b> and ends {formatDateTime(op.plannedEnd)}.
+      {elsewhere && ` You dropped it on ${drop.machineCode}, but it finishes earlier on ${op.machineCode}.`}
+    </p>
+  );
+}
+
+/** `drop` = opened by dragging a bar: leaving without a decision discards the draft, so none are left behind. */
+export function ReviewDialog({ id, onClose, drop }: { id: string; onClose: () => void; drop?: CutDrop }) {
   const { can } = useAuth();
   const toast = useToast();
   const run = useScheduleRun(id);
@@ -319,17 +348,22 @@ export function ReviewDialog({ id, onClose }: { id: string; onClose: () => void 
   const r = run.data;
   const mayDecide = r && (r.kind === "URGENT_INSERT" ? can("planning.schedule.urgent") : can("planning.schedule.manage"));
   const s = r?.summary;
+  const discardDraft = () => discard.mutate(undefined, { onSuccess: () => (toast.success(`${r!.runNo} discarded.`), onClose()), onError: toast.error });
+  const leave = () => {
+    if (!drop || r?.status !== "DRAFT") return onClose();
+    if (!discard.isPending && !apply.isPending) discardDraft();
+  };
   return (
     <Dialog
       open
       size="xl"
-      onClose={onClose}
+      onClose={leave}
       title={r ? `${r.kind === "URGENT_INSERT" ? "Urgent insert" : "Auto schedule"} ${r.runNo}` : "Schedule"}
       description={r ? `Calculated ${formatDateTime(r.createdAt)}${r.createdByName ? ` by ${r.createdByName}` : ""} · plans to ${formatDateTime(r.horizonEnd)} · frozen until ${time(r.frozenUntil)}${r.reason ? ` · Reason: ${r.reason}` : ""}` : undefined}
       footer={
         r?.status === "DRAFT" && mayDecide ? (
           <>
-            <Button onClick={() => discard.mutate(undefined, { onSuccess: () => (toast.success(`${r.runNo} discarded.`), onClose()), onError: toast.error })} loading={discard.isPending}>
+            <Button onClick={discardDraft} loading={discard.isPending}>
               Discard
             </Button>
             <Button variant="primary" onClick={() => apply.mutate(undefined, { onSuccess: () => (toast.success(`${r.runNo} applied. Handhelds follow the new order.`), onClose()), onError: toast.error })} loading={apply.isPending}>
@@ -348,6 +382,7 @@ export function ReviewDialog({ id, onClose }: { id: string; onClose: () => void 
       ) : (
         <div className="space-y-4">
           {r!.status !== "DRAFT" && <Badge tone="neutral">This run is {r!.status.toLowerCase()}</Badge>}
+          {drop && <DropResult run={r!} drop={drop} />}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {(
               [
