@@ -250,6 +250,7 @@ export function CustomerMasterPage() {
       { key: "name", label: "Customer name", required: true, wide: true },
       { key: "shortName", label: "Short name", hint: "Shown where space is tight" },
       { key: "country", label: "Country" },
+      { key: "area", label: "Area", hint: "Printed on the Production Order, e.g. Rawang" },
       { key: "address", label: "Address", kind: "textarea" },
       { key: "contactName", label: "Contact person" },
       { key: "phone", label: "Phone" },

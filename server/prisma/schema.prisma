@@ -993,6 +993,9 @@ model ProductionJobOrder {
   /// Keyed in from the Sales system (no integration): sales order no. and the customer PO no.
   salesOrderRef        String?               @map("sales_order_ref") @db.VarChar(60)
   customerPoRef        String?               @map("customer_po_ref") @db.VarChar(60)
+  /// Printed on the Production Order: remark of the sales order item, and the order type (e.g. NEW).
+  soItemRemark         String?               @map("so_item_remark") @db.VarChar(500)
+  orderType            String?               @map("order_type") @db.VarChar(30)
   /// Keyed in at completion: the WMS receipt of the finished goods.
   wmsReceiptRef        String?               @map("wms_receipt_ref") @db.VarChar(60)
   orderQty             Decimal               @map("order_qty") @db.Decimal(18, 4)
@@ -2911,6 +2914,8 @@ model Customer {
   shortName             String?      @map("short_name") @db.VarChar(60)
   address               String?      @db.VarChar(500)
   country               String?      @db.VarChar(60)
+  /// Delivery area, e.g. RAWANG (printed on the Production Order).
+  area                  String?      @db.VarChar(60)
   contactName           String?      @map("contact_name") @db.VarChar(120)
   phone                 String?      @db.VarChar(40)
   email                 String?      @db.VarChar(120)

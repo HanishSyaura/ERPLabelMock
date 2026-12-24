@@ -142,6 +142,8 @@ export interface PjoDetail {
   productRef: string | null;
   salesOrderRef: string | null;
   customerPoRef: string | null;
+  soItemRemark: string | null;
+  orderType: string | null;
   wmsReceiptRef: string | null;
   orderQty: string;
   uom: string;
@@ -173,6 +175,45 @@ export interface PjoDetail {
     components: { sonCode: string; materialCode: string; materialDescription: string; quantity: string | null; uom: string | null }[];
   };
   workOrders: { id: string; woNo: string; status: WoStatus; quantity: string; plannedDate: string | null; priority: Priority }[];
+}
+/** Content of the printed Production Order (`GET …/sheet`): one sheet, or one per Job Order of a split order. */
+export interface ProductionSheet {
+  pjoNo: string;
+  customerName: string | null;
+  area: string | null;
+  salesOrderRef: string | null;
+  customerPoRef: string | null;
+  createdAt: string;
+  requiredDate: string | null;
+  uom: string;
+  soQty: string;
+  soUom: string;
+  soItemRemark: string | null;
+  orderType: string | null;
+  remarks: string | null;
+  preparedBy: string | null;
+  partCode: string;
+  description: string;
+  artworkFileId: string;
+  heightMm: number | null;
+  widthMm: number | null;
+  colours: string | null;
+  pcsPerRoll: number | null;
+  packQty: number | null;
+  form: string | null;
+  cartonsPerPallet: number | null;
+  winding: number | null;
+  printingDirection: string | null;
+  dieLocation: string | null;
+  sheets: {
+    /** Printed as the single barcode; null = a split order without Job Orders. */
+    woNo: string | null;
+    quantity: string;
+    productionDate: string | null;
+    remarks: string | null;
+    steps: { seq: number; process: string; machines: string[] }[];
+    materials: { materialCode: string; description: string; uom: string; required: string | null }[];
+  }[];
 }
 export interface WoRow {
   id: string;

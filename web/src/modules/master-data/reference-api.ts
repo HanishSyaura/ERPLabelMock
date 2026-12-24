@@ -30,6 +30,7 @@ export interface Customer extends Base {
   shortName: string | null;
   address: string | null;
   country: string | null;
+  area: string | null;
   contactName: string | null;
   phone: string | null;
   email: string | null;
