@@ -375,7 +375,7 @@ Run typecheck, test and build before declaring work done.
   `reasonCodeId` (`checkReasonId()`) next to the required words. Never hard-code a reason list.
 - **End-user review fixes (2026-12-17, plan "End-user review fixes"):** lot at issue only via
   `checkIssueLot()` (held IQC lot never, unknown lot warns); Check In material warnings via
-  `materialWarnings()` (never block); measurement targets from the job's Master Card only via
+  `materialWarnings()` (the first Check In: see Material before Check In); measurement targets from the job's Master Card only via
   `withCardTargets()` (`qc/checks.ts`); IQC / OQC accept number frozen on the inspection; colour
   readings judged on the frozen revision (`judgeReadings(…, frozen)`); a lookup with unpicked
   text never saves (`FormDialog`).
@@ -484,6 +484,11 @@ Run typecheck, test and build before declaring work done.
   after full issue + reason; return / reject / scrap ≤ out on line).
   `material_transactions` are append-only. Completing a PJO goes through
   `completePjo()` (blockers, override + reason for warnings, closes MRS).
+- **Material before Check In (2026-12-24, user decision):** the first Check In of a Job Order is refused (`ISSUE_MATERIAL_FIRST`, `issueFirstBlocker()` in
+  `session.service.ts`) until every material on its MRS has something issued; a part of the quantity is enough, the rest is a warning. Not for a sample, a started
+  job or a split order without an MRS; it never takes the job off the machine's list or the schedule. The material is scanned on the handheld Job Order screen and in the
+  production journey (`handheld/job-material.tsx`: lot or Material Code), saved by the normal issue route. Operators, supervisors and the store have `shopfloor.material.issue`;
+  making or cancelling an MRS stays `planning.mrs.issue`.
 - **Same rules for desktop and handheld:** one backend service per action;
   handheld screens are separate mobile-first UI over the same API.
 - **Handheld look and logic (2026-12-24, user request: match the web):** `web/src/modules/handheld`. Every screen is built from `ui.tsx`

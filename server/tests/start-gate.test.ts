@@ -70,6 +70,12 @@ const plan = async () => {
   return run && { ...run, order: run.operations.map((o) => o.workOrder.woNo) };
 };
 const checkIn = (j: Job, by = op) => by.post("/shopfloor/check-in", { machineId: fx1, workOrderId: j.woId, clientTxnId: randomUUID() });
+/** The operator scans the booked material of the job, then starts it. */
+const start = async (j: Job, by = op) => {
+  expect((await checkIn(j, by).expect(422)).body.code).toBe("ISSUE_MATERIAL_FIRST");
+  for (const l of (await request(j.mrsId)).lines) await op.post(`/material/lines/${l.lineId}/issue`, { qty: l.requested, clientTxnId: randomUUID() }).expect(201);
+  return checkIn(j, by).expect(201);
+};
 const finish = (sessionId: string, totalGood: number) => op.post(`/shopfloor/sessions/${sessionId}/check-out`, { type: "COMPLETED", totalGood, totalReject: 0, clientTxnId: randomUUID() }).expect(200);
 const codes = async (j: Job) => (await planner.get(`/planning/work-orders/${j.woId}`).expect(200)).body.data.startBlockers.map((b: { code: string }) => b.code);
 
@@ -92,7 +98,7 @@ describe("material", () => {
     expect(own.summary.unscheduled).toMatchObject([{ woNo: a.no, reason: "WAITING_FOR_MATERIAL" }]);
     expect((await planner.post("/planning/schedule/urgent", { workOrderId: a.woId, reason: "Rush" }).expect(422)).body.code).toBe("WAITING_FOR_MATERIAL");
     expect((await op.get(`/shopfloor/machines/${fx1}/eligible-work-orders`).expect(200)).body.data.map((w: { woNo: string }) => w.woNo)).toEqual([b.no]);
-    const s = (await checkIn(b).expect(201)).body.data.sessionId;
+    const s = (await start(b)).body.data.sessionId;
 
     // Material arrives while B runs: A is planned by itself, after B, which goes on.
     const prId = await raise(a.mrsId);
@@ -104,7 +110,7 @@ describe("material", () => {
     // The planner's older draft can't undo it.
     expect((await planner.post(`/planning/schedule/runs/${own.id}/apply`).expect(422)).body.code).toBe("RUN_STALE");
     await finish(s, 4000);
-    await checkIn(a).expect(201);
+    await start(a);
   });
 
   it("puts the returning order in by priority, then required date", async () => {
@@ -128,7 +134,7 @@ describe("material", () => {
     const { id } = await t.db.qcInspection.findUniqueOrThrow({ where: { inspNo } });
     await qc.post(`/qc/inspections/${id}/check-out`, { results: [] }).expect(200);
     expect((await plan())!.order).toEqual([a.no]);
-    await checkIn(a).expect(201);
+    await start(a);
   });
 
   it("plans the order that gets the stock of a cancelled one", async () => {
@@ -139,7 +145,7 @@ describe("material", () => {
     expect(await check(b.mrsId)).toBe("SHORT");
     await planner.post(`/planning/production-job-orders/${a.pjoId}/cancel`, { reason: "Customer stopped it" }).expect(200);
     expect((await plan())!.order).toEqual([b.no]);
-    await checkIn(b).expect(201);
+    await start(b);
   });
 
   it("does nothing while the plan is right, and waits when no MRS asks for the material any more", async () => {
@@ -173,7 +179,7 @@ describe("planned day", () => {
     expect((await early(sup, a).expect(422)).body.code).toBe("NOT_NEEDED");
     await early(sup, b).expect(200);
     expect(await t.db.auditLog.count({ where: { action: "EARLY_START_ALLOWED", recordRef: b.no } })).toBe(1);
-    await checkIn(b).expect(201);
+    await start(b);
   });
 
   it("starts on the day itself without a supervisor", async () => {
@@ -186,7 +192,8 @@ describe("planned day", () => {
     await checkIn(b).expect(422);
     t.clock.advance(24 * 3_600_000);
     op = await t.login("op");
-    await checkIn(b).expect(201);
+    store = await t.login("store");
+    await start(b);
   });
 
   it("never lets a supervisor skip the material", async () => {

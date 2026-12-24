@@ -28,7 +28,7 @@ const text = (max: number) =>
 const day = z.string().regex(DAY_KEY, "Use a date like 2026-11-20");
 const txnId = z.string().trim().min(8).max(64);
 
-const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
+const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.material.issue", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
 
 /** Production Order Complete Utility (mounted at /planning). */
 export function planningOpsRoutes(deps: Deps) {
@@ -267,8 +267,8 @@ export function materialMovementRoutes(deps: Deps) {
     res.json(ok({ wmsStatus: "REQUESTED" }));
   });
 
-  const movement = (type: MaterialTxnType, permission: string) =>
-    r.post(`/lines/:id/${type.toLowerCase().replace("_", "-")}`, requirePermission(permission), async (req, res) => {
+  const movement = (type: MaterialTxnType, ...permissions: string[]) =>
+    r.post(`/lines/:id/${type.toLowerCase().replace("_", "-")}`, requireAnyPermission(...permissions), async (req, res) => {
       const { id } = params(req, idParam);
       const input = body(
         req,
@@ -288,7 +288,8 @@ export function materialMovementRoutes(deps: Deps) {
       if (type === "RETURN") await autoSchedule(deps, req);
       res.status(result.replayed ? 200 : 201).json(ok(result));
     });
-  movement("ISSUE", "planning.mrs.issue");
+  // The floor scans the material of the job it is about to start (user request 2026-12-24).
+  movement("ISSUE", "planning.mrs.issue", "shopfloor.material.issue");
   movement("ADDITIONAL_ISSUE", "planning.mrs.additional");
   movement("RETURN", "shopfloor.mrs.return");
   movement("REJECT", "shopfloor.mrs.reject");
