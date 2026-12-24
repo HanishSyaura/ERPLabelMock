@@ -46,6 +46,9 @@ const shiftSchema = z.object({
   weekdays,
 });
 
+/** What isn't sent stays as it is: a default here would clear the breaks. */
+const shiftUpdate = shiftSchema.omit({ code: true }).extend({ breaks: shiftSchema.shape.breaks.removeDefault() }).partial();
+
 const rateSchema = z.object({
   processId: z.uuid(),
   rate: z.union([z.number(), z.string()]).transform((v) => Number(v)).pipe(z.number().positive("Enter a speed above 0").max(1e9)),
@@ -193,7 +196,7 @@ export function capacityRoutes(deps: Deps) {
   r.patch("/shifts/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, shiftSchema.omit({ code: true }).partial());
+    const input = body(req, shiftUpdate);
     const row = await db.$transaction(async (tx) => {
       const before = await tx.shift.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Shift");
