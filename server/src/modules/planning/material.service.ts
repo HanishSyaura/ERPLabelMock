@@ -125,13 +125,13 @@ export async function createMrs(tx: Tx, a: Actor, input: MrsInput, now: Date) {
   if (!ACTIVE_WO.includes(wo.status)) throw errors.rule("WO_NOT_ACTIVE", `${wo.woNo} is ${wo.status.toLowerCase().replace(/_/g, " ")}; material can't be requested for it.`);
   if (wo.pjo.status !== "RELEASED") throw errors.rule("PJO_NOT_RELEASED", `Release ${wo.pjo.pjoNo} first: the MRS uses the BOM revision frozen at release.`);
   const bomLines = wo.pjo.componentRevision?.lines ?? [];
-  if (!bomLines.length) throw errors.rule("NO_COMPONENTS", `${wo.pjo.pjoNo} has no component list (Component Codes) to request material from.`);
+  if (!bomLines.length) throw errors.rule("NO_COMPONENTS", `${wo.pjo.pjoNo} has no materials to request.`);
   if (!input.lines.length) throw errors.validation([{ path: "lines", message: "Request at least one material" }]);
   const bySon = new Map(bomLines.map((l) => [l.sonCodeId, l]));
   const seen = new Set<string>();
   input.lines.forEach((l, i) => {
-    if (!bySon.has(l.sonCodeId)) throw errors.validation([{ path: `lines.${i}.sonCodeId`, message: "Choose a Component Code from the frozen BOM revision" }]);
-    if (seen.has(l.sonCodeId)) throw errors.validation([{ path: `lines.${i}.sonCodeId`, message: "Each Component Code once per MRS" }]);
+    if (!bySon.has(l.sonCodeId)) throw errors.validation([{ path: `lines.${i}.sonCodeId`, message: "Choose a material from the frozen BOM revision" }]);
+    if (seen.has(l.sonCodeId)) throw errors.validation([{ path: `lines.${i}.sonCodeId`, message: "Each BOM line once per MRS" }]);
     seen.add(l.sonCodeId);
   });
   const needOf = new Map((await requirementOf(tx, wo))?.lines.map((l) => [l.sonCode, l]) ?? []);

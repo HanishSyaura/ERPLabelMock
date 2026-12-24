@@ -1,7 +1,7 @@
 import { errors } from "../../lib/errors";
 import type { DbOrTx } from "../../lib/prisma";
 import { withCurrentSonCodes } from "./art-no";
-import { diffLines, normQty, type LineState } from "./bom.rules";
+import { diffLines, nameModified, normQty, type LineState } from "./bom.rules";
 
 /**
  * Compare two Master Card revisions of one product (end-user review
@@ -82,11 +82,14 @@ export async function compareCards(db: DbOrTx, productId: string, fromId: string
   same("routine", a.routine, b.routine);
   const [fromLines, toLines] = [await cardLines(db, from.componentRevisionId), await cardLines(db, to.componentRevisionId)];
   const specOf = (spec: unknown, lines: LineState[]) => withCurrentSonCodes((spec ?? {}) as { bomDetail?: { sonCode: string }[] }, lines.map((l) => l.sonCode));
+  // Material Spec rows are matched by Component Code and named by their Material Code.
+  const materialOf = new Map([...fromLines, ...toLines].map((l) => [l.sonCode, l.materialCode]));
+  const named = (path: string) => path.split(".").map((x) => materialOf.get(x) ?? x).join(".");
   return {
     from: a,
     to: b,
     header,
-    components: from.componentRevisionId === to.componentRevisionId ? { added: [], modified: [], removed: [] } : diffLines(fromLines, toLines),
-    spec: diffSpec(specOf(from.spec, fromLines), specOf(to.spec, toLines)),
+    components: from.componentRevisionId === to.componentRevisionId ? { added: [], modified: [], removed: [] } : nameModified(diffLines(fromLines, toLines), toLines),
+    spec: diffSpec(specOf(from.spec, fromLines), specOf(to.spec, toLines)).filter((c) => !c.path.endsWith(".sonCode")).map((c) => ({ ...c, path: named(c.path) })),
   };
 }

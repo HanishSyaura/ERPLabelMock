@@ -69,12 +69,12 @@ export const DOC_TYPES: DocTypeDef[] = [
     type: "PJO",
     label: "Production Job Order",
     title: "Production Job Order",
-    hint: "Order sheet: order details, product, artwork, Component Codes and its Job Orders.",
+    hint: "Order sheet: order details, product, artwork, materials and its Job Orders.",
     sections: [
       { key: "order", label: "Order details", kind: "fields" },
       { key: "product", label: "Product", kind: "fields" },
       { key: "artwork", label: "Artwork", kind: "image" },
-      { key: "components", label: "Component Codes (BOM)", kind: "table", columns: [col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("quantity", "Qty", "right"), col("uom", "UOM")] },
+      { key: "components", label: "Materials (BOM)", kind: "table", columns: [col("materialCode", "Material Code"), col("description", "Description"), col("quantity", "Qty", "right"), col("uom", "UOM")] },
       { key: "jobOrders", label: "Job Orders", kind: "table", columns: [col("woNo", "Job Order"), col("status", "Status"), col("quantity", "Qty", "right"), col("plannedDate", "Planned"), col("priority", "Priority")] },
       { key: "remarks", label: "Remarks", kind: "text" },
     ],
@@ -115,7 +115,7 @@ export const DOC_TYPES: DocTypeDef[] = [
         key: "lines",
         label: "Material lines",
         kind: "table",
-        columns: [col("lineNo", "#", "center"), col("sonCode", "Component Code"), col("materialCode", "Material"), col("description", "Description"), col("uom", "UOM"), col("requested", "Requested", "right"), col("issued", "Issued", "right"), col("additional", "Additional", "right"), col("returned", "Returned", "right"), col("rejected", "Rejected", "right"), col("remaining", "To issue", "right"), col("lot", "Lot / roll", undefined, true), optional("calculated", "Calculated need")],
+        columns: [col("lineNo", "#", "center"), col("materialCode", "Material Code"), col("description", "Description"), col("uom", "UOM"), col("requested", "Requested", "right"), col("issued", "Issued", "right"), col("additional", "Additional", "right"), col("returned", "Returned", "right"), col("rejected", "Rejected", "right"), col("remaining", "To issue", "right"), col("lot", "Lot / roll", undefined, true), optional("calculated", "Calculated need")],
       },
       { key: "movements", label: "Movements", kind: "table", off: true, columns: [col("txnNo", "Txn"), col("type", "Type"), col("material", "Material"), col("qty", "Qty", "right"), col("lot", "Lot"), col("by", "By"), col("at", "At")] },
       { key: "remarks", label: "Remarks", kind: "text" },
@@ -220,7 +220,8 @@ export function normalizeLayout(t: DocType, stored: DocLayout | null | undefined
   if (!stored) return base;
   const { sections: known, since } = docTypeDef(t);
   if (since && !stored.sections.some((s) => s.key === since)) return base;
-  const sections = stored.sections.filter((s) => known.some((k) => k.key === s.key));
+  // Component Codes (once Son Codes) are not shown (user request 2026-12-23): a title saved before that takes the new words.
+  const sections = stored.sections.filter((s) => known.some((k) => k.key === s.key)).map((s) => ({ ...s, title: s.title.replace(/(son|component) codes?/i, "Materials") }));
   for (const k of known) if (!sections.some((s) => s.key === k.key)) sections.push({ key: k.key, enabled: false, title: k.untitled ? "" : k.label, ...(k.columns ? { columns: k.columns.filter((c) => !c.off).map((c) => c.key) } : {}) });
   return { ...base, ...stored, page: { ...base.page, ...stored.page }, header: { ...base.header, ...stored.header }, footer: { ...base.footer, ...stored.footer }, notes: { ...base.notes, ...stored.notes }, sections };
 }

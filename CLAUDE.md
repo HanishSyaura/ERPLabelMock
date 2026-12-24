@@ -410,7 +410,9 @@ Run typecheck, test and build before declaring work done.
 - **Data:** master data deactivated, never deleted once referenced; transaction
   rows append-only (corrections = reversing rows); quantities `DECIMAL` with a
   unit per row; historical PJOs keep their exact BOM revision.
-- **BOM (Phase 2, `server/src/modules/bom`):** Part Code → Component Codes. Screens, documents and messages say **Part Code** / Component Code, never Parent Code (user request 2026-12-23: they are one code; "Parent Code" in these notes = the `boms` row). Send the code with `partCodeOf()` and search with `codeContains()` (`bom/art-no.ts`): labels from before 2026-12-22 can still hold another `father_code`; code and columns keep `father*` / `son*` names. All
+- **Component Codes are not shown (2026-12-23, user request):** screens, documents and messages name a material by its **Material Code** only.
+  The Component Code (`sonCode`) stays the identity of a BOM line behind them (same material twice, history, card rows); send `materialCode` next to it.
+- **BOM (Phase 2, `server/src/modules/bom`):** Part Code → Component Codes. Screens, documents and messages say **Part Code**, never Parent Code (user request 2026-12-23: they are one code; "Parent Code" in these notes = the `boms` row). Send the code with `partCodeOf()` and search with `codeContains()` (`bom/art-no.ts`): labels from before 2026-12-22 can still hold another `father_code`; code and columns keep `father*` / `son*` names. All
   writes go through `bom.service.ts` (lock row → expected revision → new
   immutable revision → audit). Artwork and component revisions are
   independent; never edit an old revision, never reuse a Component Code. Pure

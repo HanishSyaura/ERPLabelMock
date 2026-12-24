@@ -140,7 +140,7 @@ export function MasterCardPanel({ productId }: { productId: string }) {
           { id: "bom", label: "Material Spec" },
           { id: "process", label: "Process Detail" },
           { id: "artwork", label: "Artwork" },
-          { id: "components", label: "Components" },
+          { id: "components", label: "Materials" },
           { id: "orders", label: `Orders (${p.orders.length})` },
           { id: "history", label: "Revisions" },
         ]}
@@ -469,7 +469,7 @@ function DraftEditor({
     let revNo = componentRevNo();
     for (const l of qtyChange) {
       const line = partCode?.components.find((c) => c.sonCode === l.sonCode);
-      if (!line) throw new Error(`${l.sonCode} is no longer on the Part Code. Reload the page.`);
+      if (!line) throw new Error(`${l.materialCode} is no longer on the Part Code. Reload the page.`);
       const r = await api.patch<{ revisionNo: number }>(`/boms/${p.fatherCode.id}/son-codes/${line.sonCodeId}`, { quantity: numOrNull(bomQty[l.sonCode]!), changeNote: "Changed on the Master Card", expectedComponentRevNo: revNo });
       revNo = r.revisionNo;
     }
@@ -505,7 +505,7 @@ function DraftEditor({
     try {
       const { sonCodes } = await api.post<{ sonCodes: string[] }>(`/boms/${p.fatherCode.id}/son-codes`, { lines: [{ materialId }], changeNote: "Added on the Master Card", expectedComponentRevNo: componentRevNo() });
       const spec = payload.spec;
-      await saveDraft(`${sonCodes[0]} added.`, { refreshRevisions: true, ...(manualQpa ? { spec: { ...spec, bomDetail: [...spec.bomDetail, { sonCode: sonCodes[0]!, manualQpa }] } } : {}) });
+      await saveDraft("Material added.", { refreshRevisions: true, ...(manualQpa ? { spec: { ...spec, bomDetail: [...spec.bomDetail, { sonCode: sonCodes[0]!, manualQpa }] } } : {}) });
     } catch (e) {
       toast.error(e);
     } finally {
@@ -543,9 +543,9 @@ function DraftEditor({
     <Card>
       {(!draft.artwork.current || (draft.component && !draft.component.current)) && (
         <div className="edge mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-warning-soft p-3 text-sm text-warning">
-          <span>The Part Code has newer artwork or Component Codes than this draft.</span>
+          <span>The Part Code has newer artwork or materials than this draft.</span>
           {manage && (
-            <Button size="sm" icon={<RefreshCw className="size-4" />} loading={save.isPending} onClick={() => void saveDraft("Draft now uses the latest artwork and Component Codes.", { refreshRevisions: true })}>
+            <Button size="sm" icon={<RefreshCw className="size-4" />} loading={save.isPending} onClick={() => void saveDraft("Draft now uses the latest artwork and materials.", { refreshRevisions: true })}>
               Use the latest
             </Button>
           )}
@@ -673,7 +673,7 @@ function DraftEditor({
                             </button>
                           ) : (
                             <Link to="?mc=components" className="font-semibold underline underline-offset-2">
-                              Open the Component Codes
+                              Open the materials
                             </Link>
                           )}
                         </li>
@@ -905,8 +905,7 @@ function QpaTable({ lines, manual, quantity }: { lines: QpaLine[]; manual?: Manu
       <table className="w-full min-w-[56rem] text-left text-sm">
         <thead className="text-xs text-muted">
           <tr>
-            <Th>Component Code</Th>
-            <Th>Material</Th>
+            <Th>Material Code</Th>
             <Th right>BOM qty</Th>
             <Th right>QPA</Th>
             <Th>UOM</Th>
@@ -919,14 +918,13 @@ function QpaTable({ lines, manual, quantity }: { lines: QpaLine[]; manual?: Manu
         <tbody className="divide-y divide-line">
           {lines.length === 0 && (
             <tr>
-              <td colSpan={9} className="px-2 py-4 text-muted">
+              <td colSpan={8} className="px-2 py-4 text-muted">
                 No materials yet.
               </td>
             </tr>
           )}
           {lines.map((l) => (
             <tr key={l.sonCode} className="align-top">
-              <td className="px-2 py-2 font-medium whitespace-nowrap">{l.sonCode}</td>
               <td className="px-2 py-2">
                 <span className="block font-medium">{l.materialCode}</span>
                 <span className="block text-muted">{l.materialDescription}</span>
@@ -1037,14 +1035,14 @@ function BomDetailEditor({ bomQty, draft, s, field, disabled, onAdd, upToDate, b
           <Button loading={busy} disabled={!material || badQpa || !upToDate} onClick={() => void onAdd(material!.id, manual ? Number(qpa) : null)}>
             Add material
           </Button>
-          {!upToDate && <p className="text-xs text-warning sm:col-span-2 lg:col-span-4">Use the latest artwork and Component Codes (above) before you add a material.</p>}
+          {!upToDate && <p className="text-xs text-warning sm:col-span-2 lg:col-span-4">Use the latest artwork and materials (above) before you add a material.</p>}
         </div>
       )}
       <QpaTable
         lines={draft.qpa}
         quantity={(l) => (
           <div className="w-28">
-            <Input aria-label={`BOM quantity of ${l.sonCode} in ${l.uom}`} aria-invalid={!!bomQty.error(l.sonCode)} type="number" min={0} step="any" inputMode="decimal" className="text-right" value={bomQty.values[l.sonCode] ?? (l.bomQty == null ? "" : String(Number(l.bomQty)))} disabled={bomQty.disabled} onChange={(e) => bomQty.set(l.sonCode, e.target.value)} />
+            <Input aria-label={`BOM quantity of ${l.materialCode} in ${l.uom}`} aria-invalid={!!bomQty.error(l.sonCode)} type="number" min={0} step="any" inputMode="decimal" className="text-right" value={bomQty.values[l.sonCode] ?? (l.bomQty == null ? "" : String(Number(l.bomQty)))} disabled={bomQty.disabled} onChange={(e) => bomQty.set(l.sonCode, e.target.value)} />
             {bomQty.error(l.sonCode) && <p className="mt-1 text-xs text-danger">{bomQty.error(l.sonCode)}</p>}
           </div>
         )}
@@ -1054,10 +1052,10 @@ function BomDetailEditor({ bomQty, draft, s, field, disabled, onAdd, upToDate, b
           const error = field(`spec.bomDetail.${sent.indexOf(l.sonCode)}.manualQpa`) ?? (r.manual && !r.manualQpa.trim() ? "Enter the QPA, or untick" : undefined);
           return (
             <div className="flex items-center gap-2">
-              <input type="checkbox" className="checkbox checkbox-sm checkbox-primary" aria-label={`Manual QPA for ${l.sonCode}`} checked={r.manual} disabled={disabled} onChange={(e) => set(l.sonCode, { manual: e.target.checked })} />
+              <input type="checkbox" className="checkbox checkbox-sm checkbox-primary" aria-label={`Manual QPA for ${l.materialCode}`} checked={r.manual} disabled={disabled} onChange={(e) => set(l.sonCode, { manual: e.target.checked })} />
               {r.manual && (
                 <div className="w-32">
-                  <Input aria-label={`QPA of ${l.sonCode} in ${l.uom}`} aria-invalid={!!error} inputMode="decimal" value={r.manualQpa} disabled={disabled} onChange={(e) => set(l.sonCode, { manualQpa: e.target.value })} />
+                  <Input aria-label={`QPA of ${l.materialCode} in ${l.uom}`} aria-invalid={!!error} inputMode="decimal" value={r.manualQpa} disabled={disabled} onChange={(e) => set(l.sonCode, { manualQpa: e.target.value })} />
                   {error && <p className="mt-1 text-xs text-danger">{error}</p>}
                 </div>
               )}
@@ -1065,7 +1063,7 @@ function BomDetailEditor({ bomQty, draft, s, field, disabled, onAdd, upToDate, b
           );
         }}
       />
-      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes come from Product Master. A changed BOM qty makes a new Component Code revision of the Part Code. Remove a material on the Part Code page.</p>
+      <p className="text-xs text-muted">QPA is worked out again when the draft is saved. Sizes come from Product Master. A changed BOM qty makes a new BOM revision of the Part Code. Remove a material on the Part Code page.</p>
     </fieldset>
   );
 }

@@ -256,6 +256,7 @@ describe("Component Codes and component revisions", () => {
     ]);
     expect(revs.body.data[2].changes.modified[0]).toEqual({
       sonCode: "A012-00001-01",
+      materialCode: "MAT-A",
       before: { quantity: "2", remarks: null },
       after: { quantity: "3", remarks: "Increased" },
     });

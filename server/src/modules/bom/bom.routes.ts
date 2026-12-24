@@ -7,7 +7,7 @@ import { body, ok, pageMeta, params, query } from "../../lib/http";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { DAY_KEY, dayRange } from "../../lib/day";
 import { requireUser } from "../../middleware/context";
-import { normQty } from "./bom.rules";
+import { nameModified, normQty, type ComponentChanges } from "./bom.rules";
 import { activeCustomer, codeContains, customerOfArtNo, partCodeOf, peekArtNo } from "./art-no";
 import * as svc from "./bom.service";
 import { duplicateWarnings } from "./duplicates";
@@ -317,7 +317,7 @@ export function bomRoutes(deps: Deps) {
     const revs = await db.bomComponentRevision.findMany({
       where: { bomId: id },
       orderBy: { revisionNo: "desc" },
-      include: { _count: { select: { lines: true } } },
+      include: { lines: { select: { materialCode: true, sonCode: { select: { sonCode: true } } } } },
     });
     const names = await userNames(revs.map((r) => r.createdById));
     res.json(
@@ -325,10 +325,10 @@ export function bomRoutes(deps: Deps) {
         revs.map((r) => ({
           revisionNo: r.revisionNo,
           changeType: r.changeType,
-          changes: r.changes,
+          changes: nameModified(r.changes as unknown as ComponentChanges, r.lines.map((l) => ({ sonCode: l.sonCode.sonCode, materialCode: l.materialCode }))),
           changeNote: r.changeNote,
           restoredFromRevisionNo: r.restoredFromRevisionNo,
-          lineCount: r._count.lines,
+          lineCount: r.lines.length,
           createdAt: r.createdAt,
           createdBy: names.get(r.createdById) ?? null,
         })),

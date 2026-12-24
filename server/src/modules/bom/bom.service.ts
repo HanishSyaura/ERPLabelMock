@@ -382,7 +382,7 @@ export async function editSonCode(
   checkExpected(bom.currentComponentRevNo, input.expectedComponentRevNo, "component list");
   const current = await currentLines(tx, bom);
   const before = current.find((l) => l.sonCodeId === sonCodeId);
-  if (!before) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Component Code is not in the current component list.");
+  if (!before) throw errors.rule("SON_CODE_NOT_ACTIVE", "This material is not in the current material list.");
 
   const after: LineState = { ...before };
   if (input.materialId && input.materialId !== before.materialId) {
@@ -420,7 +420,7 @@ export async function removeSonCode(
   checkExpected(bom.currentComponentRevNo, input.expectedComponentRevNo, "component list");
   const current = await currentLines(tx, bom);
   const target = current.find((l) => l.sonCodeId === sonCodeId);
-  if (!target) throw errors.rule("SON_CODE_NOT_ACTIVE", "This Component Code is not in the current component list.");
+  if (!target) throw errors.rule("SON_CODE_NOT_ACTIVE", "This material is not in the current material list.");
   const lines = current.filter((l) => l.sonCodeId !== sonCodeId);
   const changes = diffLines(current, lines);
   await tx.bomSonCode.update({ where: { id: sonCodeId }, data: { status: "REMOVED", removedAt: now, removedById: a.user.id } });

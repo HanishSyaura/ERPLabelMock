@@ -9,9 +9,9 @@ const dateOnly = new Intl.DateTimeFormat("en-MY", { day: "2-digit", month: "shor
 export const formatDateTime = (v: string | Date | null | undefined) => (v ? dateTime.format(new Date(v)) : "—");
 export const formatDate = (v: string | Date | null | undefined) => (v ? dateOnly.format(new Date(v)) : "—");
 
-/** "USER_CREATED" -> "User created". Stored codes keep FATHER / SON; screens say Part Code / Component Code. */
+/** "USER_CREATED" -> "User created". Stored codes keep FATHER / SON; screens say Part Code / material. */
 export const humanize = (code: string) => {
-  const c = code.replace(/FATHER_CODE/g, "PART_CODE").replace(/SON_CODE/g, "COMPONENT_CODE");
+  const c = code.replace(/FATHER_CODE/g, "PART_CODE").replace(/SON_CODE/g, "MATERIAL");
   return c.charAt(0) + c.slice(1).toLowerCase().replace(/_/g, " ");
 };
 

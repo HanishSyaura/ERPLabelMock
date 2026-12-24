@@ -79,7 +79,7 @@ const ALL_MODULES: NavModule[] = [
     label: "Master Card",
     icon: FileImage,
     pages: [
-      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Part Code (artwork + label description) with its Component Codes, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
+      { id: "master-card", label: "Master Card", path: "/bom", permission: "bom.view", phase: 2, built: true, summary: "Every label: Part Code (artwork + label description) with its materials, and the finished-good part's Master Card (header, AFRF-CS, specification, material spec with QPA, process detail), revisioned and released for production." },
       ...(SHOW_CUSTOMER_APPROVAL
         ? [{ id: "customer-approval", label: "Customer Approval", path: "/bom/customer-approval", permission: "bom.view", phase: 2, built: true, summary: "Proofs and colours sent to the customer, and their answer per artwork or colour revision." }]
         : []),
@@ -154,7 +154,7 @@ const ALL_MODULES: NavModule[] = [
     supporting: true,
     pages: [
       CORE_HOME,
-      { id: "product-master", label: "Product Master", group: "Product Master", tab: "Products", path: "/master-data/product-master", permission: "bom.view", phase: 2, built: true, summary: "Material Codes tracked in the WMS: raw material (label stock, film, ink, core…) and finished goods. Component Codes pick their material from here." },
+      { id: "product-master", label: "Product Master", group: "Product Master", tab: "Products", path: "/master-data/product-master", permission: "bom.view", phase: 2, built: true, summary: "Material Codes tracked in the WMS: raw material (label stock, film, ink, core…) and finished goods. A label's materials are picked from here." },
       { id: "part-group-master", label: "Product Group Master", group: "Product Master", tab: "Groups", path: "/master-data/part-group-master", permission: "bom.view", phase: 2, built: true, summary: "Groups inside a product category, e.g. PP white gloss under Label stock." },
       { id: "part-category-master", label: "Product Category Master", group: "Product Master", tab: "Categories", path: "/master-data/part-category-master", permission: "bom.view", phase: 2, built: true, summary: "Product categories and their kind, which decides the specification fields." },
       { id: "print-tool-master", label: "Print Tooling Master", path: "/master-data/print-tool-master", permission: "planning.master.view", phase: 3, built: true, summary: "Plates, cylinders, screens and anilox rollers, checked against the artwork they were made from." },
@@ -168,7 +168,7 @@ const ALL_MODULES: NavModule[] = [
       { id: "inspection-template", label: "Inspection Template", group: "QC & Reason Codes", tab: "Inspection Template", path: "/master-data/inspection-template", permission: "qc.iqc.view", phase: 5, built: true, summary: "IQC / OQC checks: pass / fail and measurements with limits; IQC defaults per product category." },
       { id: "reason-code", label: "Reason Code", group: "QC & Reason Codes", tab: "Reason Code", path: "/master-data/reason-code", permission: "planning.mrs.view", phase: 3, built: true, summary: "Reasons for additional issue, material reject, scrap and machine stops." },
       { id: "colour-standard-master", label: "Colour Standard Master", group: "QC & Reason Codes", tab: "Colour Standards", path: "/master-data/colour-standard-master", permission: "qc.colour.view", phase: 5, built: true, summary: "Agreed colours: L*a*b* target, measurement conditions, substrate and ΔE2000 tolerance." },
-      { id: "unit-of-measure", label: "Unit of Measure", path: "/master-data/unit-of-measure", permission: "bom.view", phase: 2, built: true, summary: "Units used by parts, Component Codes, conversions and orders (pieces, rolls, m², kg…)." },
+      { id: "unit-of-measure", label: "Unit of Measure", path: "/master-data/unit-of-measure", permission: "bom.view", phase: 2, built: true, summary: "Units used by products, materials, conversions and orders (pieces, rolls, m², kg…)." },
       { id: "customer-master", label: "Customer Master", path: "/master-data/customer-master", permission: "bom.view", phase: 2, built: true, summary: "Customers: the Master Card customer code, the name on parts and shipping labels, packing requirements." },
       { id: "end-user-master", label: "End User Master", path: "/master-data/end-user-master", permission: "bom.view", phase: 2, built: true, summary: "End users of the labelled products (Master Card header), optionally under a customer, with their label requirements." },
       { id: "supplier-master", label: "Supplier Master", path: "/master-data/supplier-master", permission: "bom.view", phase: 2, built: true, summary: "Suppliers of label stock, inks and tooling, picked by Product Master, Die Cut Master and IQC receiving." },

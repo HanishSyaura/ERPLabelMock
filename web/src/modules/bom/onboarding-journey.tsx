@@ -207,7 +207,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const steps: JourneyStep<StepId>[] = (
     [
       { id: "artwork", label: "Part Code", hint: "Choose it first" },
-      { id: "sons", label: "Component Codes", hint: "Materials (BOM)" },
+      { id: "sons", label: "Materials", hint: "Material Codes (BOM)" },
       { id: "part", label: "Part details", hint: "Unit and packing" },
       { id: "customer", label: "Header & AFRF-CS", hint: "Size, customer, spec" },
       { id: "process", label: "Material & process", hint: "Die, routine, machines" },
@@ -232,7 +232,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       saved = existing;
       let newCodes: string[] = [];
       if (newSons.length) {
-        setRunning("Adding the Component Codes…");
+        setRunning("Adding the materials…");
         const added = await api.post<{ sonCodes: string[] }>(`/boms/${bomId}/son-codes`, { lines: newSons.map((l) => ({ materialId: l.material!.id, ...(l.quantity ? { quantity: Number(l.quantity) } : {}) })), changeNote: "Product onboarding" });
         newCodes = added.sonCodes;
         // Saved: if a later step stops, these are the Part Code's own lines and aren't added twice.
@@ -360,18 +360,17 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
       )}
 
       {step === "sons" && (
-        <Card title="2. Component Codes (component materials)">
-          <p className="mb-3 text-sm text-muted">Each material becomes a Component Code. QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the pcs per roll and rolls per pack; enter a Manual QPA only to override.</p>
+        <Card title="2. Materials">
+          <p className="mb-3 text-sm text-muted">QPA is calculated on the Master Card from the die and the part width (m² / m materials), cores and cartons from the pcs per roll and rolls per pack; enter a Manual QPA only to override.</p>
           {existingSons.length > 0 && (
             <ul className="mb-4 divide-y divide-line rounded-md border border-line text-sm">
               {existingSons.map((s) => (
-                <li key={s.sonCode} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[6rem_1fr_7rem_9rem]">
-                  <span className="font-medium">{s.sonCode}</span>
+                <li key={s.sonCode} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1fr_7rem_9rem]">
                   <span className="min-w-0 truncate">
-                    {s.materialCode} <span className="text-muted">{s.materialDescription}</span>
+                    <span className="font-medium">{s.materialCode}</span> <span className="text-muted">{s.materialDescription}</span>
                   </span>
                   <span className="tabular-nums">{s.quantity ? `${s.quantity} ${s.uom ?? ""}` : "—"}</span>
-                  <Input type="number" min={0} step="any" inputMode="decimal" value={existingQpa[s.sonCode] ?? ""} onChange={(e) => setExistingQpa((m) => ({ ...m, [s.sonCode]: e.target.value }))} placeholder="Manual QPA" aria-label={`${s.sonCode} manual QPA`} />
+                  <Input type="number" min={0} step="any" inputMode="decimal" value={existingQpa[s.sonCode] ?? ""} onChange={(e) => setExistingQpa((m) => ({ ...m, [s.sonCode]: e.target.value }))} placeholder="Manual QPA" aria-label={`${s.materialCode} manual QPA`} />
                 </li>
               ))}
             </ul>
@@ -463,8 +462,8 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
           <OnboardingReview
             partCode={artNo}
             lines={[
-              ...existingSons.map((s) => ({ key: s.sonCode, sonCode: s.sonCode, materialCode: s.materialCode, description: s.materialDescription, quantity: s.quantity ?? "", uom: s.uom ?? "", manualQpa: existingQpa[s.sonCode] ?? "" })),
-              ...newSons.map((l, i) => ({ key: `new-${i}`, sonCode: null, materialCode: l.material!.code, description: l.material!.description, quantity: l.quantity, uom: l.material!.uom, manualQpa: l.manualQpa })),
+              ...existingSons.map((s) => ({ key: s.sonCode, materialCode: s.materialCode, description: s.materialDescription, quantity: s.quantity ?? "", uom: s.uom ?? "", manualQpa: existingQpa[s.sonCode] ?? "" })),
+              ...newSons.map((l, i) => ({ key: `new-${i}`, materialCode: l.material!.code, description: l.material!.description, quantity: l.quantity, uom: l.material!.uom, manualQpa: l.manualQpa })),
             ]}
             part={{ ...part, category: partCats.data?.find((c) => c.id === part.categoryId)?.name, group: partGroups.data?.find((g) => g.id === part.groupId)?.name }}
             spec={spec}
@@ -477,7 +476,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
             <Checkbox label="Release the Master Card now if it is complete (production orders can then be created)" checked={release} disabled={!can("bom.mastercard.release")} onChange={(e) => setRelease(e.target.checked)} />
             <p className="mt-1 text-xs text-muted">Otherwise it stays a draft to finish in the Master Card editor.</p>
           </div>
-          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (Component Codes, part and Master Card).</p>}
+          {!canCreate && <p className="mt-3 text-sm text-danger">Your role can't create all of these records (materials, part and Master Card).</p>}
           {running && (
             <p className="mt-4 flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> {running}
@@ -537,7 +536,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
           </Card>
           {productId && <NextJourney
             items={[
-              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each Component Code's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
+              { label: "Check QPA", detail: "Material Spec tab of the Master Card shows each material's QPA with its formula.", action: productId ? <Link to={`/bom/master-card/${productId}?mc=bom`} className="text-xs text-primary hover:underline">Material Spec</Link> : undefined },
               { label: "Create a Production Job Order", detail: "Order quantity, Job Orders and MRS in one journey.", action: <Link to="/planning/production-job-order/new" className="text-xs text-primary hover:underline">New PJO</Link> },
             ]}
           />}

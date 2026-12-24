@@ -284,7 +284,7 @@ export function NewPartJourney() {
             items={[
               { label: "UOM conversion", detail: "On the material's tabs in Product Master.", action: <Link to={`/master-data/product-master/${created.id}?tab=uom`} className="text-xs text-primary hover:underline">Part</Link> },
               { label: "Receive a lot (IQC)", detail: requireIqc ? "This part requires IQC before it can be issued." : "Inspect deliveries when needed.", action: <Link to="/qc/iqc-check-in-out/receive" className="text-xs text-primary hover:underline">IQC</Link> },
-              { label: "Use it in a BOM", detail: "Pick it as a Component Code on a Part Code, or in New Master Card.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
+              { label: "Use it in a BOM", detail: "Pick it as a material of a Part Code, or in New Master Card.", action: <Link to="/bom" className="text-xs text-primary hover:underline">Master Card</Link> },
             ]}
           />
         </div>

@@ -26,7 +26,7 @@ interface Comparison {
   from: { revisionNo: number; changeNote: string | null };
   to: { revisionNo: number; changeNote: string | null };
   header: Change[];
-  components: { added: LineChange[]; modified: { sonCode: string; before: Partial<LineChange>; after: Partial<LineChange> }[]; removed: LineChange[] };
+  components: { added: LineChange[]; modified: { sonCode: string; materialCode: string; before: Partial<LineChange>; after: Partial<LineChange> }[]; removed: LineChange[] };
   spec: Change[];
 }
 
@@ -62,9 +62,9 @@ export function CompareRevisions({ p }: { p: ProductDetail }) {
   const rows: [string, string, string][] = r.data
     ? [
         ...r.data.header.map((c): [string, string, string] => [HEADER[c.path] ?? c.path, show(c.before), show(c.after)]),
-        ...r.data.components.added.map((l): [string, string, string] => [`Component ${l.sonCode} added`, "—", lineText(l)]),
-        ...r.data.components.removed.map((l): [string, string, string] => [`Component ${l.sonCode} removed`, lineText(l), "—"]),
-        ...r.data.components.modified.map((m): [string, string, string] => [`Component ${m.sonCode}`, lineText(m.before), lineText(m.after)]),
+        ...r.data.components.added.map((l): [string, string, string] => [`Material ${l.materialCode} added`, "—", lineText(l)]),
+        ...r.data.components.removed.map((l): [string, string, string] => [`Material ${l.materialCode} removed`, lineText(l), "—"]),
+        ...r.data.components.modified.map((m): [string, string, string] => [`Material ${m.materialCode}`, lineText(m.before), lineText(m.after)]),
         ...r.data.spec.map((c): [string, string, string] => [pathLabel(c.path), show(c.before), show(c.after)]),
       ]
     : [];

@@ -14,7 +14,7 @@ const ALLOWANCE = [
   { seq: 1, setupWasteM: 80, runningWastePct: 2 },
   { seq: 2, setupWasteM: 20, runningWastePct: 1 },
 ];
-const line = (x: Partial<RequirementLine>): RequirementLine => ({ sonCode: "S1", uom: "M2", qpa: 0.01397, isWeb: true, widthMm: 330, usedFromSeq: null, ...x });
+const line = (x: Partial<RequirementLine>): RequirementLine => ({ sonCode: "S1", materialCode: "FILM-1", uom: "M2", qpa: 0.01397, isWeb: true, widthMm: 330, usedFromSeq: null, ...x });
 const need = (l: Partial<RequirementLine>, steps = ALLOWANCE, labels = 60_000) => materialNeed(line(l), { value: D(labels), missing: [] }, allowanceSteps(steps), DIE);
 
 describe("material requirement rules", () => {
@@ -61,8 +61,8 @@ describe("material requirement rules", () => {
     expect(allowanceProblems(ALLOWANCE, [line({})], DIE, [1, 2])).toEqual([]);
     expect(allowanceProblems(undefined, [line({ widthMm: null })], DIE, null)).toEqual([]);
     expect(allowanceProblems(ALLOWANCE, [], DIE, null)).toEqual(["Choose a routine: the waste allowance is per process"]);
-    expect(allowanceProblems(ALLOWANCE, [line({ widthMm: null, usedFromSeq: 9 })], DIE, [1])).toEqual(["Waste allowance is set for step 2, which is not in the routine", "S1 is used from step 9, which is not in the routine"]);
-    expect(allowanceProblems(ALLOWANCE, [line({ widthMm: null })], DIE, [1, 2])).toEqual(["Setup waste of S1 needs the web width"]);
+    expect(allowanceProblems(ALLOWANCE, [line({ widthMm: null, usedFromSeq: 9 })], DIE, [1])).toEqual(["Waste allowance is set for step 2, which is not in the routine", "FILM-1 is used from step 9, which is not in the routine"]);
+    expect(allowanceProblems(ALLOWANCE, [line({ widthMm: null })], DIE, [1, 2])).toEqual(["Setup waste of FILM-1 needs the web width"]);
   });
 });
 

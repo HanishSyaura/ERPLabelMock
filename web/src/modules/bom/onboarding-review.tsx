@@ -6,7 +6,6 @@ import { SPEC_GROUPS, specValue, type CardSpec, type ProcessDetailRow } from "./
 export interface ReviewLine {
   key: string;
   /** Not known for a line that is added on Create. */
-  sonCode: string | null;
   materialCode: string;
   description: string;
   quantity: string;
@@ -53,13 +52,12 @@ export function OnboardingReview({ partCode, lines, part, spec, colour, routine,
           ]}
         />
       </Section>
-      <Section title={`Component Codes (${lines.length})`}>
+      <Section title={`Materials (${lines.length})`}>
         <div className="relative overflow-x-auto">
           <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="text-xs text-muted">
               <tr>
-                <Th>Component Code</Th>
-                <Th>Material</Th>
+                <Th>Material Code</Th>
                 <Th>Description</Th>
                 <Th right>BOM qty</Th>
                 <Th>UOM</Th>
@@ -69,7 +67,6 @@ export function OnboardingReview({ partCode, lines, part, spec, colour, routine,
             <tbody className="divide-y divide-line">
               {lines.map((l) => (
                 <tr key={l.key}>
-                  <td className="px-2 py-2">{l.sonCode ?? <span className="text-muted">Given on create</span>}</td>
                   <td className="px-2 py-2 font-medium">{l.materialCode}</td>
                   <td className="px-2 py-2">{l.description}</td>
                   <Num v={l.quantity || null} />

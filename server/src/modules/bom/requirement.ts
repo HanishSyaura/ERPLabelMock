@@ -30,6 +30,8 @@ export interface AllowanceStep {
 
 export interface RequirementLine {
   sonCode: string;
+  /** Names the line in messages. */
+  materialCode: string;
   uom: string;
   qpa: number | null;
   /** Runs through the press as a web. */
@@ -122,9 +124,9 @@ export function allowanceProblems(
     for (const s of steps) if (!known.has(s.seq)) problems.push(`Waste allowance is set for step ${s.seq}, which is not in the routine`);
   }
   for (const l of lines) {
-    if (l.usedFromSeq !== null && !known.has(l.usedFromSeq)) problems.push(`${l.sonCode} is used from step ${l.usedFromSeq}, which is not in the routine`);
+    if (l.usedFromSeq !== null && !known.has(l.usedFromSeq)) problems.push(`${l.materialCode} is used from step ${l.usedFromSeq}, which is not in the routine`);
     const missing = setupQty(l, allowanceFor(l, steps).setupM, die).missing.filter((m) => m !== "QPA");
-    if (missing.length) problems.push(`Setup waste of ${l.sonCode} needs the ${missing.join(" and ")}`);
+    if (missing.length) problems.push(`Setup waste of ${l.materialCode} needs the ${missing.join(" and ")}`);
   }
   return problems;
 }

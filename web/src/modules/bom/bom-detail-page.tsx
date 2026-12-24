@@ -45,7 +45,7 @@ function WithoutCard({ bom }: { bom: BomDetail }) {
       <div className="edge lift mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-warning-soft px-4 py-3 text-warning">
         <div className="min-w-0">
           <p className="font-bold">No Master Card yet</p>
-          <p className="text-sm">{active ? "Create it from this Part Code: its artwork and Component Codes are used as they are." : "Activate the Part Code first."}</p>
+          <p className="text-sm">{active ? "Create it from this Part Code: its artwork and materials are used as they are." : "Activate the Part Code first."}</p>
         </div>
         {active && can("bom.product.manage") && can("bom.material.manage") && <LinkButton to={`/bom/new-product?parent=${bom.id}`}>Create Master Card</LinkButton>}
       </div>
@@ -54,7 +54,7 @@ function WithoutCard({ bom }: { bom: BomDetail }) {
         onChange={(t) => setParams(withParams({ tab: t === "artwork" ? null : t }), { replace: true })}
         tabs={[
           { id: "artwork", label: "Artwork" },
-          { id: "components", label: `Component Codes (${bom.components.length})` },
+          { id: "components", label: `Materials (${bom.components.length})` },
           { id: "history", label: "History" },
         ]}
       />
@@ -140,30 +140,30 @@ function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
       <Card
         title={
           <span>
-            Component Codes <span className="font-normal text-muted">· {compRev ? `BOM ${rev(compRev)}` : "no revision yet"}</span>
+            Materials <span className="font-normal text-muted">· {compRev ? `BOM ${rev(compRev)}` : "no revision yet"}</span>
           </span>
         }
         actions={
           can("bom.son.add") && (
             <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ kind: "add" })}>
-              Add Component Code
+              Add material
             </Button>
           )
         }
       >
         {bom.components.length === 0 ? (
           <EmptyState
-            title="No Component Codes yet"
-            description={can("bom.son.add") ? "Add the components used for this artwork. Description and unit come from the material list." : "No components have been added to this Part Code."}
+            title="No materials yet"
+            description={can("bom.son.add") ? "Add the materials used for this artwork. Description and unit come from the material list." : "No materials have been added to this Part Code."}
           />
         ) : (
           <ComponentTable
             lines={bom.components}
             actions={(l) => (
               <div className="flex justify-end gap-1">
-                {can("bom.son.edit") && <Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} aria-label={`Edit ${l.sonCode}`} onClick={() => setDialog({ kind: "edit", line: l })} />}
+                {can("bom.son.edit") && <Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} aria-label={`Edit ${l.materialCode}`} onClick={() => setDialog({ kind: "edit", line: l })} />}
                 {can("bom.son.remove") && (
-                  <Button size="sm" variant="ghost" icon={<Trash2 className="size-4 text-danger" />} aria-label={`Remove ${l.sonCode}`} onClick={() => setDialog({ kind: "remove", line: l })} />
+                  <Button size="sm" variant="ghost" icon={<Trash2 className="size-4 text-danger" />} aria-label={`Remove ${l.materialCode}`} onClick={() => setDialog({ kind: "remove", line: l })} />
                 )}
               </div>
             )}
@@ -171,7 +171,7 @@ function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
         )}
         {bom.removedSonCount > 0 && (
           <p className="mt-3 text-xs text-muted">
-            {bom.removedSonCount} removed Component Code{bom.removedSonCount === 1 ? " is" : "s are"} kept in the BOM revision history.
+            {bom.removedSonCount} removed material{bom.removedSonCount === 1 ? " is" : "s are"} kept in the BOM revision history.
           </p>
         )}
       </Card>
@@ -187,12 +187,12 @@ function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
       {dialog?.kind === "edit" && <EditSonCodeDialog bom={bom} line={dialog.line} onClose={close} />}
       {dialog?.kind === "remove" && (
         <NoteConfirmDialog
-          title={`Remove ${dialog.line.sonCode}?`}
-          message={`${dialog.line.materialCode} – ${dialog.line.materialDescription} is removed from the active BOM as a new component revision. Earlier revisions (and any production that used them) keep it. The Component Code is never reused.`}
-          confirmLabel="Remove Component Code"
+          title={`Remove ${dialog.line.materialCode}?`}
+          message={`${dialog.line.materialCode} – ${dialog.line.materialDescription} is removed from the active BOM as a new BOM revision. Earlier revisions (and any production that used them) keep it.`}
+          confirmLabel="Remove material"
           tone="danger"
           run={(note) => api.post(`/boms/${bom.id}/son-codes/${dialog.line.sonCodeId}/remove`, { changeNote: note, expectedComponentRevNo: compRev })}
-          success={`${dialog.line.sonCode} removed.`}
+          success={`${dialog.line.materialCode} removed.`}
           onClose={close}
         />
       )}
@@ -210,7 +210,7 @@ function PartCodePanel({ bom, view }: { bom: BomDetail; view: PartCodeView }) {
       {dialog?.kind === "restoreArtwork" && (
         <NoteConfirmDialog
           title={`Restore artwork ${rev(dialog.revisionNo)}?`}
-          message={`The artwork and label description of ${rev(dialog.revisionNo)} become current again, saved as artwork ${rev(bom.artwork.revisionNo + 1)}. Nothing is deleted. The Component Code list is not changed.`}
+          message={`The artwork and label description of ${rev(dialog.revisionNo)} become current again, saved as artwork ${rev(bom.artwork.revisionNo + 1)}. Nothing is deleted. The material list is not changed.`}
           confirmLabel="Restore"
           noteLabel="Change note"
           run={(note) => api.post(`/boms/${bom.id}/artwork-revisions/restore`, { revisionNo: dialog.revisionNo, changeNote: note, expectedRevNo: bom.artwork.revisionNo })}
@@ -243,8 +243,7 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
       <table className="w-full text-left text-sm">
         <thead className="bg-surface-2 text-xs font-medium text-muted">
           <tr>
-            <th className="px-4 py-2">Component Code</th>
-            <th className="px-3 py-2">Material</th>
+            <th className="px-4 py-2">Material Code</th>
             <th className="px-3 py-2 text-right">Required Qty</th>
             <th className="px-3 py-2">Unit</th>
             <th className="hidden px-3 py-2 md:table-cell">Remarks</th>
@@ -254,8 +253,7 @@ function ComponentTable({ lines, actions }: { lines: (Omit<ComponentLine, "sonCo
         <tbody className="divide-y divide-line">
           {shown.map((l) => (
             <tr key={l.sonCode}>
-              <td className="px-4 py-2 font-medium whitespace-nowrap">{l.sonCode}</td>
-              <td className="px-3 py-2">
+              <td className="px-4 py-2">
                 <span className="block font-medium">{l.materialCode}</span>
                 <span className="text-muted">{l.materialDescription}</span>
                 {l.materialActive === false && (
@@ -285,9 +283,9 @@ const CHANGE_LABEL: Record<string, string> = {
   DETAILS_CHANGED: "Material, color or measurement changed",
   ARTWORK_AND_DESCRIPTION: "Artwork and description changed",
   RESTORED: "Restored",
-  ADDED: "Component Codes added",
-  MODIFIED: "Component Code modified",
-  REMOVED: "Component Code removed",
+  ADDED: "Materials added",
+  MODIFIED: "Material modified",
+  REMOVED: "Material removed",
 };
 
 function ArtworkRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n: number) => void }) {
@@ -354,7 +352,7 @@ function ComponentRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n:
   const [open, setOpen] = useState<number | null>(null);
   if (revs.isPending) return <LoadingState />;
   if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />;
-  if (!revs.data.length) return <EmptyState title="No BOM revisions yet" description="The first revision is created when Component Codes are added." />;
+  if (!revs.data.length) return <EmptyState title="No BOM revisions yet" description="The first revision is created when materials are added." />;
   const current = bom.componentRevision?.revisionNo;
   return (
     <div className="space-y-2">
@@ -389,17 +387,17 @@ function ComponentRevisions({ bom, onRestore }: { bom: BomDetail; onRestore: (n:
               <ul className="space-y-1 text-sm">
                 {r.changes.added.map((c) => (
                   <li key={`a${c.sonCode}`}>
-                    <Badge tone="success">Added</Badge> <span className="font-medium">{c.sonCode}</span> {describe(c)}
+                    <Badge tone="success">Added</Badge> {describe(c)}
                   </li>
                 ))}
                 {r.changes.modified.map((c) => (
                   <li key={`m${c.sonCode}`}>
-                    <Badge tone="warning">Modified</Badge> <span className="font-medium">{c.sonCode}</span> {describe(c.before)} → {describe(c.after)}
+                    <Badge tone="warning">Modified</Badge> <span className="font-medium">{c.materialCode}</span> {describe(c.before)} → {describe(c.after)}
                   </li>
                 ))}
                 {r.changes.removed.map((c) => (
                   <li key={`r${c.sonCode}`}>
-                    <Badge tone="danger">Removed</Badge> <span className="font-medium">{c.sonCode}</span> {describe(c)}
+                    <Badge tone="danger">Removed</Badge> {describe(c)}
                   </li>
                 ))}
               </ul>

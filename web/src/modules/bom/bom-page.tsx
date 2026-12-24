@@ -112,10 +112,10 @@ function LabelList() {
       header: "Material Used",
       cell: (b) =>
         b.materials.length ? (
-          <ul className="space-y-0.5 text-sm" title={b.materials.map((m) => `${m.sonCode}  ${m.code} ${m.description}`).join("\n")}>
+          <ul className="space-y-0.5 text-sm" title={b.materials.map((m) => `${m.code} ${m.description}`).join("\n")}>
             {b.materials.slice(0, SHOWN).map((m) => (
               <li key={m.sonCode} className="whitespace-nowrap">
-                {m.code} <span className="text-xs text-muted">({m.sonCode})</span>
+                {m.code}
               </li>
             ))}
             {b.materials.length > SHOWN && <li className="text-xs text-muted">+{b.materials.length - SHOWN} more</li>}
@@ -178,7 +178,7 @@ function LabelList() {
                 ))}
               </Select>
             </Filter>
-            {text("material", "Material / Component Code")}
+            {text("material", "Material Code")}
             <Filter label="Master Card" active={!!filter.product}>
               <Select value={filter.product} onChange={(e) => setParam({ product: e.target.value })} aria-label="Master Card">
                 <option value="">All</option>

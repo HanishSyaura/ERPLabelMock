@@ -100,7 +100,7 @@ export interface LineChange {
 export interface ComponentRevision {
   revisionNo: number;
   changeType: string;
-  changes: { added: LineChange[]; modified: { sonCode: string; before: LineChange; after: LineChange }[]; removed: LineChange[] };
+  changes: { added: LineChange[]; modified: { sonCode: string; materialCode: string; before: LineChange; after: LineChange }[]; removed: LineChange[] };
   changeNote: string | null;
   restoredFromRevisionNo: number | null;
   lineCount: number;

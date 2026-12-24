@@ -271,7 +271,7 @@ const isWebPart = (kind: string | null, uom: string) => (kind ? WEB_KINDS.has(ki
 /** The lines of a card as the material requirement needs them. */
 function requirementLines(spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnType<typeof materialSpec>["lines"]): RequirementLine[] {
   const from = new Map((withCurrentSonCodes(spec, lines.map((l) => l.sonCode.sonCode)).bomDetail ?? []).map((b) => [b.sonCode, b.usedFromSeq ?? null]));
-  return qpa.map((l, i) => ({ sonCode: l.sonCode, uom: l.uom, qpa: l.qpa, isWeb: isWebPart(lines[i]!.material.category?.kind ?? null, l.uom), widthMm: l.widthMm, usedFromSeq: from.get(l.sonCode) ?? null }));
+  return qpa.map((l, i) => ({ sonCode: l.sonCode, materialCode: l.materialCode, uom: l.uom, qpa: l.qpa, isWeb: isWebPart(lines[i]!.material.category?.kind ?? null, l.uom), widthMm: l.widthMm, usedFromSeq: from.get(l.sonCode) ?? null }));
 }
 
 /**
@@ -359,13 +359,13 @@ export async function cardConversion(db: DbOrTx, cardId: string, input: { qty: s
 /** Why a card can't be released (empty = releasable). */
 export function releaseProblems(spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">) {
   const problems = REQUIRED.filter((r) => spec[r.key] === undefined).map((r) => `${r.label} is required`);
-  if (!card.componentRevisionId) problems.push("The Part Code has no component list (Component Codes) yet");
+  if (!card.componentRevisionId) problems.push("The Part Code has no materials yet");
   return problems;
 }
-const qpaProblems = (lines: { sonCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.sonCode} (enter a Manual QPA)`);
+const qpaProblems = (lines: { materialCode: string; source: string }[]) => lines.filter((l) => l.source === "MISSING").map((l) => `QPA missing for ${l.materialCode} (enter a Manual QPA)`);
 /** A core or carton is shared by a roll of labels: without the pcs per roll its BOM quantity would count for every label. */
 const packingProblems = (spec: CardSpec, lines: QpaSourceLine[], qpa: ReturnType<typeof materialSpec>["lines"]) =>
-  spec.labelsPerRoll ? [] : qpa.filter((l, i) => l.source === "BOM" && ["CORE", "PACKAGING"].includes(lines[i]!.material.category?.kind ?? "")).map((l) => `QPA of ${l.sonCode} needs the pcs per roll in Part Master, or a Manual QPA`);
+  spec.labelsPerRoll ? [] : qpa.filter((l, i) => l.source === "BOM" && ["CORE", "PACKAGING"].includes(lines[i]!.material.category?.kind ?? "")).map((l) => `QPA of ${l.materialCode} needs the pcs per roll in Part Master, or a Manual QPA`);
 /** Every reason a draft can't be released yet, with its waste allowance. */
 const draftProblems = (spec: CardSpec, card: Pick<MasterCardRevision, "componentRevisionId">, lines: QpaSourceLine[], m: ReturnType<typeof materialSpec>, routineSeqs: number[] | null) => [
   ...releaseProblems(spec, card),

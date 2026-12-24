@@ -336,7 +336,7 @@ export function NewPjoJourneyPage() {
                         <td className="px-2 py-2">
                           <p className="font-medium">{l.materialCode}</p>
                           <p className="text-xs text-muted">
-                            {l.sonCode} · {l.materialDescription}
+                            {l.materialDescription}
                           </p>
                         </td>
                         <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
@@ -502,7 +502,7 @@ function ProductStep({ pick, onPick, error }: { pick: Pick | null; onPick: (p: P
                 <Badge tone="success">Card {rev(p.currentCardRevNo)}</Badge>,
               ),
             )
-          : fathers.data?.data.map((b) => tile({ bomId: b.id, productId: null, code: b.fatherCode, name: b.labelDescription, artworkFile: b.artworkFile, cardRev: null }, `${b.sonCount} Component Codes`, <Badge tone="neutral">No part</Badge>))}
+          : fathers.data?.data.map((b) => tile({ bomId: b.id, productId: null, code: b.fatherCode, name: b.labelDescription, artworkFile: b.artworkFile, cardRev: null }, `${b.sonCount} materials`, <Badge tone="neutral">No part</Badge>))}
       </div>
       {mode === "card" && cards.data && !cards.data.data.length && (
         <p className="mt-3 text-sm text-muted">

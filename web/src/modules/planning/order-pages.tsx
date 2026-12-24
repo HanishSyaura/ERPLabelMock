@@ -239,7 +239,7 @@ export function PjoDetailPage() {
             <ul className="mt-3 space-y-0.5 border-t border-line pt-3 text-xs">
               {p.bom.components.map((c) => (
                 <li key={c.sonCode}>
-                  <span className="font-medium">{c.sonCode}</span> {c.materialCode} – {c.materialDescription} {c.quantity ? `· ${c.quantity} ${c.uom ?? ""}` : ""}
+                  <span className="font-medium">{c.materialCode}</span> – {c.materialDescription} {c.quantity ? `· ${c.quantity} ${c.uom ?? ""}` : ""}
                 </li>
               ))}
             </ul>

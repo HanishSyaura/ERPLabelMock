@@ -41,7 +41,7 @@ function FatherCodePicker({ value, onChange, invalid }: { value: BomRow | null; 
             <span className="min-w-0">
               <span className="block font-medium">{b.fatherCode}</span>
               <span className="block truncate text-xs text-muted">
-                {b.labelDescription} · Artwork Rev {String(b.artworkRevision).padStart(2, "0")} · {b.sonCount} Component Codes
+                {b.labelDescription} · Artwork Rev {String(b.artworkRevision).padStart(2, "0")} · {b.sonCount} materials
               </span>
             </span>
           </button>

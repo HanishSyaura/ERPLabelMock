@@ -367,7 +367,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
             ) : template.data.pjo.status !== "RELEASED" ? (
               <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">Release {template.data.pjo.pjoNo} first: the MRS uses the BOM revision frozen at release.</p>
             ) : !template.data.lines.length ? (
-              <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">{template.data.pjo.pjoNo} has no component list (Component Codes).</p>
+              <p className="rounded-md bg-warning-soft p-2 text-sm text-warning">{template.data.pjo.pjoNo} has no materials.</p>
             ) : (
               <div className="relative overflow-x-auto rounded-md border border-line">
                 <p className="border-b border-line px-2 py-1.5 text-xs text-muted">BOM Rev {String(template.data.pjo.componentRevision).padStart(2, "0")} · leave a quantity empty to skip that material</p>
@@ -376,7 +376,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                     <li key={l.sonCodeId} className="space-y-2 px-2 py-3">
                       <div>
                         <p className="font-medium">
-                          {l.sonCode} · {l.materialCode}
+                          {l.materialCode}
                         </p>
                         <p className="text-xs text-muted">
                           {l.materialDescription} · {need ? "" : `BOM qty ${l.bomQty ?? "—"} · `}already requested {l.alreadyRequested}
@@ -393,7 +393,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                 <table className="hidden w-full text-left text-sm sm:table">
                   <thead className="bg-surface-2 text-xs text-muted">
                     <tr>
-                      <th className="px-2 py-1.5">Component Code / material</th>
+                      <th className="px-2 py-1.5">Material Code</th>
                       <th className="px-2 py-1.5 text-right">{need ? "Needed" : "BOM qty"}</th>
                       <th className="px-2 py-1.5 text-right">Already requested</th>
                       <th className="px-2 py-1.5">Request</th>
@@ -404,7 +404,7 @@ function NewMrsDialog({ onClose }: { onClose: () => void }) {
                       <tr key={l.sonCodeId}>
                         <td className="px-2 py-1.5">
                           <p className="font-medium">
-                            {l.sonCode} · {l.materialCode}
+                            {l.materialCode}
                           </p>
                           <p className="text-xs text-muted">{l.materialDescription}</p>
                         </td>
@@ -588,7 +588,7 @@ export function MrsDetailPage() {
               <li key={l.id} className="py-3">
                 <p className="font-medium">{l.materialCode}</p>
                 <p className="text-xs text-muted">
-                  {l.sonCode} · {l.materialDescription}
+                  {l.materialDescription}
                 </p>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
                   {[
@@ -644,7 +644,7 @@ export function MrsDetailPage() {
                   <td className="px-2 py-2">
                     <p className="font-medium">{l.materialCode}</p>
                     <p className="text-xs text-muted">
-                      {l.sonCode} · {l.materialDescription}
+                      {l.materialDescription}
                     </p>
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">

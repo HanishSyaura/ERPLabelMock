@@ -97,7 +97,7 @@ describe("Master Card", () => {
     await w.planner.post(`/products/${id}/cards`).expect(422);
     const missing = await w.planner.post(`/products/${id}/cards/${d1.id}/release`).expect(422);
     expect(missing.body.code).toBe("CARD_INCOMPLETE");
-    expect(missing.body.problems).toEqual(expect.arrayContaining(["Label width is required", "The Part Code has no component list (Component Codes) yet"]));
+    expect(missing.body.problems).toEqual(expect.arrayContaining(["Label width is required", "The Part Code has no materials yet"]));
     await w.planner.patch(`/products/${id}/cards/${d1.id}`, { spec: { ...SPEC, bogus: 1 } }).expect(422);
 
     // Add components to the Part Code, then refresh the draft's revisions.

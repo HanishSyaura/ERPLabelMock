@@ -72,6 +72,12 @@ export function lineDiff(before: LineState, after: LineState) {
   return { sonCode: after.sonCode, before: pick(before), after: pick(after) };
 }
 
+/** Changes with the Material Code of each modified line: screens never show a Component Code (user request 2026-12-23). */
+export const nameModified = (c: ComponentChanges, lines: { sonCode: string; materialCode: string }[]) => {
+  const code = new Map(lines.map((l) => [l.sonCode, l.materialCode]));
+  return { ...c, modified: c.modified.map((m) => ({ ...m, materialCode: code.get(m.sonCode) ?? m.after.materialCode ?? "" })) };
+};
+
 /** Added / modified / removed between two component lists (matched by Component Code). */
 export function diffLines(current: LineState[], next: LineState[]): ComponentChanges {
   const cur = new Map(current.map((l) => [l.sonCodeId, l]));

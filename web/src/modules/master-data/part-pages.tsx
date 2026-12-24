@@ -444,7 +444,7 @@ export function ProductMasterPage() {
           code={toggling.code}
           status={toggling.status}
           path={`/materials/${toggling.id}/status`}
-          effect="It can no longer be added to Component Codes. BOMs that already use it keep it."
+          effect="It can no longer be added to a label. BOMs that already use it keep it."
           onClose={() => setToggling(null)}
         />
       )}
@@ -796,7 +796,7 @@ export function PartDetailPage() {
             <Row label="Part UOM">{p.uom}</Row>
             <Row label="Source">{p.source}</Row>
             <Row label="Supplier">{[p.supplierName, p.supplierPartNo].filter(Boolean).join(" · ") || null}</Row>
-            <Row label="Used in">{`${p.activeSonCodes} Component Code${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
+            <Row label="Used in">{`${p.activeSonCodes} BOM line${p.activeSonCodes === 1 ? "" : "s"}`}</Row>
           </dl>
           <div className="mt-4 border-t border-line pt-3 text-sm">
             <p className="mb-1 text-muted">Specification</p>

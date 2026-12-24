@@ -240,7 +240,7 @@ export function EditArtworkDialog({ bom, onClose }: { bom: BomDetail; onClose: (
     e.preventDefault();
     save.mutate(undefined, {
       onSuccess: (r) => {
-        toast.success(r.changed ? `Saved as artwork revision ${r.artworkRevision}. The Component Code list is unchanged.` : "No changes to save – no new revision created.");
+        toast.success(r.changed ? `Saved as artwork revision ${r.artworkRevision}. The material list is unchanged.` : "No changes to save – no new revision created.");
         onClose();
       },
       onError: handle,
@@ -334,7 +334,7 @@ export function AddSonCodesDialog({ bom, onClose }: { bom: BomDetail; onClose: (
     }
     add.mutate(undefined, {
       onSuccess: (r) => {
-        toast.success(`Added ${r.sonCodes.join(", ")} – BOM component revision ${r.revisionNo}. Artwork unchanged.`);
+        toast.success(`Added ${lines.map((l) => l.material!.code).join(", ")} – BOM revision ${r.revisionNo}. Artwork unchanged.`);
         onClose();
       },
       onError: (err) => {
@@ -349,13 +349,13 @@ export function AddSonCodesDialog({ bom, onClose }: { bom: BomDetail; onClose: (
       open
       onClose={onClose}
       size="lg"
-      title={`Add Component Codes – ${bom.fatherCode}`}
+      title={`Add materials – ${bom.fatherCode}`}
       description="Pick materials from the material list; description and unit fill in automatically. All lines are saved as one BOM component revision."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="add-sons" loading={add.isPending}>
-            Add {lines.length} Component Code{lines.length === 1 ? "" : "s"}
+            Add {lines.length} material{lines.length === 1 ? "" : "s"}
           </Button>
         </>
       }
@@ -443,7 +443,7 @@ export function EditSonCodeDialog({ bom, line, onClose }: { bom: BomDetail; line
     e.preventDefault();
     save.mutate(undefined, {
       onSuccess: (r) => {
-        toast.success(r.changed ? `${line.sonCode} saved – BOM component revision ${r.revisionNo}.` : "No changes to save – no new revision created.");
+        toast.success(r.changed ? `${material.code} saved – BOM component revision ${r.revisionNo}.` : "No changes to save – no new revision created.");
         onClose();
       },
       onError: (err) => (err instanceof ApiError && err.code === "DUPLICATE_COMPONENT" ? setDup(err.message) : handle(err)),
@@ -453,7 +453,7 @@ export function EditSonCodeDialog({ bom, line, onClose }: { bom: BomDetail; line
     <Dialog
       open
       onClose={onClose}
-      title={`Edit ${line.sonCode}`}
+      title={`Edit ${line.materialCode}`}
       description="Saving creates a new BOM component revision. The previous list is kept."
       footer={
         <>
