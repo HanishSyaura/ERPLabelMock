@@ -72,6 +72,8 @@ const listSchema = z.object({
   status: z.string().max(200).optional(),
   stage: z.enum(["planned", "in_progress", "completed"]).optional(),
   pjoId: z.uuid().optional(),
+  /** Production Job Orders by the status of their job, "A,B". */
+  jobStatus: z.string().max(200).optional(),
   /** Open Job Orders by the order's required date (plant day). */
   due: z.enum(["overdue", "today", "week"]).optional(),
   /** Job Orders completed on or after this plant day. */
@@ -196,6 +198,21 @@ const masterCardView = (p: { product: { productCode: string; currentCardRevNo: n
     ? { productCode: p.product.productCode, revisionNo: p.masterCardRevision.revisionNo, newerAvailable: p.product.currentCardRevNo > p.masterCardRevision.revisionNo }
     : null;
 
+/** Jobs by status, required date and completion day: one rule for the list of jobs and the orders that have them. */
+function jobWhere(status: (typeof WO_STATUSES)[number][] | undefined, f: { due?: "overdue" | "today" | "week"; completedFrom?: string }, now: Date): Prisma.WorkOrderWhereInput {
+  const todayKey = dayKey(now);
+  const dueWhere: Record<"overdue" | "today" | "week", Prisma.DateTimeNullableFilter> = {
+    overdue: { lt: dateColumn(todayKey) },
+    today: { equals: dateColumn(todayKey) },
+    week: { gte: dateColumn(todayKey), lt: dateColumn(addDays(todayKey, 7)) },
+  };
+  return {
+    ...(status ? { status: { in: status } } : {}),
+    ...(f.due ? { status: { in: (status ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
+    ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
+  };
+}
+
 export function orderRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
@@ -207,11 +224,13 @@ export function orderRoutes(deps: Deps) {
   r.get("/production-job-orders", requirePermission("planning.pjo.view"), async (req, res) => {
     const f = query(req, listSchema);
     const pjoStatus = statusIn(f.status, PJO_STATUSES);
+    const jobStatus = statusIn(f.jobStatus, WO_STATUSES);
     const search: Prisma.ProductionJobOrderWhereInput = {
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
-      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { workOrders: { some: { woNo: { contains: f.q } } } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
-    const where: Prisma.ProductionJobOrderWhereInput = f.stage ? { AND: [search, PJO_STAGE[f.stage]] } : search;
+    const byJob = jobStatus || f.due || f.completedFrom ? [{ workOrders: { some: jobWhere(jobStatus, f, deps.now()) } }] : [];
+    const where: Prisma.ProductionJobOrderWhereInput = { AND: [search, ...byJob, ...(f.stage ? [PJO_STAGE[f.stage]] : [])] };
     const [total, rows, planned, inProgress, completed] = await Promise.all([
       db.productionJobOrder.count({ where }),
       db.productionJobOrder.findMany({
@@ -388,16 +407,8 @@ export function orderRoutes(deps: Deps) {
   r.get("/work-orders", requireAnyPermission("planning.jo.view", "shopfloor.wip.view"), async (req, res) => {
     const f = query(req, listSchema);
     const woStatus = statusIn(f.status, WO_STATUSES);
-    const todayKey = dayKey(deps.now());
-    const dueWhere: Record<"overdue" | "today" | "week", Prisma.DateTimeNullableFilter> = {
-      overdue: { lt: dateColumn(todayKey) },
-      today: { equals: dateColumn(todayKey) },
-      week: { gte: dateColumn(todayKey), lt: dateColumn(addDays(todayKey, 7)) },
-    };
     const where: Prisma.WorkOrderWhereInput = {
-      ...(woStatus ? { status: { in: woStatus } } : {}),
-      ...(f.due ? { status: { in: (woStatus ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
-      ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
+      ...jobWhere(woStatus, f, deps.now()),
       ...(f.pjoId ? { pjoId: f.pjoId } : {}),
       ...(f.q ? { OR: [{ woNo: { contains: f.q } }, { pjo: { pjoNo: { contains: f.q } } }, { pjo: { bom: codeContains(f.q) } }, { pjo: { artworkRevision: { labelDescription: { contains: f.q } } } }] } : {}),
     };

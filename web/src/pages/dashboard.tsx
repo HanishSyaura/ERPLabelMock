@@ -373,10 +373,10 @@ function Kpis({ d, period }: { d: Dash; period: Period }) {
   const qcPath = d.quality?.lots.some((l) => l.type === "IQC") ? "/qc/iqc-check-in-out?view=open" : "/qc/oqc-check-in-out?view=open";
   const cards: { show: boolean; icon: LucideIcon; label: string; value: number; hint: string; to: string; tone?: keyof typeof TONE }[] = [
     { show: k.activeOrders !== undefined, icon: Package, label: "Active production orders", value: k.activeOrders ?? 0, hint: `${d.orders?.byStatus.DRAFT ?? 0} draft`, to: "/planning/production-job-order?status=RELEASED" },
-    { show: k.releasedWorkOrders !== undefined, icon: PlayCircle, label: "Job Orders ready", value: k.releasedWorkOrders ?? 0, hint: "Released, not started", to: "/planning/job-order?status=RELEASED" },
-    { show: k.inProgress !== undefined, icon: Cog, label: "Job Orders in progress", value: k.inProgress ?? 0, hint: `${d.jobs?.byStatus.ON_HOLD ?? 0} on hold`, to: "/planning/job-order?status=IN_PROGRESS,PARTIALLY_COMPLETED", tone: "primary" },
-    { show: k.completed !== undefined, icon: CheckCircle2, label: `Completed ${PERIOD_LABEL[period].toLowerCase()}`, value: k.completed ?? 0, hint: "Job Orders confirmed complete", to: `/planning/job-order?status=COMPLETED&completedFrom=${localDay(d.period.from)}`, tone: "success" },
-    { show: k.overdue !== undefined, icon: CalendarClock, label: "Overdue Job Orders", value: k.overdue ?? 0, hint: `${d.jobs?.dueToday ?? 0} due today, ${d.jobs?.dueWeek ?? 0} this week`, to: "/planning/job-order?due=overdue", tone: k.overdue ? "danger" : "success" },
+    { show: k.releasedWorkOrders !== undefined, icon: PlayCircle, label: "Orders ready", value: k.releasedWorkOrders ?? 0, hint: "Released, not started", to: "/planning/production-job-order?jobStatus=RELEASED" },
+    { show: k.inProgress !== undefined, icon: Cog, label: "Orders in progress", value: k.inProgress ?? 0, hint: `${d.jobs?.byStatus.ON_HOLD ?? 0} on hold`, to: "/planning/production-job-order?jobStatus=IN_PROGRESS,PARTIALLY_COMPLETED", tone: "primary" },
+    { show: k.completed !== undefined, icon: CheckCircle2, label: `Completed ${PERIOD_LABEL[period].toLowerCase()}`, value: k.completed ?? 0, hint: "Orders confirmed complete", to: `/planning/production-job-order?jobStatus=COMPLETED&completedFrom=${localDay(d.period.from)}`, tone: "success" },
+    { show: k.overdue !== undefined, icon: CalendarClock, label: "Overdue orders", value: k.overdue ?? 0, hint: `${d.jobs?.dueToday ?? 0} due today, ${d.jobs?.dueWeek ?? 0} this week`, to: "/planning/production-job-order?due=overdue", tone: k.overdue ? "danger" : "success" },
     { show: k.pendingMrs !== undefined, icon: Truck, label: "MRS waiting for material", value: k.pendingMrs ?? 0, hint: `${d.material?.partiallyIssued ?? 0} partly issued`, to: "/planning/material-requisition-sheet?status=OPEN,PARTIALLY_ISSUED&activeJob=1", tone: k.pendingMrs ? "warning" : undefined },
     { show: k.activeWip !== undefined, icon: Layers, label: "Steps being worked on", value: k.activeWip ?? 0, hint: d.wip ? `${d.wip.running} running, ${d.wip.waiting} waiting` : "", to: "/shopfloor/machine-output-control?tab=history&status=RUNNING" },
     { show: k.pendingQc !== undefined, icon: ClipboardCheck, label: "QC lots pending", value: k.pendingQc ?? 0, hint: `${d.quality?.lots.reduce((a, l) => a + l.onHold, 0) ?? 0} on hold`, to: qcPath, tone: d.quality?.lots.some((l) => l.onHold) ? "warning" : undefined },
@@ -462,7 +462,7 @@ function ProductionProgress({ jobs, orders, period }: { jobs: NonNullable<Dash["
           })
         )}
         <div>
-          <p className="mb-1.5 text-xs font-semibold text-muted">Open Job Orders by status</p>
+          <p className="mb-1.5 text-xs font-semibold text-muted">Open orders by status</p>
           {total === 0 ? (
             <p className="text-sm text-muted">None open.</p>
           ) : (
@@ -474,7 +474,7 @@ function ProductionProgress({ jobs, orders, period }: { jobs: NonNullable<Dash["
               </div>
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-xs">
                 {open.map(([s, n]) => (
-                  <Link key={s} to={`/planning/job-order?status=${s}`} className="flex items-center gap-1.5 hover:text-primary">
+                  <Link key={s} to={`/planning/production-job-order?jobStatus=${s}`} className="flex items-center gap-1.5 hover:text-primary">
                     <span className={cn("size-3 rounded-sm border border-edge", WO_BAR[s])} />
                     {statusLabel("wo", s)} <span className="font-semibold tabular-nums">{n}</span>
                   </Link>
@@ -551,13 +551,13 @@ function Schedule({ rows, jobs }: { rows: ScheduleRow[]; jobs: NonNullable<Dash[
         </span>
       }
       actions={
-        <Link to="/planning/job-order" className="text-sm text-primary hover:underline">
-          All Job Orders
+        <Link to="/planning/production-job-order" className="text-sm text-primary hover:underline">
+          All Production Job Orders
         </Link>
       }
     >
       {!rows.length ? (
-        <p className="py-3 text-sm text-muted">No open Job Orders.</p>
+        <p className="py-3 text-sm text-muted">No open orders.</p>
       ) : (
         <Paged key={`${sort.key}${sort.dir}`} rows={sorted}>
         {(shown) => (

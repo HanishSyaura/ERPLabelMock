@@ -37,7 +37,7 @@ export function WipDialog({
       description={w ? [w.pjo.labelDescription, w.pjo.customerRef].filter(Boolean).join(", ") : undefined}
       footer={
         <>
-          <LinkButton to={`/planning/job-order/${workOrderId}`}>Open Job Order page</LinkButton>
+          <LinkButton to={`/planning/job-order/${workOrderId}`}>Open Production Job Order</LinkButton>
           <Button variant="primary" onClick={onClose}>
             Close
           </Button>

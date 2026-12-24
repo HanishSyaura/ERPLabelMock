@@ -130,7 +130,7 @@ export function salesRoutes(deps: Deps) {
   /** When production can be ready with these quantities; nothing is stored. */
   r.post("/delivery-dates", requirePermission("sales.order.manage"), async (req, res) => {
     const input = body(req, z.object({ lines: z.array(z.object({ bomId: z.uuid(), quantity: qty })).min(1).max(50) }));
-    res.json(ok(await suggestDelivery(db, deps.now(), input.lines)));
+    res.json(ok(await suggestDelivery(db, deps.now(), input.lines, true)));
   });
   r.get("/orders", requirePermission("sales.order.view"), async (req, res) => {
     const f = query(req, listSchema);

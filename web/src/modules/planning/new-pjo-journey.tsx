@@ -337,7 +337,7 @@ export function NewPjoJourneyPage() {
           <NextJourney
             items={[
               { label: "Issue material", detail: "The WMS checks and books the stock, then the store issues the booked lots.", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
-              { label: "Run the job", detail: "Operators scan the order's barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
+              { label: "Run the job", detail: "Operators scan the order's barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/production-job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
               { label: "OQC", detail: "Offer the finished labels to QC; a passed lot is released.", action: <Link to="/qc/oqc-check-in-out" className="text-xs text-primary hover:underline">OQC</Link> },
               { label: "Shipping labels", detail: "Print carton labels for the released quantity.", action: <Link to="/qc/shipping-label" className="text-xs text-primary hover:underline">Labels</Link> },
               { label: "Complete the order", detail: "Close the Production Job Order from its page (Completion card)." },
