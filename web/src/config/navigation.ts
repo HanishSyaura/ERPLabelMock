@@ -90,8 +90,7 @@ const ALL_MODULES: NavModule[] = [
     label: "Planning",
     icon: Boxes,
     pages: [
-      { id: "production-job-order", label: "Production Job Order", path: "/planning/production-job-order", permission: "planning.pjo.view", phase: 3, built: true, summary: "Create, release and track Production Job Orders with their BOM revision." },
-      { id: "job-order", label: "Job Order", path: "/planning/job-order", permission: "planning.jo.view", anyPermission: ["planning.jo.view", "planning.daily.view"], phase: 3, built: true, summary: "Job Orders (Work Orders) with quantity, barcode and process route; the day's jobs (planned, in progress, completed) as a tab." },
+      { id: "production-job-order", label: "Production Job Order", path: "/planning/production-job-order", permission: "planning.pjo.view", phase: 3, built: true, anyPermission: ["planning.pjo.view", "planning.daily.view"], summary: "Create, release and track Production Job Orders: progress, hold, machine change and barcode of the job, and the day's jobs as a tab." },
       { id: "machine-schedule", label: "Machine Schedule", path: "/planning/machine-schedule", permission: "planning.schedule.view", phase: 3, built: true, summary: "The applied production plan per machine: auto scheduling, urgent insert (cut queue) and its impact." },
     ],
   },

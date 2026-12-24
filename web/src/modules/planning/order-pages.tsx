@@ -1,7 +1,7 @@
-import { FormDialog, withParams } from "@/components/forms";
+import { FormDialog, useUrlFilters, withParams } from "@/components/forms";
 import { PrintDocumentButton } from "@/modules/documents/print-dialog";
 import { Barcode as BarcodeIcon, Pencil, Plus } from "lucide-react";
-import { Fragment, useCallback, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { RecordLabelDialog } from "@/modules/labels/record-label";
@@ -16,7 +16,7 @@ import { ArtworkPreview, ArtworkThumb } from "@/modules/bom/artwork";
 import { NoteConfirmDialog } from "@/modules/bom/bom-dialogs";
 import { ConversionPanel } from "@/modules/bom/conversion-panel";
 import { ReconciliationPanel } from "./reconciliation-panel";
-import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, useWorkOrders, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoRow, type WoView } from "./api";
+import { jobCustomerLines, PRIORITIES, useJobCustomer, useRoutines, type PjoDetail, type PjoStage, useJourney, usePjo, usePjos, useWorkOrder, type Journey, type OutputEntry, type PjoRow, type WoProcess, type WoView } from "./api";
 import { WorkOrderSetupsCard } from "@/modules/shopfloor/setups";
 import { WorkOrderToolsCard } from "@/modules/master-data/print-tool-page";
 import { PjoCompletionCard } from "./completion-pages";
@@ -26,21 +26,6 @@ import { CorrectOutputDialog } from "./correct-output-dialog";
 import { AuthorizeDialog, ChangeMachineDialog, EarlyStartDialog, JobOrderDialog } from "./order-dialogs";
 import { DailyJobsTab } from "./daily-page";
 import { PriorityDialog } from "./schedule-page";
-
-function useListParams() {
-  const [params, setParams] = useSearchParams();
-  const set = useCallback(
-    (patch: Record<string, string>) =>
-      setParams((prev) => {
-        const next = new URLSearchParams(prev);
-        for (const [k, v] of Object.entries(patch)) v ? next.set(k, v) : next.delete(k);
-        if (!("page" in patch)) next.delete("page");
-        return next;
-      }),
-    [setParams],
-  );
-  return { page: Number(params.get("page") ?? 1), q: params.get("q") ?? "", status: params.get("status") ?? "", stage: params.get("stage") ?? "", due: params.get("due") ?? "", completedFrom: params.get("completedFrom") ?? "", set };
-}
 
 const Info = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="contents">
@@ -59,13 +44,44 @@ const PJO_STAGES: { id: PjoStage; label: string; empty: string; statuses: [strin
   { id: "completed", label: "Completed", empty: "No completed Production Job Orders yet.", statuses: [["CLOSED", "Closed"], ["CANCELLED", "Cancelled"]] },
 ];
 
+const NO_JOB_FILTER = { jobStatus: "", due: "", completedFrom: "" };
+
+/** Planning › Production Job Order: the orders by stage, and the day's jobs. */
 export function PjoListPage() {
   const { can } = useAuth();
-  const navigate = useNavigate();
-  const { page, q, status, stage: rawStage, set } = useListParams();
-  const stage = (PJO_STAGES.some((s) => s.id === rawStage) ? rawStage : "planned") as PjoStage;
-  const list = usePjos({ page, q, status, stage });
+  const { get, set } = useUrlFilters();
+  const stages = can("planning.pjo.view");
+  const daily = can("planning.daily.view") && (get("tab") === "daily" || !stages);
+  // The dashboard's figures open the orders whose job they counted, whatever their stage.
+  const byJob = !!(get("jobStatus") || get("due") || get("completedFrom"));
+  const stage = PJO_STAGES.find((s) => s.id === get("stage"))?.id ?? (byJob ? undefined : "planned");
+  const list = usePjos({ page: 1, pageSize: 1, q: daily ? "" : get("q") });
   const counts = list.data?.meta.stages;
+  const tabs = [
+    ...(stages ? PJO_STAGES.map((s) => ({ id: s.id as string, label: <>{s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts?.[s.id] ?? "…"}</span></> })) : []),
+    ...(can("planning.daily.view") ? [{ id: "daily", label: <>Daily jobs</> }] : []),
+  ];
+  return (
+    <>
+      <PageHeader title="Production Job Order" description={daily ? "Jobs waiting to start, in production, and completed on the chosen day." : "One order, one job. It comes from the sales order as a draft and starts on the shopfloor after the planner releases it."} crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
+      <Tabs tabs={tabs} value={daily ? "daily" : (stage ?? "")} onChange={(id) => set({ ...NO_JOB_FILTER, status: "", date: "", section: "", tab: id === "daily" ? id : "", stage: id === "daily" ? "" : id })} />
+      {daily ? <DailyJobsTab /> : <PjoTable stage={stage} />}
+    </>
+  );
+}
+
+function PjoTable({ stage }: { stage?: PjoStage }) {
+  const { can } = useAuth();
+  const navigate = useNavigate();
+  const { get, set, page } = useUrlFilters();
+  const [q, status, jobStatus, due, completedFrom] = [get("q"), get("status"), get("jobStatus"), get("due"), get("completedFrom")];
+  const list = usePjos({ page, q, status, stage, jobStatus, due, completedFrom });
+  const current = PJO_STAGES.find((s) => s.id === stage);
+  const jobFilter = [
+    jobStatus && jobStatus.split(",").map((s) => statusLabel("wo", s)).join(" or "),
+    due && ({ overdue: "Overdue", today: "Due today", week: "Due this week" }[due] ?? due),
+    completedFrom && `Completed since ${formatDate(`${completedFrom}T00:00:00`)}`,
+  ].filter(Boolean).join(", ");
   const columns: Column<PjoRow>[] = [
     { key: "art", header: "Artwork", cell: (p) => <ArtworkThumb file={p.artworkFile} className="size-12" /> },
     {
@@ -122,20 +138,6 @@ export function PjoListPage() {
     { key: "rev", header: "Revision", hideOnMobile: true, cell: (p) => <span className="text-xs whitespace-nowrap text-muted">Artwork {String(p.artworkRevision).padStart(2, "0")}, BOM {p.componentRevision ? String(p.componentRevision).padStart(2, "0") : "—"}</span> },
   ];
   return (
-    <>
-      <PageHeader title="Production Job Order" description="One order, one job. It comes from the sales order as a draft and starts on the shopfloor after the planner releases it." crumbs={[{ label: "Planning" }, { label: "Production Job Order" }]} />
-      <Tabs
-        tabs={PJO_STAGES.map((s) => ({
-          id: s.id,
-          label: (
-            <>
-              {s.label} <span className="ml-1 rounded-full bg-surface px-1.5 text-xs text-text tabular-nums">{counts?.[s.id] ?? "…"}</span>
-            </>
-          ),
-        }))}
-        value={stage}
-        onChange={(id) => set({ stage: id, status: "" })}
-      />
       <DataTable
         columns={columns}
         rows={list.data?.data}
@@ -151,15 +153,20 @@ export function PjoListPage() {
         toolbar={
           <>
             <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="PJO no., customer ref, Part Code" />
-            {PJO_STAGES.find((s) => s.id === stage)!.statuses.length > 0 && (
+            {!!current?.statuses.length && (
               <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-40" aria-label="Status">
                 <option value="">All statuses</option>
-                {PJO_STAGES.find((s) => s.id === stage)!.statuses.map(([v, l]) => (
+                {current.statuses.map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}
                   </option>
                 ))}
               </Select>
+            )}
+            {jobFilter && (
+              <button type="button" onClick={() => set(NO_JOB_FILTER)} className="inline-flex items-center gap-1 rounded-md edge bg-info-soft px-2.5 py-1 text-xs font-medium" aria-label="Clear the filter">
+                {jobFilter} ×
+              </button>
             )}
             <div className="flex-1" />
             {can("planning.pjo.create") && (
@@ -169,9 +176,8 @@ export function PjoListPage() {
             )}
           </>
         }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status ? "No Production Job Orders match your filters." : PJO_STAGES.find((s) => s.id === stage)!.empty}</p>}
+        empty={<p className="px-4 py-12 text-center text-sm text-muted">{q || status || jobFilter || !current ? "No Production Job Orders match your filters." : current.empty}</p>}
       />
-    </>
   );
 }
 
@@ -284,23 +290,26 @@ function ReleasePjoDialog({ p, onClose }: { p: PjoDetail; onClose: () => void })
   );
 }
 
-/** The one job of an order that is not split, inside the order's page. */
-function PjoJob({ workOrderId }: { workOrderId: string }) {
+/** A job of the order, inside the order's page. `onChanged`: the order shows its status too. */
+function PjoJob({ workOrderId, onChanged }: { workOrderId: string; onChanged: () => void }) {
   const wo = useWorkOrder(workOrderId);
   if (wo.isPending) return <LoadingState />;
   if (wo.error) return <ErrorState error={wo.error} onRetry={() => void wo.refetch()} />;
-  return <JobOrderDetail wo={wo.data} refetch={() => void wo.refetch()} embedded />;
+  return <JobOrderDetail wo={wo.data} refetch={() => (void wo.refetch(), onChanged())} embedded />;
 }
 
 export function PjoDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
   const pjo = usePjo(id);
+  const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<"wo" | "release" | "cancel" | "edit" | null>(null);
   if (pjo.isPending) return <LoadingState />;
   if (pjo.error) return <ErrorState error={pjo.error} onRetry={() => void pjo.refetch()} />;
   const p = pjo.data;
   const open = p.status === "DRAFT" || p.status === "RELEASED";
+  // An older order can have several jobs: the one asked for, else the first that still has work.
+  const job = p.workOrders.find((w) => w.id === params.get("job")) ?? p.workOrders.find((w) => w.status !== "COMPLETED" && w.status !== "CANCELLED") ?? p.workOrders[0];
   return (
     <>
       <PageHeader
@@ -346,7 +355,7 @@ export function PjoDetailPage() {
             {p.soItemRemark && <Info label="Sales order item remark">{p.soItemRemark}</Info>}
             {p.wmsReceiptRef && <Info label="WMS receipt no.">{p.wmsReceiptRef}</Info>}
             <Info label="Order quantity">{formatQty(p.orderQty)} {p.uom}</Info>
-            {p.splitJobs && <Info label="In Job Orders">{formatQty(p.allocatedQty)} {p.uom}</Info>}
+            {p.splitJobs && <Info label="In jobs">{formatQty(p.allocatedQty)} {p.uom}</Info>}
             <Info label="Required date">{formatDate(p.requiredDate)}</Info>
             {!p.splitJobs && open && <PlanDates p={p} />}
             {!p.splitJobs && p.status === "DRAFT" && p.route && <Info label="Processes">{p.route.join(" → ")}</Info>}
@@ -365,7 +374,7 @@ export function PjoDetailPage() {
                 <Badge tone="primary">Artwork Rev {String(p.bom.artworkRevision).padStart(2, "0")}</Badge>
                 <Badge tone="info">{p.bom.componentRevision ? `BOM Rev ${String(p.bom.componentRevision).padStart(2, "0")}` : "No component list"}</Badge>
                 {p.masterCard && <Badge tone="success">Master Card Rev {String(p.masterCard.revisionNo).padStart(2, "0")}</Badge>}
-                {p.masterCard?.newerAvailable && <Badge tone="warning">Newer Master Card released</Badge>}
+                {p.masterCard?.newerAvailable && <Badge tone="warning">Newer card released</Badge>}
               </div>
               {p.product && (
                 <p className="text-xs">
@@ -402,28 +411,29 @@ export function PjoDetailPage() {
         </Card>
       </div>
       {(p.status === "RELEASED" || p.status === "CLOSED") && <PjoCompletionCard pjoId={p.id} />}
-      {!p.splitJobs && p.workOrders[0] && <PjoJob workOrderId={p.workOrders[0].id} />}
       {!p.splitJobs && p.status === "DRAFT" && <p className="rounded-md bg-info-soft px-4 py-3 text-sm">Waiting for the planner. Nothing is on the shopfloor or in the machine schedule until this order is released.</p>}
       {p.splitJobs && <Card
-        title={`Job Orders (${p.workOrders.filter((w) => w.status !== "CANCELLED").length})`}
+        className="mb-4"
+        title={`Jobs of this order (${p.workOrders.filter((w) => w.status !== "CANCELLED").length})`}
         actions={
           open &&
           can("planning.jo.create") && (
             <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog("wo")}>
-              New Job Order
+              New job
             </Button>
           )
         }
       >
         {p.workOrders.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted">No Job Orders yet. Split the order into Job Orders for the shopfloor.</p>
+          <p className="py-6 text-center text-sm text-muted">No jobs yet. This older order is split into jobs for the shopfloor.</p>
         ) : (
           <ul className="divide-y divide-line">
             {p.workOrders.map((w) => (
               <li key={w.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                <Link to={`/planning/job-order/${w.id}`} className="font-medium text-primary hover:underline">
+                <button type="button" aria-pressed={w.id === job?.id} onClick={() => setParams(withParams({ job: w.id }), { replace: true })} className={w.id === job?.id ? "font-semibold" : "font-medium text-primary hover:underline"}>
                   {w.woNo}
-                </Link>
+                </button>
+                {w.id === job?.id && p.workOrders.length > 1 && <Badge tone="primary">Shown below</Badge>}
                 <span className="tabular-nums">
                   {formatQty(w.quantity)} {p.uom}
                 </span>
@@ -435,6 +445,7 @@ export function PjoDetailPage() {
           </ul>
         )}
       </Card>}
+      {job && <PjoJob key={job.id} workOrderId={job.id} onChanged={() => void pjo.refetch()} />}
       {dialog === "edit" && <EditPjoDialog p={p} onClose={() => setDialog(null)} />}
       {dialog === "release" && !p.splitJobs && <ReleasePjoDialog p={p} onClose={() => setDialog(null)} />}
       {dialog === "wo" && <JobOrderDialog pjo={p} onClose={() => setDialog(null)} />}
@@ -468,135 +479,9 @@ export function PjoDetailPage() {
 // Job Order (Work Order)
 // ---------------------------------------------------------------------------
 
-type JoTab = "list" | "daily";
-
-/**
- * Planning › Job Order: all Job Orders and the day's jobs (planned / in
- * progress / completed on a date), tabs by permission.
- */
-export function JobOrderListPage() {
-  const { can } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const allowed = (
-    [
-      ["list", "All Job Orders", can("planning.jo.view")],
-      ["daily", "Daily jobs", can("planning.daily.view")],
-    ] as const
-  ).filter(([, , ok]) => ok);
-  const raw = params.get("tab");
-  const tab: JoTab = allowed.find(([id]) => id === raw)?.[0] ?? allowed[0]?.[0] ?? "list";
-  const description =
-    tab === "daily"
-      ? "Job Orders waiting to start, in production, and completed on the chosen day."
-      : "The jobs the shopfloor runs: released Production Job Orders, and the Job Orders of older orders.";
-  // Old link: the schedule is its own page now.
-  if (raw === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
-  return (
-    <>
-      <PageHeader title="Job Order" description={description} crumbs={[{ label: "Planning" }, { label: "Job Order" }]} />
-      {allowed.length > 1 && <Tabs value={tab} onChange={(t) => setParams(withParams({ tab: t === allowed[0]![0] ? null : t }))} tabs={allowed.map(([id, label]) => ({ id, label }))} />}
-      {tab === "list" && <JobOrderList />}
-      {tab === "daily" && <DailyJobsTab />}
-    </>
-  );
-}
-
-function JobOrderList() {
-  const navigate = useNavigate();
-  const { page, q, status, due, completedFrom, set } = useListParams();
-  const list = useWorkOrders({ page, q, status, due: due || undefined, completedFrom: completedFrom || undefined });
-  const columns: Column<WoRow>[] = [
-    { key: "art", header: "Artwork", cell: (w) => <ArtworkThumb file={w.artworkFile} className="size-12" /> },
-    {
-      key: "no",
-      header: "Job Order",
-      cell: (w) => (
-        <div>
-          <p className="font-medium whitespace-nowrap">
-            {w.woNo} {w.sample && <Badge tone="warning">Sample</Badge>}
-          </p>
-          <p className="text-xs text-muted">{w.pjoNo === w.woNo ? w.customerRef : w.pjoNo}</p>
-        </div>
-      ),
-    },
-    {
-      key: "fc",
-      header: "Part Code / Label",
-      cell: (w) => (
-        <div className="min-w-0">
-          <p className="font-medium">{w.fatherCode}</p>
-          <p className="line-clamp-1 max-w-xs text-xs text-muted">{w.labelDescription}</p>
-        </div>
-      ),
-    },
-    { key: "qty", header: "Quantity", className: "text-right", cell: (w) => <span className="whitespace-nowrap tabular-nums">{formatQty(w.quantity)} {w.uom}</span> },
-    {
-      key: "proc",
-      header: "Current Process",
-      hideOnMobile: true,
-      cell: (w) =>
-        w.currentProcess ? (
-          <div>
-            <p className="whitespace-nowrap">{w.currentProcess.name}</p>
-            <p className="text-xs whitespace-nowrap text-muted">
-              Step {w.currentProcess.seq} of {w.processCount}, {statusLabel("process", w.currentProcess.status).toLowerCase()}
-            </p>
-          </div>
-        ) : (
-          <span className="text-xs text-muted">All {w.processCount} done</span>
-        ),
-    },
-    { key: "plan", header: "Planned", hideOnMobile: true, cell: (w) => formatDate(w.plannedDate) },
-    { key: "req", header: "Required", hideOnMobile: true, cell: (w) => (w.requiredDate ? <span className="whitespace-nowrap">{formatDate(`${w.requiredDate.slice(0, 10)}T00:00:00`)}</span> : <span className="text-muted">—</span>) },
-    { key: "status", header: "Status", cell: (w) => <StatusBadge kind="wo" value={w.status} /> },
-  ];
-  return (
-    <>
-      <DataTable
-        columns={columns}
-        rows={list.data?.data}
-        rowKey={(w) => w.id}
-        loading={list.isPending}
-        error={list.error}
-        onRetry={() => void list.refetch()}
-        page={page}
-        pageCount={list.data?.meta.pageCount}
-        total={list.data?.meta.total}
-        onPage={(p) => set({ page: String(p) })}
-        onRowClick={(w) => navigate(`/planning/job-order/${w.id}`)}
-        toolbar={
-          <>
-            <SearchInput value={q} onChange={(v) => set({ q: v })} placeholder="Job Order, PJO, Part Code, label" />
-            <Select value={status} onChange={(e) => set({ status: e.target.value })} className="sm:w-48" aria-label="Status">
-              <option value="">All statuses</option>
-              <option value="RELEASED,IN_PROGRESS,PARTIALLY_COMPLETED,ON_HOLD">Open (released to production)</option>
-              <option value="IN_PROGRESS,PARTIALLY_COMPLETED">In progress (running or partly done)</option>
-              {["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD", "COMPLETED", "CANCELLED"].map((s) => (
-                <option key={s} value={s}>
-                  {s.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())}
-                </option>
-              ))}
-            </Select>
-            {due && (
-              <button onClick={() => set({ due: "" })} className="inline-flex items-center gap-1 rounded-md edge bg-danger-soft px-2.5 py-1 text-xs font-medium text-danger" aria-label="Clear the due filter">
-                {due === "overdue" ? "Overdue" : due === "today" ? "Due today" : "Due this week"} ×
-              </button>
-            )}
-            {completedFrom && (
-              <button onClick={() => set({ completedFrom: "" })} className="inline-flex items-center gap-1 rounded-md edge bg-success-soft px-2.5 py-1 text-xs font-medium text-success" aria-label="Clear the completed filter">
-                Completed since {formatDate(`${completedFrom}T00:00:00`)} ×
-              </button>
-            )}
-          </>
-        }
-        empty={<p className="px-4 py-12 text-center text-sm text-muted">No Job Orders found.</p>}
-      />
-    </>
-  );
-}
-
 type WoDialog = { kind: "edit" } | { kind: "release" } | { kind: "hold" } | { kind: "unhold" } | { kind: "cancel" } | { kind: "complete" } | { kind: "barcode" } | { kind: "priority" } | { kind: "early" } | { kind: "authorize"; step: WoProcess } | { kind: "change"; step: WoProcess } | { kind: "reject"; step: WoProcess };
 
+/** Links to a job (schedule, dashboard, QC, …): its Production Job Order. */
 export function JobOrderDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
@@ -604,12 +489,16 @@ export function JobOrderDetailPage() {
   const wo = useWorkOrder(id);
   if (wo.isPending) return <LoadingState />;
   if (wo.error) return <ErrorState error={wo.error} onRetry={() => void wo.refetch()} />;
-  // One order, one job: the order's page shows it (the step's tab is kept).
-  if (!wo.data.pjo.splitJobs && can("planning.pjo.view")) return <Navigate to={`/planning/production-job-order/${wo.data.pjo.id}${search}`} replace />;
+  // The order's page shows its jobs (the step's tab is kept). Only somebody who may not see orders stays here.
+  if (can("planning.pjo.view")) {
+    const next = new URLSearchParams(search);
+    if (wo.data.pjo.splitJobs) next.set("job", id);
+    return <Navigate to={`/planning/production-job-order/${wo.data.pjo.id}${next.size ? `?${next.toString()}` : ""}`} replace />;
+  }
   return <JobOrderDetail wo={wo.data} refetch={() => void wo.refetch()} />;
 }
 
-/** `embedded`: the work part only, inside the page of an order that is one job. */
+/** `embedded`: the work part only, inside the page of its order. */
 function JobOrderDetail({ wo, refetch, embedded }: { wo: WoView; refetch: () => void; embedded?: boolean }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -657,7 +546,7 @@ function JobOrderDetail({ wo, refetch, embedded }: { wo: WoView; refetch: () => 
     <>
       {embedded ? (
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h2 className="font-display text-lg font-semibold">Production</h2>
+          <h2 className="font-display text-lg font-semibold">{single ? "Production" : wo.woNo}</h2>
           <StatusBadge kind="wo" value={wo.status} />
           {last && <span className="text-sm text-muted">{formatQty(last.quantities.good)} of {formatQty(wo.quantity)} {wo.uom} finished</span>}
           <div className="flex-1" />
@@ -667,9 +556,16 @@ function JobOrderDetail({ wo, refetch, embedded }: { wo: WoView; refetch: () => 
         <PageHeader
           title={wo.woNo}
           description={`${wo.pjo.labelDescription} (${wo.pjo.fatherCode})`}
-          crumbs={[{ label: "Planning" }, { label: "Job Order", to: "/planning/job-order" }, { label: wo.woNo }]}
+          crumbs={[{ label: "Planning" }, { label: wo.woNo }]}
           actions={actions}
         />
+      )}
+      {embedded && !single && (
+        <p className="mb-4 text-sm text-muted">
+          Planned {formatDate(wo.plannedDate)}, priority {statusLabel("priority", wo.priority).toLowerCase()}
+          {wo.completedAt ? `, completed ${formatDateTime(wo.completedAt)}${wo.completionNote ? `: ${wo.completionNote}` : ""}` : ""}
+          {wo.remarks ? `. ${wo.remarks}` : ""}
+        </p>
       )}
       {wo.status === "ON_HOLD" && <div className="mb-4 rounded-lg edge bg-danger-soft px-4 py-3 text-sm text-danger">On hold: {wo.holdReason}</div>}
       {wo.startBlockers.length > 0 && (

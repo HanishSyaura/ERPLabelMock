@@ -111,9 +111,17 @@ export interface DeliverySuggestion {
   /** "YYYY-MM-DD"; null = can't be worked out, see `note`. */
   date: string | null;
   readyAt: string | null;
-  steps: { process: string; machine: string; start: string; end: string; minutes: number }[];
+  steps: { process: string; machine: string; start: string; end: string; setupMinutes: number; runMinutes: number }[];
+  /** Orders on the first machine before this one, in turn. */
+  ahead: { no: string; end: string }[];
+  /** QC and packing after the last process, part of `readyAt`. */
+  finishHours: number;
   /** When it is put before every order not started yet. */
   urgentDate: string | null;
+  /** Orders that end later when it is put first, the ones that become late first. */
+  pushed: { no: string; from: string; to: string; becomesLate: boolean }[];
+  /** `free` = at the WMS now, not booked. `need` null = can't be worked out, see `note`. */
+  materials: { code: string; description: string; uom: string; need: string | null; free: string; short: string | null; note: string | null }[];
   note: string | null;
 }
 export interface SalesOrder {

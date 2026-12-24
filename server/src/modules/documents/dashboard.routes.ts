@@ -495,7 +495,8 @@ export function dashboardRoutes(deps: Deps) {
     if (can("planning.jo.view"))
       jobs.push(
         db.workOrder
-          .findMany({ where: { woNo: { contains: term } }, take, orderBy: { woNo: "desc" }, include: { pjo: { select: { pjoNo: true } } } })
+          // The one job of an order has the order's number: the order above is the hit.
+          .findMany({ where: { woNo: { contains: term }, ...(can("planning.pjo.view") ? { pjo: { splitJobs: true } } : {}) }, take, orderBy: { woNo: "desc" }, include: { pjo: { select: { pjoNo: true } } } })
           .then((rows) => void hits.push(...rows.map((w) => ({ type: "Job Order", label: w.woNo, detail: `${w.pjo.pjoNo} · ${humanize(w.status).toLowerCase()}`, path: `/planning/job-order/${w.id}` })))),
       );
     if (can("bom.view")) {

@@ -83,6 +83,16 @@ describe("dashboard", () => {
     expect(overdue.data[0]).toMatchObject({ woNo: wo.woNo, customerRef: "PO-88" });
     expect((await admin.get("/planning/work-orders?status=IN_PROGRESS,PARTIALLY_COMPLETED").expect(200)).body.meta.total).toBe(1);
     expect((await admin.get("/planning/work-orders?due=today").expect(200)).body.meta.total).toBe(0);
+    // The figures open the Production Job Orders of those jobs, by the same rule.
+    const orders = async (f: string) => (await admin.get(`/planning/production-job-orders?${f}`).expect(200)).body;
+    expect((await orders("due=overdue")).data).toEqual([expect.objectContaining({ pjoNo: pjo.pjoNo })]);
+    expect((await orders("jobStatus=IN_PROGRESS,PARTIALLY_COMPLETED")).meta.total).toBe(1);
+    expect((await orders("jobStatus=RELEASED")).meta.total).toBe(0);
+    expect((await orders("due=today")).meta.total).toBe(0);
+    expect((await orders("jobStatus=COMPLETED&completedFrom=2026-01-01")).meta.total).toBe(0);
+    // A printed barcode still finds its order.
+    expect((await orders(`q=${wo.woNo}`)).meta.total).toBe(1);
+    await admin.get("/planning/production-job-orders?jobStatus=NOT_A_STATUS").expect(422);
     await admin.get("/planning/work-orders?status=NOT_A_STATUS").expect(422);
     await admin.get("/planning/production-job-orders?status=nope").expect(422);
     await admin.get("/material/requisitions?status=OPEN,BAD").expect(422);

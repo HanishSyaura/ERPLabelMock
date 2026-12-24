@@ -169,7 +169,13 @@ describe("sales order", () => {
     // 20 min setup + 100 labels a minute, on a machine that never stops: 6 000 = 80 min, 720 000 = 5 days and 20 min.
     const now = t.clock.now().getTime();
     const [small] = await ask([{ bomId: bom.id, quantity: 6000 }]);
-    expect(small).toMatchObject({ date: dayKey(new Date(now + 80 * 60_000)), note: null, steps: [{ process: "Printing", machine: "FX-01", minutes: 80 }] });
+    expect(small).toMatchObject({ date: dayKey(new Date(now + 80 * 60_000)), note: null, steps: [{ process: "Printing", machine: "FX-01", setupMinutes: 20, runMinutes: 60 }], ahead: [], pushed: [] });
+    // 0.01 m² a label; nothing at the WMS, then 100 m² that the first line takes.
+    expect(small.materials).toMatchObject([{ code: "PP-80", uom: "M2", need: "60", free: "0", short: "60" }]);
+    const material = await t.db.material.findUniqueOrThrow({ where: { code: "PP-80" } });
+    await t.db.demoStockLot.create({ data: { materialId: material.id, lotRef: "L1", uom: "M2", status: "AVAILABLE", receivedQty: 100, onHandQty: 100, bookedQty: 10, receivedAt: t.clock.now(), receivedById: material.id } });
+    const shared = await ask([{ bomId: bom.id, quantity: 6000 }, { bomId: bom.id, quantity: 6000 }]);
+    expect(shared.map((x: { materials: { free: string; short: string }[] }) => [x.materials[0]!.free, x.materials[0]!.short])).toEqual([["90", "0"], ["30", "30"]]);
     const [first, second] = await ask([{ bomId: bom.id, quantity: 720_000 }, { bomId: bom.id, quantity: 720_000 }]);
     expect(first.date).toBe(dayKey(new Date(now + 7220 * 60_000)));
     expect(second.date).toBe(dayKey(new Date(now + 14_440 * 60_000)));
@@ -196,7 +202,7 @@ describe("sales order", () => {
     const moved = await sales.post(`/sales/orders/${waiting}/send`).expect(422);
     expect(moved.body.code).toBe("DELIVERY_DATE_MOVED");
     // Behind the order just sent, but as soon as that one when it is put first.
-    expect((await ask([line]))[0]).toMatchObject({ date: second.date, urgentDate: first.date });
+    expect((await ask([line]))[0]).toMatchObject({ date: second.date, urgentDate: first.date, ahead: [{ no: n!.pjoNo }], pushed: [{ no: n!.pjoNo, becomesLate: true }] });
     const [u] = await send(urgent);
     expect((await pjoOf(n!.id)).priority).toBe("NORMAL");
     expect((await pjoOf(u!.id)).priority).toBe("URGENT");
