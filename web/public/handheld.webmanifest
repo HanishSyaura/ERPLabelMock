@@ -1,0 +1,15 @@
+{
+  "name": "Zora Pro ERP – Handheld",
+  "short_name": "Zora Handheld",
+  "id": "/hh",
+  "start_url": "/hh",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f4f5",
+  "theme_color": "#c2410c",
+  "icons": [
+    { "src": "/logo/handheld-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/logo/handheld-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/logo/handheld-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

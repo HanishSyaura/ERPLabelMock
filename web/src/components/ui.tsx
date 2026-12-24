@@ -34,7 +34,7 @@ const sizes: Record<Size, string> = {
   xl: "btn-xl h-14 px-6 text-lg gap-3",
 };
 
-const buttonBase = "btn shrink-0 font-medium whitespace-nowrap";
+const buttonBase = "btn shrink-0 font-medium whitespace-nowrap [&>svg]:shrink-0";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;

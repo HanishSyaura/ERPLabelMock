@@ -1,6 +1,7 @@
 import { Camera, Keyboard, ScanLine, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui";
+import { signal } from "./feedback";
 
 /**
  * Scan input for industrial handhelds. Zebra / Honeywell scanners in
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui";
  */
 export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: { label: string; placeholder: string; onScan: (code: string) => void; busy?: boolean; autoFocus?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
+  const id = useId();
   const [value, setValue] = useState("");
   const [typing, setTyping] = useState(false);
   const [camera, setCamera] = useState(false);
@@ -20,9 +22,9 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
     if (!autoFocus || camera) return;
     const t = setInterval(() => {
       const active = document.activeElement;
-      if (ref.current && active !== ref.current && (active === document.body || active === null)) ref.current.focus();
+      if (ref.current && active !== ref.current && (active === document.body || active === null)) ref.current.focus({ preventScroll: true });
     }, 700);
-    ref.current?.focus();
+    ref.current?.focus({ preventScroll: true });
     return () => clearInterval(t);
   }, [autoFocus, camera]);
 
@@ -36,11 +38,12 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
 
   return (
     <div>
-      <form onSubmit={submit} className="rounded-md edge lift bg-surface p-4">
-        <label className="mb-2 flex items-center gap-2 text-base font-semibold">
-          <ScanLine className="size-6 text-primary" /> {label}
+      <form onSubmit={submit} className="card card-border border-edge bg-base-100 p-4 shadow-xs">
+        <label htmlFor={id} className="mb-2 flex items-center gap-2 text-base font-semibold">
+          <ScanLine className="size-6 text-action" /> {label}
         </label>
         <input
+          id={id}
           ref={ref}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -51,7 +54,7 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
           spellCheck={false}
           placeholder={placeholder}
           disabled={busy}
-          className="h-14 w-full rounded-md edge bg-surface px-4 text-xl font-semibold tracking-wide focus:border-focus focus:ring-2 focus:ring-focus/30 focus:outline-none"
+          className="input h-14 w-full text-xl font-semibold tracking-wide"
         />
         <div className="mt-3 grid grid-cols-3 gap-2">
           <Button
@@ -67,7 +70,7 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
           <Button size="lg" onClick={() => setCamera(true)} icon={<Camera className="size-5" />}>
             Camera
           </Button>
-          <Button size="lg" variant="primary" disabled={!value.trim() || busy} loading={busy} onClick={() => submit()}>
+          <Button size="lg" variant="primary" type="submit" disabled={!value.trim() || busy} loading={busy}>
             OK
           </Button>
         </div>
@@ -77,6 +80,7 @@ export function ScanBox({ label, placeholder, onScan, busy, autoFocus = true }: 
           onClose={() => setCamera(false)}
           onCode={(c) => {
             setCamera(false);
+            signal(true);
             onScan(c);
           }}
         />
@@ -92,6 +96,9 @@ interface DetectorLike {
 function CameraScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
+  // The camera starts once, whatever the screen behind it does.
+  const found = useRef(onCode);
+  found.current = onCode;
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -110,6 +117,7 @@ function CameraScanner({ onCode, onClose }: { onCode: (code: string) => void; on
       .getUserMedia({ video: { facingMode: "environment" } })
       .then(async (s) => {
         stream = s;
+        if (stop) return s.getTracks().forEach((t) => t.stop());
         if (!video.current) return;
         video.current.srcObject = s;
         await video.current.play();
@@ -117,7 +125,7 @@ function CameraScanner({ onCode, onClose }: { onCode: (code: string) => void; on
           if (stop || !video.current) return;
           try {
             const codes = await detector.detect(video.current);
-            if (codes[0]?.rawValue) return onCode(codes[0].rawValue.trim());
+            if (codes[0]?.rawValue) return found.current(codes[0].rawValue.trim());
           } catch {
             /* keep trying */
           }
@@ -130,18 +138,18 @@ function CameraScanner({ onCode, onClose }: { onCode: (code: string) => void; on
       stop = true;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onCode]);
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black">
-      <div className="flex items-center justify-between p-3 text-white">
+    <div className="fixed inset-0 z-50 flex flex-col bg-neutral">
+      <div className="flex items-center justify-between p-3 text-neutral-content">
         <span className="text-lg font-semibold">Point the camera at the barcode</span>
-        <button onClick={onClose} className="rounded-full p-2 hover:bg-white/10" aria-label="Close camera">
+        <button onClick={onClose} className="btn btn-ghost btn-circle size-12" aria-label="Close camera">
           <X className="size-7" />
         </button>
       </div>
       {error ? (
-        <div className="m-4 rounded-xl bg-surface p-4 text-base">{error}</div>
+        <div className="m-4 rounded-box bg-base-100 p-4 text-base text-base-content">{error}</div>
       ) : (
         <video ref={video} className="min-h-0 flex-1 object-cover" playsInline muted />
       )}

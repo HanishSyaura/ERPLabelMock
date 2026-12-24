@@ -63,7 +63,7 @@ const MaterialMovementPage = lazyNamed(material, "MaterialMovementPage");
 const CompletionDetailPage = lazyNamed(completion, "CompletionDetailPage");
 const MachineOutputControlPage = lazyNamed(monitor, "MachineOutputControlPage");
 const RoutineMasterPage = lazyNamed(routines, "RoutineMasterPage");
-const HandheldShell = lazyNamed(handheld, "HandheldShell");
+const HandheldShell = lazyNamed(() => import("@/modules/handheld/shell"), "HandheldShell");
 const HandheldHome = lazyNamed(() => import("@/modules/handheld/handheld-home"), "HandheldHome");
 const HandheldModule = lazyNamed(() => import("@/modules/handheld/handheld-home"), "HandheldModule");
 const HandheldIqc = lazyNamed(() => import("@/modules/handheld/handheld-quality"), "HandheldIqc");

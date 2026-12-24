@@ -227,7 +227,7 @@ Run typecheck, test and build before declaring work done.
   rounded page panel, pill tabs / search, dotted status badges, grid-lined tables. Each area has one
   colour: `AppShell` sets `html[data-module]`, `index.css` gives `--brand*` for the sidebar, main
   buttons, active choices (`bg-action`) and focus only. A status never uses it: `primary`, `success`,
-  `warning`, `info`, `error` mean the same on every page. Handheld has no area (blue); sign-in is in the MES colour (`AuthLayout`).
+  `warning`, `info`, `error` mean the same on every page. The handheld is in the MES colour too (2026-12-24); sign-in is in the MES colour (`AuthLayout`).
   Printed labels keep DM Sans. Name and logo on screen: Zora Pro ERP (user request 2026-12-23), only through `components/logo.tsx`; the logo in the header opens the Modules page, and so does signing in (unless a page was asked for); printed
   documents use the company letterhead.
 - **Modules page (2026-12-23, user request):** `/modules` (grid button in the header) offers the areas in `AREAS`
@@ -473,6 +473,14 @@ Run typecheck, test and build before declaring work done.
   `completePjo()` (blockers, override + reason for warnings, closes MRS).
 - **Same rules for desktop and handheld:** one backend service per action;
   handheld screens are separate mobile-first UI over the same API.
+- **Handheld look and logic (2026-12-24, user request: match the web):** `web/src/modules/handheld`. Every screen is built from `ui.tsx`
+  (`Panel`, `RowButton`, `Tile`, `FormScreen`, `Actions` = the bar at the bottom …), never its own boxes; `shell.tsx` = header, sign-in, menu.
+  Start screen: one scan field for every barcode (`GET /shopfloor/handheld/scan/:code`, whole codes only), own work and what waits
+  (`/handheld/home`). Steps of a screen are in the address (`useSteps()`), so the phone's Back goes back one step; a form with entries asks first
+  (`dirty`). Every write goes through `useTransaction()` (`clientTxnId`, server `idempotent()` / `idempotentIf()`): the same id with other figures is refused
+  (`SAVED_EARLIER`), never answered with the old result. A session that runs out keeps the form behind the sign-in. Show an error screen only when there is no data (`!q.data`):
+  a lost refresh must not close a form. Requests give up after 20 s here only. The forms in `forms.tsx` also run in the web user journeys (`InHandheld` = false: no fixed bars, no sound).
+  New notification = say its handheld screen in `links.ts`. Not built (needs the user's decision): badge / PIN sign-in, saving on the device while offline.
 - **Frontend:** call the API only through `api` (`web/src/lib/api.ts`, adds
   CSRF + device id). Auth state only in `useAuth()` (memory, not persisted).
   Permission checks in the UI are hints (`can(key)`); the server decides.
