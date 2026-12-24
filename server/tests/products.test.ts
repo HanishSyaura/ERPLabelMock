@@ -286,7 +286,7 @@ describe("Master Card sections and QPA", () => {
     const id = part.product.id;
     const d = (await w.planner.post(`/products/${id}/cards`).expect(201)).body.data;
     const get = async () => (await w.planner.get(`/products/${id}`).expect(200)).body.data;
-    expect((await get()).draft.spec).toEqual({ customerCode: "A012", sampleCount: 300 });
+    expect((await get()).draft.spec).toEqual({ customerCode: "A012", sampleCount: 0 });
 
     // No end user: optional since 2026-12-23, the card is still released.
     const base = { labelWidthMm: 80, labelHeightMm: 120, customerCode: "C1", winding: "3", sampleCount: 300 };

@@ -151,7 +151,7 @@ const FORMAT_KEYS = [
 ] as const satisfies readonly (keyof CardSpec)[];
 /** Not on the card: owned by Part Master (pcs per roll, rolls per pack), kept with the revision for QPA, conversion and labels. */
 const PACKING_KEYS = ["labelsPerRoll", "rollsPerCarton"] as const satisfies readonly (keyof CardSpec)[];
-const DEFAULT_SAMPLE_COUNT = 300;
+const DEFAULT_SAMPLE_COUNT = 0;
 
 const pick = <T extends object>(o: T, keys: readonly (keyof T)[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined && o[k] !== null).map((k) => [k, o[k]])) as Partial<T>;
 

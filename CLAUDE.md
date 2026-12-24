@@ -111,7 +111,7 @@ Run typecheck, test and build before declaring work done.
   Measurement), later changes never touch a card. New Master Card never asks again for what the Part Code has: `findMaterials()` also
   makes its Part Master materials the first Component Code rows; a specification in words is named there, to be chosen. Form: `artwork-details.tsx`, shared with New Master Card.
   The window that makes one is called **New Part Code** (user request 2026-12-23) and says to key it in before the quotation;
-  the quotation form (Sales, demo) opens the same window from an item without a Part Code and takes the new code (user request 2026-12-24); nothing checks the order. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
+  the quotation form (Sales, demo) opens the same window from an item without a Part Code and takes the new code (user request 2026-12-24; Sales / Customer Service has `bom.create` for it); nothing checks the order. Transfer to Master Card opens the draft form. A released Master Card has New sales order (`sales.order.manage`), which opens the form with its customer and Part Code. A new card starts with Sample Count 0. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –

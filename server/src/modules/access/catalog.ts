@@ -284,6 +284,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     description: "Customer requests: sample requests (accept, send, customer answer), customer approvals and order follow-up.",
     permissions: [
       "bom.view",
+      "bom.create",
       "planning.pjo.view",
       "planning.jo.view",
       "planning.schedule.view",
