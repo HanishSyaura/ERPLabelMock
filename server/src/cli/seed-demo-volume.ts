@@ -362,7 +362,7 @@ export async function loadVolume(d: VolumeDeps) {
     const labels = (id: () => string | undefined) => async () => {
       const perCarton = Number(p.spec.labelsPerRoll) * Number(p.spec.rollsPerCarton);
       const totalQty = oqc === "pass, part labelled" ? Math.min(j.good, Math.max(1, Math.floor(j.good / perCarton / 2)) * perCarton) : j.good;
-      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty, qtyPerCarton: perCarton });
+      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty, qtyPerCarton: perCarton, destination: "STOCK" });
       await post("/qc/labels/print", { ids: r.ids });
     };
     if (oqc.startsWith("pass") && t + 3 * HOUR < now) {

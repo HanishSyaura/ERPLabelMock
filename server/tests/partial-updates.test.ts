@@ -182,7 +182,7 @@ describe("an update keeps what it wasn't sent: orders and materials", () => {
     const bomId = await label();
     const step = await process();
     const body = { orderQty: 1000, uom: "PCS", requiredDate: "2026-12-01", priority: "HIGH", customerRef: "Acme", productRef: "Juice", salesOrderRef: "SO-1", customerPoRef: "PO-1", remarks: "Rush" };
-    const pjo = await create("/planning/production-job-orders", { bomId, ...body });
+    const pjo = await create("/planning/production-job-orders", { splitJobs: true, bomId, ...body });
     await keepsTheRest(() => t.db.productionJobOrder.findUniqueOrThrow({ where: { id: pjo.id } }), Object.keys(body), `/planning/production-job-orders/${pjo.id}`, { customerPoRef: "PO-2" });
     const wo = await create("/planning/work-orders", { pjoId: pjo.id, quantity: 500, plannedDate: "2026-11-20", priority: "URGENT", remarks: "First half", processIds: [step.id] });
     const read = () => t.db.workOrder.findUniqueOrThrow({ where: { id: wo.id }, include: { processes: true } });

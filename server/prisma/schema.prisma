@@ -1032,6 +1032,7 @@ model ProductionJobOrder {
   workOrders     WorkOrder[]
   sampleRound    SampleRound?
   salesOrderLine SalesOrderLine?
+  deliveryOrders DeliveryOrder[]
 
   @@index([status, requiredDate])
   @@index([bomId])
@@ -1999,26 +2000,40 @@ enum LabelStatus {
 }
 
 /// One carton label from a released OQC. Printed values are frozen in data.
+enum LabelDestination {
+  /// Kept in stock: the carton goes to the WMS.
+  STOCK
+  /// Delivered directly: the carton goes on a draft delivery order in Sales.
+  DELIVERY
+}
+
 model ShippingLabel {
-  id            String        @id @default(uuid()) @db.Char(36)
-  labelNo       String        @unique @map("label_no") @db.VarChar(30)
-  inspectionId  String        @map("inspection_id") @db.Char(36)
-  templateId    String        @map("template_id") @db.Char(36)
-  cartonNo      Int           @map("carton_no")
-  cartonCount   Int           @map("carton_count")
-  qty           Decimal       @db.Decimal(18, 4)
-  uom           String        @db.VarChar(10)
-  data          Json
-  status        LabelStatus   @default(ACTIVE)
-  printCount    Int           @default(0) @map("print_count")
-  lastPrintedAt DateTime?     @map("last_printed_at") @db.DateTime(3)
-  voidReason    String?       @map("void_reason") @db.VarChar(255)
-  createdAt     DateTime      @default(now()) @map("created_at") @db.DateTime(3)
-  createdById   String        @map("created_by") @db.Char(36)
-  inspection    QcInspection  @relation(fields: [inspectionId], references: [id], onDelete: Restrict)
-  template      LabelTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  id              String            @id @default(uuid()) @db.Char(36)
+  labelNo         String            @unique @map("label_no") @db.VarChar(30)
+  inspectionId    String            @map("inspection_id") @db.Char(36)
+  templateId      String            @map("template_id") @db.Char(36)
+  cartonNo        Int               @map("carton_no")
+  cartonCount     Int               @map("carton_count")
+  qty             Decimal           @db.Decimal(18, 4)
+  uom             String            @db.VarChar(10)
+  data            Json
+  status          LabelStatus       @default(ACTIVE)
+  printCount      Int               @default(0) @map("print_count")
+  lastPrintedAt   DateTime?         @map("last_printed_at") @db.DateTime(3)
+  voidReason      String?           @map("void_reason") @db.VarChar(255)
+  /// Where the carton goes; null = made before the choice existed (2026-12-24).
+  destination     LabelDestination?
+  /// Delivery order the carton is on (destination DELIVERY only).
+  deliveryOrderId String?           @map("delivery_order_id") @db.Char(36)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  createdById     String            @map("created_by") @db.Char(36)
+  inspection      QcInspection      @relation(fields: [inspectionId], references: [id], onDelete: Restrict)
+  template        LabelTemplate     @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  deliveryOrder   DeliveryOrder?    @relation(fields: [deliveryOrderId], references: [id], onDelete: Restrict)
 
   @@index([inspectionId])
+  @@index([deliveryOrderId])
+  @@index([destination, status])
   @@map("shipping_labels")
 }
 
@@ -3186,11 +3201,52 @@ model SalesOrder {
   updatedById  String           @map("updated_by") @db.Char(36)
   customer     Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
 
-  lines SalesOrderLine[]
+  lines          SalesOrderLine[]
+  deliveryOrders DeliveryOrder[]
 
   @@index([customerId])
   @@index([status])
   @@map("sales_orders")
+}
+
+enum DeliveryOrderStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+/// Demo delivery order (user request 2026-12-24): made as a draft by shipping labels for direct
+/// delivery. One draft per sales order, or per Production Job Order without a sales order.
+model DeliveryOrder {
+  id           String              @id @default(uuid()) @db.Char(36)
+  doNo         String              @unique @map("do_no") @db.VarChar(30)
+  status       DeliveryOrderStatus @default(DRAFT)
+  salesOrderId String?             @map("sales_order_id") @db.Char(36)
+  /// Only when there is no sales order.
+  pjoId        String?             @map("pjo_id") @db.Char(36)
+  customerName String?             @map("customer_name") @db.VarChar(200)
+  customerPoNo String?             @map("customer_po_no") @db.VarChar(60)
+  deliveryDate DateTime?           @map("delivery_date") @db.Date
+  address      String?             @db.VarChar(500)
+  attn         String?             @db.VarChar(120)
+  tel          String?             @db.VarChar(40)
+  remarks      String?             @db.VarChar(500)
+  issuedAt     DateTime?           @map("issued_at") @db.DateTime(3)
+  issuedById   String?             @map("issued_by") @db.Char(36)
+  cancelReason String?             @map("cancel_reason") @db.VarChar(500)
+  createdAt    DateTime            @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.DateTime(3)
+  createdById  String              @map("created_by") @db.Char(36)
+  updatedById  String              @map("updated_by") @db.Char(36)
+  salesOrder   SalesOrder?         @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  pjo          ProductionJobOrder? @relation(fields: [pjoId], references: [id], onDelete: Restrict)
+
+  cartons ShippingLabel[]
+
+  @@index([salesOrderId])
+  @@index([pjoId])
+  @@index([status])
+  @@map("delivery_orders")
 }
 
 /// One label, one delivery date = one Production Job Order.

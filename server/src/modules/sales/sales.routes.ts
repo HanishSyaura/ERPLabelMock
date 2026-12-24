@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import type { Deps } from "../../deps";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { isQtyInput } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -11,6 +11,8 @@ import { refreshEstimates } from "../planning/estimate.service";
 import { statusIn } from "../planning/orders.routes";
 import type { Actor } from "../planning/orders.service";
 import * as quotes from "./quotation.service";
+import { SHOPFLOOR_TX } from "../shopfloor/session.service";
+import * as deliveries from "./delivery-order.service";
 import * as orders from "./sales-order.service";
 
 /**
@@ -157,6 +159,33 @@ export function salesRoutes(deps: Deps) {
     await db.$transaction((tx) => orders.cancelSalesOrder(tx, actor(req), id, input.reason, deps.now()));
     await estimate();
     res.json(ok({ status: "CANCELLED" }));
+  });
+
+  // ----- Delivery order -----------------------------------------------------
+  r.get("/delivery-orders", requirePermission("sales.delivery.view"), async (req, res) => {
+    const f = query(req, listSchema);
+    const status = statusIn(f.status, ["DRAFT", "ISSUED", "CANCELLED"] as const);
+    const { total, rows } = await deliveries.listDeliveries(db, { ...f, status: status ? { in: status } : undefined });
+    res.json(ok(rows, pageMeta(f.page, f.pageSize, total)));
+  });
+  r.get("/delivery-orders/:id", requirePermission("sales.delivery.view"), async (req, res) => {
+    res.json(ok(await deliveries.deliveryView(db, params(req, idParam).id)));
+  });
+  r.put("/delivery-orders/:id", requirePermission("sales.delivery.manage"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = changes(req, z.object({ deliveryDate: z.preprocess((v) => v || null, z.coerce.date({ message: "Enter the delivery date" }).nullable()), address: text(500), attn: text(120), tel: text(40), remarks: text(500) }).partial());
+    await db.$transaction((tx) => deliveries.updateDelivery(tx, actor(req), id, input), SHOPFLOOR_TX);
+    res.json(ok({ id }));
+  });
+  r.post("/delivery-orders/:id/issue", requirePermission("sales.delivery.manage"), async (req, res) => {
+    const { id } = params(req, idParam);
+    await db.$transaction((tx) => deliveries.issueDelivery(tx, actor(req), id, deps.now()), SHOPFLOOR_TX);
+    res.json(ok({ status: "ISSUED" }));
+  });
+  r.post("/delivery-orders/:id/cancel", requirePermission("sales.delivery.manage"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const input = body(req, reason);
+    res.json(ok({ status: "CANCELLED", ...(await db.$transaction((tx) => deliveries.cancelDelivery(tx, actor(req), id, input.reason, deps.now()), SHOPFLOOR_TX)) }));
   });
   return r;
 }

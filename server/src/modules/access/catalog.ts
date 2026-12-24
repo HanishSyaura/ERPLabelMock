@@ -137,6 +137,8 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   p("sales", "Quotation (demo)", "sales.quotation.manage", "Make, issue and revise quotations, and transfer them to the Master Card"),
   p("sales", "Sales Order (demo)", "sales.order.view", "View sales orders and their prices"),
   p("sales", "Sales Order (demo)", "sales.order.manage", "Make sales orders and send them to production (makes the draft Production Job Orders)"),
+  p("sales", "Delivery Order (demo)", "sales.delivery.view", "View delivery orders"),
+  p("sales", "Delivery Order (demo)", "sales.delivery.manage", "Complete, issue and cancel the draft delivery orders made by direct delivery labels"),
 
   // G. Demo WMS (stands in for the real WMS and Purchase modules)
   p("wms", "Material request (demo)", "wms.view", "View material requests, stock and purchase requests of the demo WMS"),
@@ -302,6 +304,6 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     code: "MANAGEMENT",
     name: "Management",
     description: "Read-only access to every module, dashboards and reports.",
-    permissions: [...views, "sales.quotation.view", "sales.order.view", "reports.export"],
+    permissions: [...views, "sales.quotation.view", "sales.order.view", "sales.delivery.view", "reports.export"],
   },
 ].map((r) => ({ ...r, permissions: [...new Set(r.permissions)] }));

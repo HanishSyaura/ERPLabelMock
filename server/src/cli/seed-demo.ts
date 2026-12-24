@@ -494,7 +494,7 @@ try {
     await post(`/planning/work-orders/${j1.id}/complete`, { note: "29,700 good, within over / under allowance." });
     const o1 = await post<{ id: string }>("/qc/oqc", { workOrderId: j1.id, qty: 29700, sampleSize: 200 });
     await post(`/qc/inspections/${o1.id}/check-out`, { ...oqcPass(6), defects: [{ defectCodeId: defect["DC-02"], qty: 3, remark: "Matrix tags on 3 rolls, removed" }] });
-    const lbl = await post<{ ids: string[] }>("/qc/labels", { inspectionId: o1.id, templateId: ctnLabel, totalQty: 24000, qtyPerCarton: 4000 });
+    const lbl = await post<{ ids: string[] }>("/qc/labels", { inspectionId: o1.id, templateId: ctnLabel, totalQty: 24000, qtyPerCarton: 4000, destination: "DELIVERY" });
     await post("/qc/labels/print", { ids: lbl.ids });
     const j2 = await jo(p1.id, 30000, 1);
     await mrsFor(j2.id, 30).then((m) => post(`/material/lines/${m.lines[0]!.id}/issue`, { qty: Number(m.lines[0]!.requested), lotRef: "AD-24-1192", clientTxnId: txn() }));
@@ -512,7 +512,7 @@ try {
     await post(`/planning/work-orders/${j3.id}/complete`, { note: "49,650 good." });
     const o3 = await post<{ id: string }>("/qc/oqc", { workOrderId: j3.id, qty: 49650, sampleSize: 315 });
     await post(`/qc/inspections/${o3.id}/check-out`, oqcPass(6));
-    await post("/qc/labels", { inspectionId: o3.id, templateId: ctnLabel, totalQty: 49650, qtyPerCarton: 5000 }).then((r) => post("/qc/labels/print", { ids: (r as { ids: string[] }).ids }));
+    await post("/qc/labels", { inspectionId: o3.id, templateId: ctnLabel, totalQty: 49650, qtyPerCarton: 5000, destination: "STOCK" }).then((r) => post("/qc/labels/print", { ids: (r as { ids: string[] }).ids }));
     await post(`/planning/completion/${p2.id}/complete`, { override: true, note: "Customer accepted 49,650 (within 1 % under-run)." });
 
     // 3) Paracetamol: 40,000 released, Job Order planned for tomorrow, MRS partly issued.

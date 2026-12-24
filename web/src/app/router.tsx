@@ -43,6 +43,9 @@ const QuotationFormPage = lazyNamed(() => import("@/modules/sales/quotation-form
 const SalesOrderListPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderListPage");
 const SalesOrderDetailPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderDetailPage");
 const SalesOrderFormPage = lazyNamed(() => import("@/modules/sales/order-form"), "SalesOrderFormPage");
+const DeliveryListPage = lazyNamed(() => import("@/modules/sales/delivery-pages"), "DeliveryListPage");
+const DeliveryDetailPage = lazyNamed(() => import("@/modules/sales/delivery-pages"), "DeliveryDetailPage");
+const FinishedGoodsPage = lazyNamed(() => import("@/modules/wms/finished-page"), "FinishedGoodsPage");
 const MaterialRequestListPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestListPage");
 const MaterialRequestDetailPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestDetailPage");
 const StockPage = lazyNamed(() => import("@/modules/wms/stock-page"), "StockPage");
@@ -186,8 +189,10 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   traceability: TraceabilityPage,
   quotation: QuotationListPage,
   "sales-order": SalesOrderListPage,
+  "delivery-order": DeliveryListPage,
   "material-request": MaterialRequestListPage,
   "wms-stock": StockPage,
+  "finished-goods": FinishedGoodsPage,
   "purchase-request": PurchaseRequestListPage,
   users: UsersPage,
   roles: RolesPage,
@@ -229,6 +234,7 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/sales/order/new", "sales.order.manage", SalesOrderFormPage],
   ["/sales/order/:id/edit", "sales.order.manage", SalesOrderFormPage],
   ["/sales/order/:id", "sales.order.view", SalesOrderDetailPage],
+  ["/sales/delivery-order/:id", "sales.delivery.view", DeliveryDetailPage],
   ["/wms/material-request/:id", "wms.view", MaterialRequestDetailPage],
   ["/wms/purchase-request/:id", "wms.view", PurchaseRequestDetailPage],
   ["/system/roles/:id", "system.roles.view", RoleDetailPage],

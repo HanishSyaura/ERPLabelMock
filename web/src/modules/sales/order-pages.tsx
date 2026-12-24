@@ -151,6 +151,20 @@ export function SalesOrderDetailPage() {
         </dl>
       </Card>
       <div className="space-y-4">{x.lines.map((l) => <LineCard key={l.id} line={l} />)}</div>
+      {x.deliveryOrders.length > 0 && (
+        <Card title="Delivery orders" className="mt-4">
+          <ul className="divide-y divide-line text-sm">
+            {x.deliveryOrders.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+                {can("sales.delivery.view") ? <Link to={`/sales/delivery-order/${d.id}`} className="font-medium text-primary hover:underline">{d.doNo}</Link> : <span className="font-medium">{d.doNo}</span>}
+                <span>{d.cartons} carton{d.cartons === 1 ? "" : "s"}</span>
+                <span className="text-muted">Delivery {formatDate(d.deliveryDate)}</span>
+                <span className="ml-auto"><StatusBadge kind="deliveryOrder" value={d.status} /></span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <TransferLogCard log={x.log} />
       {dialog === "send" && (
         <FormDialog

@@ -1,5 +1,6 @@
 import type { BarcodeKind, LabelOptions, LabelType } from "@/modules/labels/config";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DeliveryStatus } from "@/modules/sales/api";
 import { api, qs } from "@/lib/api";
 
 /** Phase 5 QC: Defect Master, inspection / label templates, IQC, OQC, shipping labels. */
@@ -143,6 +144,16 @@ export interface ShippingLabelRow {
   data?: LabelData;
   inspection?: { id: string; inspNo: string };
   template?: { code: string; name: string };
+  /** null = made before the choice existed. */
+  destination?: LabelDestination | null;
+  deliveryOrder?: { id: string; doNo: string; status: DeliveryStatus } | null;
+}
+export type LabelDestination = "STOCK" | "DELIVERY";
+/** Answer of making labels; the delivery order they are on, null = kept in stock. */
+export interface MadeLabels {
+  ids: string[];
+  cartons: number;
+  deliveryOrder: { id: string; doNo: string } | null;
 }
 /** Values and layout frozen when the label was made (older labels have no options or company). */
 export interface LabelData extends Record<string, unknown> {
@@ -182,6 +193,7 @@ export interface ReadyLot {
   status: QcStatus;
   woNo: string | null;
   pjoNo: string | null;
+  salesOrderRef: string | null;
   fatherCode: string | null;
   uom: string;
   releasedQty: string;
@@ -221,5 +233,5 @@ export const useLabels = (p: { page: number; q?: string; status?: string; printe
 /** Mutation that refreshes every QC query afterwards. */
 export function useQcMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSuccess: () => Promise.all(["qc", "wms", "planning"].map((k) => qc.invalidateQueries({ queryKey: [k] }))) });
+  return useMutation({ mutationFn: fn, onSuccess: () => Promise.all(["qc", "wms", "sales", "planning", "dashboard"].map((k) => qc.invalidateQueries({ queryKey: [k] }))) });
 }

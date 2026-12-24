@@ -489,7 +489,7 @@ const ALL_FLOWS: SystemFlow[] = [
       { id: "check-in", title: "Check In", permission: "qc.oqc.inspect", keyIn: ["Job Order", "Quantity (≤ good output of the last step)", "Template, sample size, remarks"], result: "The lot is on QC hold." },
       { id: "results", title: "Results", permission: "qc.oqc.inspect", keyIn: ["Each check: pass / fail or measurement", "Reject quantity, defects, remarks, photos"], result: "PASS or FAIL by the rules. A FAIL puts the Job Order's finished rolls on QC hold." },
       { id: "disposition", title: "Disposition", permission: "qc.oqc.disposition", keyIn: ["Failed lot: use as is, reject or rework", "Use as is: the approved deviation it relies on (optional)", "Reason"], result: "Skipped when the lot passed; rework gets one reinspection. Pass or use as is releases the rolls." },
-      { id: "labels", title: "Generate labels", permission: "qc.label.generate", keyIn: ["Label template", "Total quantity, quantity per carton"], result: "Carton labels with frozen values." },
+      { id: "labels", title: "Generate labels", permission: "qc.label.generate", keyIn: ["Label template", "Total quantity, quantity per carton", "Keep in stock or direct delivery"], result: "Carton labels with frozen values; the cartons go to the WMS stock or on a draft delivery order in Sales." },
       { id: "print", title: "Print", permission: "qc.label.generate", keyIn: ["Print"], result: "Labels printed; reprints need a reason." },
     ],
   },
@@ -504,7 +504,7 @@ const ALL_FLOWS: SystemFlow[] = [
     keywords: ["label", "carton", "shipping", "print", "cetak", "reprint"],
     steps: [
       { id: "lot", title: "OQC lot", permission: "qc.label.generate", keyIn: ["Lot ready for labels"], result: "Quantity still to label." },
-      { id: "generate", title: "Generate", permission: "qc.label.generate", keyIn: ["Label template", "Total quantity, quantity per carton"], result: "Labels with frozen values." },
+      { id: "generate", title: "Generate", permission: "qc.label.generate", keyIn: ["Label template", "Total quantity, quantity per carton", "Keep in stock or direct delivery"], result: "Labels with frozen values; the cartons go to the WMS stock or on a draft delivery order in Sales." },
       { id: "print", title: "Print", permission: "qc.label.generate", keyIn: ["Print"], result: "Printed; reprint and void are audited." },
     ],
   },

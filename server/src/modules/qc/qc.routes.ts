@@ -12,8 +12,9 @@ import { hasPermission, requireUser } from "../../middleware/context";
 import { recordAudit } from "../audit/audit.service";
 import { text } from "../masterdata/fields";
 import type { Actor } from "../planning/orders.service";
-import { idempotentIf, optionalTxnId } from "../shopfloor/session.service";
+import { idempotentIf, optionalTxnId, SHOPFLOOR_TX } from "../shopfloor/session.service";
 import * as svc from "./inspection.service";
+import { sendCartons, takeBack } from "../sales/delivery-order.service";
 import { LABEL_FIELDS, type ShippingField } from "./label-fields";
 import { checkUoms } from "../masterdata/references.routes";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
@@ -210,7 +211,7 @@ export function qcRoutes(deps: Deps) {
     const found = await db.qcInspection.findUnique({ where: { id }, select: { type: true } });
     if (!found) throw errors.notFound("Inspection");
     if (!hasPermission(requireUser(req), `qc.${found.type.toLowerCase()}.inspect`)) throw errors.forbidden();
-    const out = await idempotentIf(db, actor(req), input.clientTxnId, "QC_CHECK_OUT", (tx) => svc.checkOut(tx, actor(req), id, input, deps.now());
+    const out = await idempotentIf(db, actor(req), input.clientTxnId, "QC_CHECK_OUT", (tx) => svc.checkOut(tx, actor(req), id, input, deps.now()));
     if (found.type === "IQC") await autoSchedule(deps, req);
     res.json(ok(out));
   });
@@ -246,11 +247,11 @@ export function qcRoutes(deps: Deps) {
     };
     const [total, rows] = await Promise.all([
       db.shippingLabel.count({ where }),
-      db.shippingLabel.findMany({ where, orderBy: [{ inspection: { inspNo: "desc" } }, { cartonNo: "asc" }, { createdAt: "asc" }] /* newest lot first, its cartons 1/n, 2/n … in order */, skip: (f.page - 1) * f.pageSize, take: f.pageSize, include: { inspection: { select: { id: true, inspNo: true } }, template: { select: { code: true, name: true } } } }),
+      db.shippingLabel.findMany({ where, orderBy: [{ inspection: { inspNo: "desc" } }, { cartonNo: "asc" }, { createdAt: "asc" }] /* newest lot first, its cartons 1/n, 2/n … in order */, skip: (f.page - 1) * f.pageSize, take: f.pageSize, include: { inspection: { select: { id: true, inspNo: true } }, template: { select: { code: true, name: true } }, deliveryOrder: { select: { id: true, doNo: true, status: true } } } }),
     ]);
     res.json(
       ok(
-        rows.map((l) => ({ id: l.id, labelNo: l.labelNo, cartonNo: l.cartonNo, cartonCount: l.cartonCount, qty: q(l.qty), uom: l.uom, status: l.status, printCount: l.printCount, lastPrintedAt: l.lastPrintedAt, voidReason: l.voidReason, data: l.data, inspection: l.inspection, template: l.template, createdAt: l.createdAt })),
+        rows.map((l) => ({ id: l.id, labelNo: l.labelNo, cartonNo: l.cartonNo, cartonCount: l.cartonCount, qty: q(l.qty), uom: l.uom, status: l.status, printCount: l.printCount, lastPrintedAt: l.lastPrintedAt, voidReason: l.voidReason, data: l.data, inspection: l.inspection, template: l.template, destination: l.destination, deliveryOrder: l.deliveryOrder, createdAt: l.createdAt })),
         pageMeta(f.page, f.pageSize, total),
       ),
     );
@@ -289,13 +290,13 @@ export function qcRoutes(deps: Deps) {
     const lots = await db.qcInspection.findMany({
       where: { id: { in: [...left.keys()] } },
       orderBy: { checkedOutAt: "desc" },
-      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, bom: { select: BOM_CODE }, masterCardRevision: { select: { spec: true } } } } } } },
+      include: { workOrder: { select: { woNo: true, pjo: { select: { pjoNo: true, salesOrderRef: true, bom: { select: BOM_CODE }, masterCardRevision: { select: { spec: true } } } } } } },
     });
     res.json(
       ok(
         lots.map((i) => {
           const { labelled, remaining } = left.get(i.id)!;
-          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, fatherCode: i.workOrder ? partCodeOf(i.workOrder.pjo.bom) : null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining), suggestedPerCarton: perCarton(i.workOrder?.pjo.masterCardRevision?.spec, i.uom) };
+          return { id: i.id, inspNo: i.inspNo, status: i.status, woNo: i.workOrder?.woNo ?? null, pjoNo: i.workOrder?.pjo.pjoNo ?? null, salesOrderRef: i.workOrder?.pjo.salesOrderRef ?? null, fatherCode: i.workOrder ? partCodeOf(i.workOrder.pjo.bom) : null, uom: i.uom, releasedQty: q(svc.releasedQty(i)), labelledQty: q(labelled), remainingQty: q(remaining), suggestedPerCarton: perCarton(i.workOrder?.pjo.masterCardRevision?.spec, i.uom) };
         }),
       ),
     );
@@ -315,7 +316,7 @@ export function qcRoutes(deps: Deps) {
 
   r.post("/labels", requirePermission("qc.label.generate"), async (req, res) => {
     const user = requireUser(req);
-    const input = body(req, z.object({ inspectionId: z.uuid({ message: "Choose the OQC lot" }), templateId: z.uuid({ message: "Choose a label template" }), totalQty: qty, qtyPerCarton: qty }));
+    const input = body(req, z.object({ inspectionId: z.uuid({ message: "Choose the OQC lot" }), templateId: z.uuid({ message: "Choose a label template" }), totalQty: qty, qtyPerCarton: qty, destination: z.enum(["STOCK", "DELIVERY"], { message: "Choose keep in stock or direct delivery" }) }));
     const now = deps.now();
     const out = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM qc_inspections WHERE id = ${input.inspectionId} FOR UPDATE`;
@@ -362,20 +363,22 @@ export function qcRoutes(deps: Deps) {
         packedDate: now.toISOString().slice(0, 10),
         inspector: user.fullName,
       };
-      const ids: string[] = [];
+      const made: { id: string; labelNo: string; qty: Prisma.Decimal; uom: string }[] = [];
       for (let c = 1; c <= cartons; c++) {
         const cartonQty = c < cartons ? per : total.minus(per.times(cartons - 1));
         const labelNo = await nextNumber(tx, "LBL", now);
         const data: Record<string, string | null> = { ...base, labelNo, qty: `${q(cartonQty)} ${insp.uom}`, cartonNo: `${c} / ${cartons}` };
         const fields = (template.fields as string[]).filter((k) => (LABEL_FIELDS.SHIPPING as readonly string[]).includes(k));
         const l = await tx.shippingLabel.create({
-          data: { labelNo, inspectionId: insp.id, templateId: template.id, cartonNo: c, cartonCount: cartons, qty: cartonQty, uom: insp.uom, data: { ...data, fields, barcode: template.barcode, barcodeValue: data[template.barcodeField] ?? labelNo, widthMm: template.widthMm, heightMm: template.heightMm, options: template.options, companyName: company?.companyName ?? null } as Prisma.InputJsonValue, createdById: user.id },
+          data: { labelNo, inspectionId: insp.id, templateId: template.id, cartonNo: c, cartonCount: cartons, qty: cartonQty, uom: insp.uom, data: { ...data, fields, barcode: template.barcode, barcodeValue: data[template.barcodeField] ?? labelNo, widthMm: template.widthMm, heightMm: template.heightMm, options: template.options, companyName: company?.companyName ?? null } as Prisma.InputJsonValue, destination: input.destination, createdById: user.id },
         });
-        ids.push(l.id);
+        made.push(l);
       }
-      await recordAudit(tx, req.ctx, { module: "qc", action: "LABELS_GENERATED", entityType: "qc_inspection", entityId: insp.id, recordRef: insp.inspNo, next: { labels: cartons, total: q(total), perCarton: q(per), template: template.code } });
-      return { ids, cartons };
-    });
+      const lot = { id: insp.id, inspNo: insp.inspNo, uom: insp.uom, partCode: partCodeOf(pjo.bom), pjo, customerName: base.customerName ?? pjo.customerRef };
+      const deliveryOrder = await sendCartons(tx, actor(req), input.destination, lot, made, now);
+      await recordAudit(tx, req.ctx, { module: "qc", action: "LABELS_GENERATED", entityType: "qc_inspection", entityId: insp.id, recordRef: insp.inspNo, next: { labels: cartons, total: q(total), perCarton: q(per), template: template.code, destination: input.destination, deliveryOrder: deliveryOrder?.doNo ?? null } });
+      return { ids: made.map((l) => l.id), cartons, deliveryOrder };
+    }, SHOPFLOOR_TX);
     res.status(201).json(ok(out));
   });
 
@@ -406,12 +409,17 @@ export function qcRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const { reason } = body(req, z.object({ reason: z.string().trim().min(1, "Give the reason").max(255) }));
     await db.$transaction(async (tx) => {
-      const l = await tx.shippingLabel.findUnique({ where: { id } });
+      const at = await tx.shippingLabel.findUnique({ where: { id }, select: { deliveryOrderId: true } });
+      // Same order as issuing and cancelling a delivery order: the delivery order first, then its cartons.
+      if (at?.deliveryOrderId) await tx.$queryRaw`SELECT id FROM delivery_orders WHERE id = ${at.deliveryOrderId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM shipping_labels WHERE id = ${id} FOR UPDATE`;
+      const l = await tx.shippingLabel.findUnique({ where: { id }, include: { inspection: { select: { id: true, inspNo: true } } } });
       if (!l) throw errors.notFound("Label");
       if (l.status === "VOID") throw errors.rule("LABEL_VOID", `${l.labelNo} is already void.`);
+      await takeBack(tx, actor(req), l, l.inspection, deps.now());
       await tx.shippingLabel.update({ where: { id }, data: { status: "VOID", voidReason: reason } });
       await recordAudit(tx, req.ctx, { module: "qc", action: "LABEL_VOIDED", entityType: "shipping_label", entityId: id, recordRef: l.labelNo, previous: { status: "ACTIVE" }, next: { status: "VOID" }, remarks: reason });
-    });
+    }, SHOPFLOOR_TX);
     res.json(ok({ voided: true }));
   });
 

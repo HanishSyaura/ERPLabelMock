@@ -113,6 +113,47 @@ export interface SalesOrder {
   customerPoNo: string | null;
   remarks: string | null;
   lines: SalesOrderLine[];
+  deliveryOrders: { id: string; doNo: string; status: DeliveryStatus; deliveryDate: string | null; cartons: number }[];
+  log: TransferEntry[];
+}
+
+/** Made as a draft by shipping labels for direct delivery. */
+export type DeliveryStatus = "DRAFT" | "ISSUED" | "CANCELLED";
+export interface DeliveryRow {
+  id: string;
+  doNo: string;
+  status: DeliveryStatus;
+  customerName: string | null;
+  customerPoNo: string | null;
+  deliveryDate: string | null;
+  soNo: string | null;
+  partCodes: string[];
+  cartons: number;
+  createdAt: string;
+}
+export interface DeliveryLine {
+  lot: { id: string; inspNo: string };
+  pjo: { id: string; pjoNo: string };
+  partCode: string;
+  labelDescription: string;
+  ordered: string;
+  orderedUom: string;
+  qty: string;
+  uom: string;
+  cartons: { labelNo: string; qty: string }[];
+}
+export interface DeliveryOrder extends Omit<DeliveryRow, "soNo" | "partCodes" | "cartons"> {
+  address: string | null;
+  attn: string | null;
+  tel: string | null;
+  remarks: string | null;
+  issuedAt: string | null;
+  issuedBy: string | null;
+  createdBy: string | null;
+  cancelReason: string | null;
+  salesOrder: { id: string; soNo: string } | null;
+  pjo: { id: string; pjoNo: string } | null;
+  lines: DeliveryLine[];
   log: TransferEntry[];
 }
 
@@ -121,6 +162,8 @@ export const useQuotations = (p: ListParams) => useQuery({ queryKey: ["sales", "
 export const useQuotation = (id: string) => useQuery({ queryKey: ["sales", "quotations", "detail", id], queryFn: () => api.get<Quotation>(`/sales/quotations/${id}`), enabled: !!id });
 export const useSalesOrders = (p: ListParams) => useQuery({ queryKey: ["sales", "orders", p], queryFn: () => api.list<SalesOrderRow>(`/sales/orders${qs(p)}`), placeholderData: (prev) => prev });
 export const useSalesOrder = (id: string) => useQuery({ queryKey: ["sales", "orders", "detail", id], queryFn: () => api.get<SalesOrder>(`/sales/orders/${id}`), enabled: !!id });
+export const useDeliveries = (p: ListParams) => useQuery({ queryKey: ["sales", "deliveries", p], queryFn: () => api.list<DeliveryRow>(`/sales/delivery-orders${qs(p)}`), placeholderData: (prev) => prev });
+export const useDelivery = (id: string) => useQuery({ queryKey: ["sales", "deliveries", "detail", id], queryFn: () => api.get<DeliveryOrder>(`/sales/delivery-orders/${id}`), enabled: !!id });
 export const useSalesLabels = (customerId: string) => useQuery({ queryKey: ["sales", "labels", customerId], queryFn: () => api.get<SalesLabel[]>(`/sales/labels${qs({ customerId })}`), enabled: !!customerId });
 
 export const quotationRef = (x: { quotationNo: string; revisionNo: number }) => (x.revisionNo ? `${x.quotationNo} (R${x.revisionNo})` : x.quotationNo);

@@ -14,6 +14,7 @@ import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
 import { statusIn } from "../planning/orders.routes";
 import type { Actor } from "../planning/orders.service";
+import { finishedStock } from "../sales/delivery-order.service";
 import { transferLog } from "../sales/transfer-log";
 import { SHOPFLOOR_TX } from "../shopfloor/session.service";
 import * as receive from "./receive.service";
@@ -140,6 +141,13 @@ export function wmsRoutes(deps: Deps) {
     const lot = await db.$transaction((tx) => receive.addStock(tx, actor(req), input, deps.now()), SHOPFLOOR_TX);
     await autoSchedule(deps, req);
     res.status(201).json(ok(lot));
+  });
+
+  /** Labelled cartons kept in stock. */
+  r.get("/finished-goods", requirePermission("wms.view"), async (req, res) => {
+    const f = query(req, listSchema.omit({ status: true }));
+    const { total, rows } = await finishedStock(db, f);
+    res.json(ok(rows, pageMeta(f.page, f.pageSize, total)));
   });
 
   // ----- Purchase requests ------------------------------------------------------

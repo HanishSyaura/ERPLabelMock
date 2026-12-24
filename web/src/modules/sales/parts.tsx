@@ -26,6 +26,9 @@ const PAGE: Record<string, { path: string; permission: string }> = {
   product: { path: "/bom/products", permission: "bom.view" },
   production_job_order: { path: "/planning/production-job-order", permission: "planning.pjo.view" },
   material_requisition: { path: "/planning/material-requisition-sheet", permission: "planning.mrs.view" },
+  qc_inspection: { path: "/qc/oqc-check-in-out", permission: "qc.oqc.view" },
+  sales_order: { path: "/sales/order", permission: "sales.order.view" },
+  delivery_order: { path: "/sales/delivery-order", permission: "sales.delivery.view" },
   purchase_request: { path: "/wms/purchase-request", permission: "wms.view" },
 };
 

@@ -47,6 +47,11 @@ const MAPS = {
     CONFIRMED: ["Sent to production", "success"],
     CANCELLED: ["Cancelled", "neutral"],
   },
+  deliveryOrder: {
+    DRAFT: ["Draft", "warning"],
+    ISSUED: ["Issued", "success"],
+    CANCELLED: ["Cancelled", "neutral"],
+  },
   /** Material of an MRS at the WMS. */
   wms: {
     REQUESTED: ["Requested", "info"],

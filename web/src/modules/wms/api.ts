@@ -76,6 +76,20 @@ export interface StockLot {
   prNo: string | null;
   receivedAt: string;
 }
+/** Labelled cartons kept in stock, per OQC lot. */
+export interface FinishedLot {
+  id: string;
+  inspNo: string;
+  partCode: string;
+  labelDescription: string;
+  customerName: string | null;
+  pjoNo: string;
+  cartons: number;
+  firstLabel: string;
+  lastLabel: string;
+  qty: string;
+  uom: string;
+}
 export interface PrRow {
   id: string;
   prNo: string;
@@ -115,6 +129,7 @@ type ListParams = { page: number; q?: string; status?: string };
 export const useRequests = (p: ListParams) => useQuery({ queryKey: ["wms", "requests", p], queryFn: () => api.list<RequestRow>(`/wms/requests${qs(p)}`), placeholderData: (prev) => prev });
 export const useRequest = (id: string) => useQuery({ queryKey: ["wms", "requests", "detail", id], queryFn: () => api.get<MaterialRequest>(`/wms/requests/${id}`), enabled: !!id });
 export const useStock = (p: ListParams) => useQuery({ queryKey: ["wms", "stock", p], queryFn: () => api.list<StockLot>(`/wms/stock${qs(p)}`), placeholderData: (prev) => prev });
+export const useFinishedGoods = (p: { page: number; q?: string }) => useQuery({ queryKey: ["wms", "finished", p], queryFn: () => api.list<FinishedLot>(`/wms/finished-goods${qs(p)}`), placeholderData: (prev) => prev });
 export const usePurchaseRequests = (p: ListParams) => useQuery({ queryKey: ["wms", "prs", p], queryFn: () => api.list<PrRow>(`/wms/purchase-requests${qs(p)}`), placeholderData: (prev) => prev });
 export const usePurchaseRequest = (id: string) => useQuery({ queryKey: ["wms", "prs", "detail", id], queryFn: () => api.get<PurchaseRequest>(`/wms/purchase-requests/${id}`), enabled: !!id });
 /** What a WMS button changes on other pages. */

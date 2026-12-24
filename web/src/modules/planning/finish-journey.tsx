@@ -9,7 +9,8 @@ import { StatusBadge } from "@/components/status";
 import { Button, Card, Input, Select } from "@/components/ui";
 import { api, ApiError, qs } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { useLabelTemplates, useReadyLots, type InspectionRow, type OqcCandidate } from "@/modules/qc/api";
+import { useLabelTemplates, useReadyLots, type InspectionRow, type LabelDestination, type OqcCandidate } from "@/modules/qc/api";
+import { DestinationChoice } from "@/modules/qc/label-destination";
 import { CompleteDialog } from "./completion-pages";
 import { useCompletion } from "./ops-api";
 
@@ -41,13 +42,13 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [oqcQty, setOqcQty] = useState<Record<string, string>>({});
-  const [label, setLabel] = useState<Record<string, { templateId: string; perCarton: string }>>({});
+  const [label, setLabel] = useState<Record<string, { templateId: string; perCarton: string; destination: LabelDestination | null }>>({});
   const [closing, setClosing] = useState(false);
 
   if (check.isPending) return <LoadingState />;
   if (check.error) return <ErrorState error={check.error} onRetry={() => void check.refetch()} />;
   const c = check.data;
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["planning"] }), qc.invalidateQueries({ queryKey: ["qc"] })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["planning"] }), ...["qc", "wms", "sales", "dashboard"].map((k) => qc.invalidateQueries({ queryKey: [k] }))]);
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     setError(null);
@@ -182,12 +183,15 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
           ) : (
             <ul className="space-y-3">
               {myReady.map((r) => {
-                const v = label[r.id] ?? { templateId: templates.data?.[0]?.id ?? "", perCarton: "" };
+                const v = label[r.id] ?? { templateId: templates.data?.[0]?.id ?? "", perCarton: "", destination: null };
                 return (
                   <li key={r.id} className="rounded-md border border-line p-3 text-sm">
                     <p className="mb-2">
                       <span className="font-medium">{r.inspNo}</span> · {r.woNo} · <span className="font-medium">{formatQty(r.remainingQty)} {r.uom}</span> to label
                     </p>
+                    <div className="mb-3">
+                      <DestinationChoice name={`destination-${r.id}`} value={v.destination} onChange={(destination) => setLabel((m) => ({ ...m, [r.id]: { ...v, destination } }))} order={r.salesOrderRef ?? r.pjoNo} />
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Select value={v.templateId} onChange={(e) => setLabel((m) => ({ ...m, [r.id]: { ...v, templateId: e.target.value } }))} className="sm:w-64" aria-label="Label template">
                         {templates.data?.map((t) => (
@@ -201,8 +205,8 @@ export function FinishOrderJourney({ pjoId }: { pjoId?: string } = {}) {
                         size="sm"
                         variant="primary"
                         loading={busy === `lbl-${r.id}`}
-                        disabled={!v.templateId || !(Number(v.perCarton) > 0)}
-                        onClick={() => void act(`lbl-${r.id}`, () => api.post("/qc/labels", { inspectionId: r.id, templateId: v.templateId, totalQty: r.remainingQty, qtyPerCarton: v.perCarton }))}
+                        disabled={!v.templateId || !v.destination || !(Number(v.perCarton) > 0)}
+                        onClick={() => void act(`lbl-${r.id}`, () => api.post("/qc/labels", { inspectionId: r.id, templateId: v.templateId, totalQty: r.remainingQty, qtyPerCarton: v.perCarton, destination: v.destination }))}
                       >
                         Make labels
                       </Button>

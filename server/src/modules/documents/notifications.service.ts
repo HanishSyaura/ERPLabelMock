@@ -149,6 +149,9 @@ export async function notifications(deps: Deps, user: AuthUser, alerts: Alert[])
     if (can(permission))
       for (const m of await db.materialRequisition.findMany({ where: { wmsStatus, status: { in: ["OPEN", "PARTIALLY_ISSUED"] } }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, mrsNo: true, createdAt: true, workOrder: { select: { pjo: { select: { pjoNo: true } } } } } }))
         out.push({ key: `wms-${m.id}-${wmsStatus}`, area: "MATERIAL", severity, type, record: m.mrsNo, reason: `For ${m.workOrder.pjo.pjoNo}.`, at: m.createdAt, role: "Material Controller", action, path: `/wms/material-request/${m.id}` });
+  if (can("sales.delivery.manage"))
+    for (const x of await db.deliveryOrder.findMany({ where: { status: "DRAFT", cartons: { some: {} } }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, doNo: true, customerName: true, createdAt: true, _count: { select: { cartons: true } } } }))
+      out.push({ key: `do-${x.id}`, area: "ORDERS", severity: "medium", type: "Draft delivery order", record: x.doNo, reason: `${x.customerName ? `${x.customerName}: ` : ""}${x._count.cartons} carton${x._count.cartons === 1 ? "" : "s"} for direct delivery.`, at: x.createdAt, role: "Sales / Customer Service", action: "Check and issue it", path: `/sales/delivery-order/${x.id}` });
   if (can("sample.accept"))
     for (const s of await db.sampleRequest.findMany({ where: { status: "REQUESTED" }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true, requestNo: true, description: true, customerName: true, createdAt: true } }))
       out.push({ key: `smp-req-${s.id}`, area: "QUALITY", severity: "low", type: "Sample request", record: s.requestNo, reason: `${s.customerName ? `${s.customerName}: ` : ""}${s.description.slice(0, 120)}`, at: s.createdAt, role: "Sales / Customer Service", action: "Accept or decline it", path: `/sample/sample-request/${s.id}` });

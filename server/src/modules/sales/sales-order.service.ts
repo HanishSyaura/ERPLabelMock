@@ -181,14 +181,15 @@ export async function listSalesOrders(db: Db, f: { page: number; pageSize: numbe
 }
 
 export async function salesOrderView(db: Db, id: string) {
-  const x = await db.salesOrder.findUnique({ where: { id }, include: { customer: { select: { code: true, name: true } }, lines: { orderBy: { lineNo: "asc" }, include: { pjo: { include: { workOrders: { select: { status: true } } } } } } } });
+  const x = await db.salesOrder.findUnique({ where: { id }, include: { customer: { select: { code: true, name: true } }, deliveryOrders: { orderBy: { doNo: "asc" }, select: { id: true, doNo: true, status: true, deliveryDate: true, _count: { select: { cartons: true } } } }, lines: { orderBy: { lineNo: "asc" }, include: { pjo: { include: { workOrders: { select: { status: true } } } } } } } });
   if (!x) throw errors.notFound("Sales order");
   const labels = new Map((await customerLabels(db, x.customerId, x.lines.map((l) => l.bomId))).map(({ quoted: _q, ...l }) => [l.bomId, l]));
-  const { lines, customer, ...head } = x;
+  const { lines, customer, deliveryOrders, ...head } = x;
   return {
     ...head,
     customerCode: customer.code,
     customerName: customer.name,
+    deliveryOrders: deliveryOrders.map(({ _count, ...d }) => ({ ...d, cartons: _count.cartons })),
     lines: lines.map((l) => ({
       id: l.id,
       lineNo: l.lineNo,

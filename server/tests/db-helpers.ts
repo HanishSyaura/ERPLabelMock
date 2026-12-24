@@ -47,6 +47,7 @@ const TABLES = [
   "machine_process_rates",
   "plant_calendar_days",
   "shifts",
+  "delivery_orders",
   "shipping_labels",
   "label_templates",
   "document_templates",

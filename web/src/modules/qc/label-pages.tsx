@@ -12,12 +12,14 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { DEFAULT_OPTIONS, type LabelContent } from "@/modules/labels/config";
 import { LabelPaper, printLabels } from "@/modules/labels/label-paper";
-import { useLabels, useLabelSummary, useLabelTemplates, useQcMutation, useReadyLots, type LabelData, type ReadyLot, type ShippingLabelRow } from "./api";
+import { useLabels, useLabelSummary, useLabelTemplates, useQcMutation, useReadyLots, type LabelData, type LabelDestination, type MadeLabels, type ReadyLot, type ShippingLabelRow } from "./api";
+import { DestinationChoice } from "./label-destination";
 
 type Tab = "ready" | "labels";
 
 /**
- * Shipping Label: label released OQC lots carton by carton, print through the
+ * Shipping Label: label released OQC lots carton by carton, for stock or direct
+ * delivery (user request 2026-12-24), print through the
  * browser (PDF / any printer), reprint with a reason and void. Opens on the
  * tab with something to do: Labels when no lot waits for labels.
  * Templates are under System › Templates. Printer language (ZPL / TSPL) is still an open question.
@@ -43,7 +45,7 @@ export function ShippingLabelPage() {
     <>
       <PageHeader
         title="Shipping Label"
-        description="Print carton labels for lots that passed OQC. Reprinting needs a reason."
+        description="Carton labels for lots that passed OQC, to keep in stock or deliver directly. Reprinting needs a reason."
         crumbs={[{ label: "QC" }, { label: "Shipping Label" }]}
       />
       {tab ? (
@@ -101,7 +103,11 @@ function ReadyTab({ preselect, onPreselectDone }: { preselect: string | null; on
   const ready = useReadyLots();
   const [generating, setGenerating] = useState<ReadyLot | null>(null);
   const [printing, setPrinting] = useState<string[] | null>(null);
-  const pre = preselect ? ready.data?.find((l) => l.id === preselect) : undefined;
+  // Kept once found: a fully labelled lot leaves the list while its labels still have to be printed.
+  const [linked, setLinked] = useState<ReadyLot | null>(null);
+  const found = preselect ? ready.data?.find((l) => l.id === preselect) : undefined;
+  if (found && linked?.id !== found.id) setLinked(found);
+  const pre = preselect && linked?.id === preselect ? linked : undefined;
   const columns: Column<ReadyLot>[] = [
     {
       key: "lot",
@@ -179,11 +185,12 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
   const templates = useLabelTemplates({ status: "ACTIVE", type: "SHIPPING" });
   const { field, handle } = useFormError();
   const [form, setForm] = useState({ templateId: "", totalQty: lot.remainingQty, qtyPerCarton: lot.suggestedPerCarton ?? "" });
+  const [destination, setDestination] = useState<LabelDestination | null>(null);
   const cartons = Number(form.qtyPerCarton) > 0 && Number(form.totalQty) > 0 ? Math.ceil(Number(form.totalQty) / Number(form.qtyPerCarton)) : null;
-  const save = useQcMutation(() => api.post<{ ids: string[]; cartons: number }>("/qc/labels", { inspectionId: lot.id, ...form, templateId: form.templateId || templates.data?.[0]?.id }));
+  const save = useQcMutation(() => api.post<MadeLabels>("/qc/labels", { inspectionId: lot.id, ...form, destination, templateId: form.templateId || templates.data?.[0]?.id }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${r.cartons} label${r.cartons === 1 ? "" : "s"} made for ${lot.inspNo}.`), onDone(r.ids)), onError: handle });
+    save.mutate(undefined, { onSuccess: (r) => (toast.success(`${r.cartons} label${r.cartons === 1 ? "" : "s"} made for ${lot.inspNo}. ${r.deliveryOrder ? `On draft delivery order ${r.deliveryOrder.doNo}` : "Sent to stock"}.`), onDone(r.ids)), onError: handle });
   };
   const last = cartons && Number(form.totalQty) - Number(form.qtyPerCarton) * (cartons - 1);
   return (
@@ -215,6 +222,7 @@ export function GenerateDialog({ lot, onClose, onDone }: { lot: ReadyLot; onClos
         </Field>
         <Field label={`Total to label (${lot.uom})`} required error={field("totalQty")}>{(p) => <Input {...p} inputMode="decimal" value={form.totalQty} onChange={(e) => setForm((f) => ({ ...f, totalQty: e.target.value }))} />}</Field>
         <Field label={`Qty per carton (${lot.uom})`} required error={field("qtyPerCarton")} hint={lot.suggestedPerCarton ? "From the Master Card (labels per roll × rolls per carton)" : undefined}>{(p) => <Input {...p} inputMode="decimal" value={form.qtyPerCarton} onChange={(e) => setForm((f) => ({ ...f, qtyPerCarton: e.target.value }))} autoFocus />}</Field>
+        <DestinationChoice name="destination" value={destination} onChange={setDestination} order={lot.salesOrderRef ?? lot.pjoNo} error={field("destination")} />
         {cartons && (
           <p className="text-sm text-muted sm:col-span-2">
             {cartons} carton label{cartons === 1 ? "" : "s"}
@@ -280,6 +288,21 @@ function LabelsTab() {
       ),
     },
     { key: "qty", header: "Qty", className: "text-right", cell: (l) => <span className="tabular-nums whitespace-nowrap">{formatQty(l.qty)} {l.uom}</span> },
+    {
+      key: "to",
+      header: "Goes to",
+      cell: (l) => {
+        if (l.status === "VOID" || !l.destination) return <span className="text-muted">—</span>;
+        if (!l.deliveryOrder) return "Stock";
+        return can("sales.delivery.view") ? (
+          <Link to={`/sales/delivery-order/${l.deliveryOrder.id}`} className="whitespace-nowrap text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
+            {l.deliveryOrder.doNo}
+          </Link>
+        ) : (
+          <span className="whitespace-nowrap">{l.deliveryOrder.doNo}</span>
+        );
+      },
+    },
     {
       key: "printed",
       header: "Printed",
@@ -435,7 +458,7 @@ function VoidDialog({ label, onClose }: { label: ShippingLabelRow; onClose: () =
       open
       onClose={onClose}
       title={`Void ${label.labelNo}?`}
-      description="A void label can't be printed. Its quantity goes back to 'Ready to label'."
+      description={`A void label can't be printed. Its quantity goes back to 'Ready to label'${label.destination ? ` and the carton leaves ${label.deliveryOrder ? label.deliveryOrder.doNo : "the stock"}` : ""}.`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
