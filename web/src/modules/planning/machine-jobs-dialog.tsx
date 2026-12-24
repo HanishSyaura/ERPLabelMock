@@ -31,7 +31,7 @@ export function MachineJobsDialog({ machine, onOpen, onCut, onClose }: { machine
   const open = all?.filter(isOpen).length ?? 0;
 
   const cut = (j: MachineJob) => onCut?.({ workOrderId: j.workOrderId, woNo: j.woNo, woProcessId: j.id, process: j.process, machineId: machine.id, machineCode: machine.code });
-  const drag = useQueueDrag(cut);
+  const drag = useQueueDrag<MachineJob>((j) => cut(j));
   const canCut = (j: MachineJob) => !!onCut && isQueued(j) && !!all?.some((x) => x.workOrderId !== j.workOrderId && isQueued(x) && ms(startOf(x)!) < ms(startOf(j)!));
   const anyCut = !!all?.some(canCut);
   const running = all?.find((j) => j.startedAt);
@@ -43,7 +43,7 @@ export function MachineJobsDialog({ machine, onOpen, onCut, onClose }: { machine
       cell: (j) => (
         <span className="flex items-center gap-1">
           {canCut(j) ? (
-            <button type="button" onPointerDown={(e) => drag.start(e, j)} onClick={() => !drag.justDragged() && cut(j)} aria-label={`Put ${j.woNo} first`} title="Drag to the top to put it first" className="btn btn-ghost btn-sm btn-square -ml-2 shrink-0 cursor-grab text-muted">
+            <button type="button" onPointerDown={(e) => drag.start(e, j, machine.id)} onClick={() => !drag.justDragged() && cut(j)} aria-label={`Put ${j.woNo} first`} title="Drag to the top to put it first" className="btn btn-ghost btn-sm btn-square -ml-2 shrink-0 cursor-grab text-muted">
               <GripVertical className="size-4" aria-hidden />
             </button>
           ) : (
@@ -118,11 +118,11 @@ export function MachineJobsDialog({ machine, onOpen, onCut, onClose }: { machine
       }
     >
       {anyCut && (
-        <div ref={drag.zone} className={cn("mb-3 rounded-md border-2 border-dashed px-3 py-3 text-sm", drag.active?.over ? "border-primary bg-primary text-primary-content" : drag.active ? "border-primary" : "border-line text-muted")}>
+        <div ref={drag.zone(machine.id)} className={cn("mb-3 rounded-md border-2 border-dashed px-3 py-3 text-sm", drag.active?.over ? "border-primary bg-primary text-primary-content" : drag.active ? "border-primary" : "border-line text-muted")}>
           <b>Put first{running ? `, after ${running.woNo} running now` : ""}.</b> Drag a job here by its handle, or press the handle. You give the reason and see the impact before anything changes.
         </div>
       )}
-      {drag.active && <DragLabel {...drag.active} title={`${drag.active.item.woNo}, ${drag.active.item.process}`} place="the marked place at the top" />}
+      {drag.active && <DragLabel x={drag.active.x} y={drag.active.y} title={`${drag.active.item.woNo}, ${drag.active.item.process}`} hint={drag.active.over ? "Let go to put it first" : "Drag to the marked place at the top"} />}
       <DataTable
         columns={columns}
         rows={rows}

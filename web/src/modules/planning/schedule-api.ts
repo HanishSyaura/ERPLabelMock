@@ -117,6 +117,8 @@ export interface ScheduleOp {
   expected: Expected | null;
   /** Board only: still to do, but it can't run on its planned machine now. */
   waiting: boolean;
+  /** Board only: machines a cut queue may move it to (its own included). */
+  moveTo: string[];
 }
 
 export interface Span {
@@ -154,6 +156,8 @@ export interface RunSummary {
   finishHours?: number;
   basedOnRunId: string | null;
   impact?: JobImpact[];
+  /** The step goes to this machine and stays there. */
+  move?: { woProcessId: string; process: string; machineId: string; machineCode: string };
   /** Made and applied by the system (material arrived or was taken away). */
   automatic?: boolean;
 }

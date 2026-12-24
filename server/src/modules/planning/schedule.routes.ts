@@ -89,18 +89,18 @@ export function scheduleRoutes(deps: Deps) {
     res.json(ok(await db.$transaction((tx) => cancelInterruption(tx, req.ctx, id, deps.now()), SHOPFLOOR_TX)));
   });
 
-  /** Urgent insert: a draft with this Job Order at the front of the queue, and its impact. */
+  /** Urgent insert: a draft with this Job Order at the front of the queue, and its impact. `move` = one of its steps goes to another machine and stays there. */
   r.post("/schedule/urgent", requirePermission("planning.schedule.urgent"), async (req, res) => {
     const user = requireUser(req);
-    const input = body(req, runOptions.extend({ workOrderId: z.uuid({ message: "Choose a Job Order" }), reason: z.string().trim().min(3, "Enter the reason").max(500) }));
-    const run = await db.$transaction((tx) => createRun(tx, req.ctx, user, deps.now(), input, { workOrderId: input.workOrderId, reason: input.reason }), { timeout: 30_000 });
+    const input = body(req, runOptions.extend({ workOrderId: z.uuid({ message: "Choose a Job Order" }), reason: z.string().trim().min(3, "Enter the reason").max(500), move: z.object({ woProcessId: z.uuid(), machineId: z.uuid() }).optional() }));
+    const run = await db.$transaction((tx) => createRun(tx, req.ctx, user, deps.now(), input, { workOrderId: input.workOrderId, reason: input.reason, move: input.move }), { timeout: 30_000 });
     res.status(201).json(ok(await runView(db, run.id)));
   });
 
   r.post("/schedule/runs/:id/apply", requireAnyPermission("planning.schedule.manage", "planning.schedule.urgent"), async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    await db.$transaction((tx) => applyRun(tx, req.ctx, user, deps.now(), id));
+    await db.$transaction((tx) => applyRun(tx, req.ctx, user, deps.now(), id), SHOPFLOOR_TX);
     res.json(ok(await runView(db, id)));
   });
 

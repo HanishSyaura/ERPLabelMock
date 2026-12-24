@@ -10,6 +10,7 @@ import type { CardSpec } from "../bom/product.service";
 import { cardCategoryId } from "../shopfloor/machine-lock";
 import { dieKey, dieSpec } from "../bom/qpa";
 import { openInterruptions } from "../shopfloor/cut-queue.service";
+import { requestMachineChange } from "../shopfloor/session.service";
 import { BLOCKED_MACHINE } from "../shopfloor/state";
 import { loadCalendar } from "./capacity.routes";
 import { hmMinutes, workedSpans, workingSpans, workWindows } from "./calendar.rules";
@@ -262,6 +263,37 @@ export const solve = (input: LoadedInput & { stay?: boolean }, now: Date, urgent
     finishMinutes: input.finishHours * 60,
     stay: input.stay,
   });
+/**
+ * Machines a planner may move a step to with a cut queue (user request
+ * 2026-12-24): in the Master Card's category, working now and with a speed for
+ * the process. Another category needs Change Machine on the shop floor.
+ */
+export const moveTargets = (machines: MachineInput[], step: Pick<StepInput, "processId" | "category">) => machinesFor(machines, step).filter((m) => !m.availableFrom && m.rates.has(step.processId));
+
+const APPROVE_CHANGE = "shopfloor.machine.change.approve";
+/** Kept in the summary of an urgent draft; applying it makes the machine change. */
+interface Move {
+  woProcessId: string;
+  process: string;
+  machineId: string;
+  machineCode: string;
+}
+
+/** Plan one step of the urgent Job Order on the chosen machine only. */
+async function planMove(tx: Prisma.TransactionClient, user: AuthUser, input: LoadedInput, workOrderId: string, move: { woProcessId: string; machineId: string }): Promise<Move> {
+  if (!user.permissions.has(APPROVE_CHANGE)) throw errors.forbidden();
+  const step = input.jobs.find((j) => j.workOrderId === workOrderId)?.steps.find((s) => s.woProcessId === move.woProcessId);
+  if (!step) throw errors.validation([{ path: "move", message: "The process is not part of this Job Order" }]);
+  if (step.completed) throw errors.rule("PROCESS_COMPLETED", "This process is already completed.");
+  if (step.runningMachineId) throw errors.rule("SESSION_RUNNING", "This process is running. Check Out with type Machine Change instead.");
+  const to = moveTargets(input.machines, step).find((m) => m.id === move.machineId);
+  if (!to) throw errors.rule("MACHINE_NOT_POSSIBLE", `${input.machineRows.find((m) => m.id === move.machineId)?.code ?? "This machine"} can't take ${step.processName}: it must be working, have a speed for the process${step.category ? ` and be in machine category ${step.category.code} of the Master Card` : ""}.`);
+  if (await tx.machineChange.count({ where: { woProcessId: step.woProcessId, status: "PENDING" } })) throw errors.rule("CHANGE_PENDING", "A machine change for this process is already waiting for approval.");
+  step.assignedMachineId = to.id;
+  input.kept = input.kept.filter((k) => k.woProcessId !== step.woProcessId);
+  return { woProcessId: step.woProcessId, process: step.processName, machineId: to.id, machineCode: to.code };
+}
+
 /** Summary stored with the run (what the planner sees before applying). */
 function summarize(result: ScheduleResult, machineRows: { id: string; code: string }[], extra: Record<string, unknown>) {
   const code = new Map(machineRows.map((m) => [m.id, m.code]));
@@ -284,7 +316,7 @@ export async function createRun(
   user: AuthUser,
   now: Date,
   opts: RunOptions,
-  urgent: { workOrderId: string; reason: string } | null,
+  urgent: { workOrderId: string; reason: string; move?: { woProcessId: string; machineId: string } } | null,
   /** Made by the system: why. */
   automatic?: string,
 ) {
@@ -292,6 +324,7 @@ export async function createRun(
   if (!input.windows.length) throw errors.rule("NO_WORKING_TIME", NO_WORKING_TIME);
   const waits = urgent && input.jobs.find((j) => j.workOrderId === urgent.workOrderId)?.waitingFor;
   if (waits) throw errors.rule("WAITING_FOR_MATERIAL", `This order can't go first yet. ${waits}`);
+  const move = urgent?.move && (await planMove(tx, user, input, urgent.workOrderId, urgent.move));
   const result = solve(input, now, urgent?.workOrderId ?? null);
 
   let impact: ReturnType<typeof compareJobs> | undefined;
@@ -314,7 +347,7 @@ export async function createRun(
       frozenUntil: input.frozenUntil,
       urgentWorkOrderId: urgent?.workOrderId ?? null,
       reason: urgent?.reason ?? automatic?.slice(0, 500) ?? null,
-      summary: JSON.parse(JSON.stringify(summarize(result, input.machineRows, { horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, basedOnRunId: input.applied?.id ?? null, impact, automatic: !!automatic }))),
+      summary: JSON.parse(JSON.stringify(summarize(result, input.machineRows, { horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, basedOnRunId: input.applied?.id ?? null, impact, move, automatic: !!automatic }))),
       createdById: user.id,
     },
   });
@@ -342,7 +375,7 @@ export async function createRun(
     entityType: "schedule_run",
     entityId: run.id,
     recordRef: runNo,
-    next: { kind: run.kind, horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, operations: result.operations.length, unscheduled: result.unscheduled.length, urgentWorkOrderId: urgent?.workOrderId, reason: urgent?.reason ?? automatic, ...(automatic ? { automatic: true } : {}) },
+    next: { kind: run.kind, horizonDays: opts.horizonDays, frozenHours: opts.frozenHours, finishHours: input.finishHours, operations: result.operations.length, unscheduled: result.unscheduled.length, urgentWorkOrderId: urgent?.workOrderId, reason: urgent?.reason ?? automatic, ...(move ? { moveTo: move.machineCode, process: move.process } : {}), ...(automatic ? { automatic: true } : {}) },
   });
   return run;
 }
@@ -356,10 +389,12 @@ async function lockRun(tx: Prisma.TransactionClient, id: string) {
   return run;
 }
 
+const moveOf = (run: ScheduleRun) => (run.summary as { move?: Move }).move;
+
 export async function applyRun(tx: Prisma.TransactionClient, ctx: RequestContext, user: AuthUser, now: Date, id: string) {
   const run = await lockRun(tx, id);
   const needed = run.kind === "URGENT_INSERT" ? "planning.schedule.urgent" : "planning.schedule.manage";
-  if (!user.permissions.has(needed)) throw errors.forbidden();
+  if (!user.permissions.has(needed) || (moveOf(run) && !user.permissions.has(APPROVE_CHANGE))) throw errors.forbidden();
   // Serialise decisions: lock the applied run too.
   await tx.$queryRaw`SELECT id FROM schedule_runs WHERE status = 'APPLIED' FOR UPDATE`;
   const applied = await currentRun(tx);
@@ -373,6 +408,12 @@ export async function applyRun(tx: Prisma.TransactionClient, ctx: RequestContext
 /** Put a draft in force (permissions and staleness are checked by the caller). */
 export async function commitRun(tx: Prisma.TransactionClient, ctx: RequestContext, user: AuthUser, now: Date, run: ScheduleRun) {
   const id = run.id;
+  // First, while the plan it moves away from is still the applied one. It stays there in every later plan.
+  const move = moveOf(run);
+  if (move) {
+    const { assignedMachineId } = await tx.workOrderProcess.findUniqueOrThrow({ where: { id: move.woProcessId }, select: { assignedMachineId: true } });
+    if (assignedMachineId !== move.machineId) await requestMachineChange(tx, { user, ctx }, { woProcessId: move.woProcessId, toMachineId: move.machineId, reason: `${run.runNo}: ${run.reason}`.slice(0, 500) }, now);
+  }
   const applied = await currentRun(tx);
   if (applied) await tx.scheduleRun.update({ where: { id: applied.id }, data: { status: "SUPERSEDED" } });
   const done = await tx.scheduleRun.update({ where: { id }, data: { status: "APPLIED", decidedAt: now, decidedById: user.id } });
@@ -437,11 +478,14 @@ export async function runView(db: Db, id: string, board?: { range?: { from: Date
   };
   // Work left on a step (null = its Job Order is on hold, so it isn't in the forecast).
   const left = new Map(board?.live.input.jobs.flatMap((j) => j.steps.map((s) => [s.woProcessId, s.remainingQty] as const)));
+  const stepOf = new Map(board?.live.input.jobs.flatMap((j) => j.steps.map((s) => [s.woProcessId, s] as const)));
   const liveOf = (o: (typeof ops)[number]) => {
-    if (!board) return { expected: null, waiting: false };
+    if (!board) return { expected: null, waiting: false, moveTo: [] };
     const expected = expectedOn(board.live, board.now, o.woProcessId, o.machineId);
     const open = !["COMPLETED", "RUNNING"].includes(o.woProcess.status) && !["COMPLETED", "CANCELLED"].includes(o.workOrder.status);
-    return { expected, waiting: !expected && open && (left.get(o.woProcessId) ?? 1) > 0 };
+    const step = stepOf.get(o.woProcessId);
+    const moveTo = step && open && !step.runningMachineId ? moveTargets(board.live.input.machines, step).map((m) => m.id) : [];
+    return { expected, moveTo, waiting: !expected && open && (left.get(o.woProcessId) ?? 1) > 0 };
   };
   // Cut queue: Job Orders put at the front by an applied urgent insert (or by this
   // urgent draft). Pushed: Job Orders this urgent run moves later.
@@ -487,7 +531,7 @@ export async function runView(db: Db, id: string, board?: { range?: { from: Date
       queue: (rest.has(o.woProcessId) ? "RESUME" : cut.has(o.workOrderId) ? "CUT_QUEUE" : pushed.has(o.workOrderId) ? "PUSHED" : "NORMAL") as "CUT_QUEUE" | "RESUME" | "PUSHED" | "NORMAL",
       cutQueue: cut.get(o.workOrderId) ?? null,
       stopped: stopOf(o),
-      /** Board only: expected times from now on. Waiting = can't run on its planned machine (down, on hold, not calculable). */
+      /** Board only: expected times from now on. Waiting = can't run on its planned machine (down, on hold, not calculable). moveTo = machines a cut queue may move it to. */
       ...liveOf(o),
     })),
   };
