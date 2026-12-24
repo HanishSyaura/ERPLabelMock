@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { setupDb } from "./db-helpers";
 
 /**
- * Core home (GET /master-data/overview): counts per master, what is missing and
+ * Core Dashboard (GET /master-data/overview): counts per master, what is missing and
  * stops another function, latest changes; each only for masters the user may view.
  */
 const t = setupDb();

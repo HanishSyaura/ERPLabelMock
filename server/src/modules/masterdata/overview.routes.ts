@@ -6,7 +6,7 @@ import { requireUser } from "../../middleware/context";
 import { toolState } from "./print-tools.routes";
 
 /**
- * Core home (GET /master-data/overview): how many records each master holds,
+ * Core Dashboard (GET /master-data/overview): how many records each master holds,
  * what is missing and stops or limits another function, and the latest changes.
  * Everything is counted at request time and only for the masters the user may
  * view. An item under "attention" always follows a rule that exists elsewhere

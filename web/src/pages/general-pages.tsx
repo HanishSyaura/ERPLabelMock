@@ -2,7 +2,7 @@ import { Construction, Lock } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { PageHeader } from "@/components/common";
 import { Button, Card } from "@/components/ui";
-import { locateNav, PHASE_NAMES, type NavPage } from "@/config/navigation";
+import { locateNav, MODULES_PATH, PHASE_NAMES, type NavPage } from "@/config/navigation";
 
 /** Menu page whose phase hasn't been built yet - says so plainly. */
 export function NotBuiltPage({ page }: { page: NavPage }) {
@@ -33,8 +33,8 @@ export function ForbiddenPage() {
         <Lock className="size-8 text-muted" />
         <p className="font-medium">You don't have access to this page.</p>
         <p className="text-sm text-muted">Ask a system administrator if you need it for your work.</p>
-        <Link to="/">
-          <Button size="sm">Go to the Production Whiteboard</Button>
+        <Link to={MODULES_PATH}>
+          <Button size="sm">Go to Home</Button>
         </Link>
       </div>
     </Card>
@@ -48,8 +48,8 @@ export function NotFoundPage() {
       <div className="flex flex-col items-center gap-3 py-10 text-center">
         <p className="font-medium">Page not found</p>
         <p className="text-sm break-all text-muted">{pathname}</p>
-        <Link to="/">
-          <Button size="sm">Go to the Production Whiteboard</Button>
+        <Link to={MODULES_PATH}>
+          <Button size="sm">Go to Home</Button>
         </Link>
       </div>
     </Card>

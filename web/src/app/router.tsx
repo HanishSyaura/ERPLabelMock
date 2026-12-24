@@ -5,7 +5,7 @@ import { AppShell } from "@/components/layout";
 import { MODULES_PATH, NAV_MODULES } from "@/config/navigation";
 import { ChangePasswordPage, LoginPage } from "@/pages/auth-pages";
 import { ForbiddenPage, NotBuiltPage, NotFoundPage } from "@/pages/general-pages";
-import { CoreHomePage } from "@/pages/core-home";
+import { ConfigurationDashboardPage, CoreDashboardPage, SalesDashboardPage, WmsDashboardPage } from "@/modules/dashboards/area-dashboard-page";
 import { DashboardPage } from "@/pages/dashboard";
 import { ModulesPage } from "@/pages/modules-page";
 import { useAuth } from "@/stores/auth";
@@ -151,7 +151,10 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "label-templates": LabelTemplatesPage,
   "material-requisition-sheet": MrsListPage,
   "material-movement": MaterialMovementPage,
-  "core-home": CoreHomePage,
+  "core-home": CoreDashboardPage,
+  "sales-dashboard": SalesDashboardPage,
+  "wms-dashboard": WmsDashboardPage,
+  "configuration-dashboard": ConfigurationDashboardPage,
   "product-master": ProductMasterPage,
   "part-group-master": PartGroupPage,
   "part-category-master": PartCategoryPage,

@@ -12,7 +12,7 @@ export function useVisibleModules(): NavModule[] {
   return NAV_MODULES.map((m) => ({ ...m, pages: m.pages.filter((p) => canSeePage(p, can)) })).filter((m) => m.pages.length > 0);
 }
 
-/** First page of an area the user may open; everybody may open the Whiteboard. */
+/** First page of an area the user may open; that is its dashboard (the Production Whiteboard for MES, open to everybody). */
 export const areaEntry = (a: Area, modules: NavModule[]) =>
   a.comingSoon ? null : a.id === "mes" ? DASHBOARD.path : (modules.find((m) => a.modules.includes(m.id))?.pages[0]?.path ?? null);
 
@@ -54,7 +54,7 @@ export function ModuleSwitcher() {
       {anchor && (
         <PopMenu anchor={anchor} onClose={close} label="Go to" className="w-76">
           <PopLabel>Go to</PopLabel>
-          {row("home", MODULES_PATH, { id: "configuration", icon: LayoutGrid }, "Home", "All modules", home)}
+          {row("home", MODULES_PATH, { id: "configuration", icon: LayoutGrid }, "Home", "All modules and your dashboard", home)}
           <div className="my-1 border-t border-line" />
           {AREAS.map((a) => {
             const to = areaEntry(a, modules);
