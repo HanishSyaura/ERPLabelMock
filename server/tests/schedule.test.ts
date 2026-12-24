@@ -404,24 +404,47 @@ describe("auto schedule", () => {
 });
 
 describe("working days on the board", () => {
-  it("runs from the first shift to the end of the last one, night shift and breaks included", async () => {
+  it("is 24 hours from the first shift, night shift and breaks included", async () => {
     await w.admin.post("/planning/shifts", { code: "DAY", name: "Day", startTime: "08:00", endTime: "20:00", breaks: [{ name: "Lunch", start: "12:00", end: "13:00", machineRuns: false }], weekdays: [1, 2, 3, 4, 5] }).expect(201);
     await w.admin.post("/planning/shifts", { code: "NIGHT", name: "Night", startTime: "20:00", endTime: "06:00", weekdays: [1, 2, 3, 4, 5] }).expect(201);
     const board = async (q: string) => (await w.planner.get(`/planning/schedule?days=1${q}`).expect(200)).body.data;
     const iso = (d: number, h: number) => new Date(2026, 10, d, h).toISOString();
-    // Tuesday 10 Nov 2026: after Monday's night shift, until Wednesday 06:00.
+    // Tuesday 10 Nov 2026: 08:00 to 08:00, although the night shift ends at 06:00.
     const tue = await board("&from=2026-11-10");
-    expect(tue.range).toMatchObject({ from: "2026-11-10", start: iso(10, 6), end: iso(11, 6) });
+    expect(tue.range).toMatchObject({ from: "2026-11-10", start: iso(10, 8), end: iso(11, 8) });
     expect(tue.shifts).toEqual([
       { day: "2026-11-10", code: "DAY", start: iso(10, 8), end: iso(10, 20), netMinutes: 660, breaks: [{ name: "Lunch", start: iso(10, 12), end: iso(10, 13) }] },
       { day: "2026-11-10", code: "NIGHT", start: iso(10, 20), end: iso(11, 6), netMinutes: 600, breaks: [] },
     ]);
     // Saturday: Friday's night shift is not part of it.
-    expect(await board("&from=2026-11-14")).toMatchObject({ range: { start: iso(14, 6), end: iso(15, 0) }, shifts: [], windows: [] });
+    expect(await board("&from=2026-11-14")).toMatchObject({ range: { start: iso(14, 8), end: iso(15, 8) }, shifts: [], windows: [] });
     // In the night shift, "now" still belongs to the day it started on.
     const at = async (d: Date) => (await boardDays(t.db, d, undefined, 1)).from;
     expect(await at(new Date(2026, 10, 11, 2))).toBe("2026-11-10");
-    expect(await at(new Date(2026, 10, 11, 7))).toBe("2026-11-11");
+    expect(await at(new Date(2026, 10, 11, 7))).toBe("2026-11-10");
+    expect(await at(new Date(2026, 10, 11, 8))).toBe("2026-11-11");
+  });
+});
+
+describe("jobs of a machine", () => {
+  it("lists every step assigned to it, planned or not, running first", async () => {
+    await continuousShifts();
+    await rates();
+    const a = await newWo(w.pjo, 1000, [w.print, w.slit]);
+    const b = await newWo(w.pjo, 2000, [w.print]);
+    const run = (await w.planner.post("/planning/schedule/runs", {}).expect(201)).body.data;
+    await w.planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(200);
+    const jobs = async (id: string) => (await w.planner.get(`/planning/schedule/machines/${id}/jobs`).expect(200)).body.data.jobs as { workOrderId: string; planned: boolean; startedAt: string | null }[];
+    expect((await jobs(w.fx1)).map((j) => j.workOrderId).sort()).toEqual([a.id, b.id].sort());
+    expect(await jobs(w.sl1)).toMatchObject([{ workOrderId: a.id, planned: true, startedAt: null, waiting: false }]);
+    // Released after the plan: listed once it is started on the machine, first because it runs.
+    const c = await newWo(w.pjo, 500, [w.print]);
+    expect(await jobs(w.fx1)).toHaveLength(2);
+    await w.op.post("/shopfloor/check-in", { machineId: w.fx1, workOrderId: c.id, clientTxnId: randomUUID() }).expect(201);
+    const now = await jobs(w.fx1);
+    expect(now).toHaveLength(3);
+    expect(now[0]).toMatchObject({ workOrderId: c.id, planned: false, startedAt: t.clock.now().toISOString() });
+    await w.planner.get(`/planning/schedule/machines/${randomUUID()}/jobs`).expect(404);
   });
 });
 

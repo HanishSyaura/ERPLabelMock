@@ -276,6 +276,36 @@ export interface ScheduleBoard {
   interruptions: BoardInterruption[];
 }
 
+/** A Job Order step assigned to a machine, on any day. */
+export interface MachineJob {
+  id: string;
+  workOrderId: string;
+  woNo: string;
+  woStatus: WoStatus;
+  priority: Priority;
+  fatherCode: string;
+  customerRef: string | null;
+  requiredDate: string | null;
+  stepSeq: number;
+  process: string;
+  stepStatus: string;
+  qty: string;
+  madeQty: string;
+  uom: string;
+  queue: ScheduleOp["queue"];
+  /** Check In of the running session on this machine. */
+  startedAt: string | null;
+  /** In the applied plan on this machine. */
+  planned: boolean;
+  plannedStart: string | null;
+  plannedEnd: string | null;
+  expectedStart: string | null;
+  expectedEnd: string | null;
+  waiting: boolean;
+}
+export const useMachineJobs = (machineId: string) =>
+  useQuery({ queryKey: ["planning", "schedule", "machine-jobs", machineId], queryFn: () => api.get<{ jobs: MachineJob[] }>(`/planning/schedule/machines/${machineId}/jobs`), refetchInterval: 60_000 });
+
 /** No `from` = the working day of now. */
 export const useScheduleBoard = (from: string | undefined, days: number) =>
   useQuery({ queryKey: ["planning", "schedule", from, days], queryFn: () => api.get<ScheduleBoard>(`/planning/schedule${qs({ from, days })}`), refetchInterval: 60_000 });

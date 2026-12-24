@@ -8,7 +8,7 @@ import { requireUser } from "../../middleware/context";
 import { cancelInterruption, interruptionsForBoard } from "../shopfloor/cut-queue.service";
 import { SHOPFLOOR_TX } from "../shopfloor/session.service";
 import { deliveryCheck } from "./delivery.service";
-import { applyRun, boardDowntime, boardDays, boardSessions, createRun, currentRun, discardRun, liveForecast, runView, urgentOptions } from "./schedule.service";
+import { applyRun, boardDowntime, boardDays, boardSessions, createRun, currentRun, discardRun, liveForecast, machineJobs, runView, urgentOptions } from "./schedule.service";
 
 /**
  * Production schedule (Planning › Machine Schedule).
@@ -62,6 +62,12 @@ export function scheduleRoutes(deps: Deps) {
   /** Every open Job Order: when it will be ready if the plan goes on from now, and what can make it late. */
   r.get("/schedule/delivery", VIEW, async (_req, res) => {
     res.json(ok(await deliveryCheck(db, deps.now())));
+  });
+
+  /** Every Job Order step assigned to a machine, on any day. */
+  r.get("/schedule/machines/:id/jobs", VIEW, async (req, res) => {
+    const { id } = params(req, idParam);
+    res.json(ok(await machineJobs(db, deps.now(), id)));
   });
 
   r.get("/schedule/runs", VIEW, async (_req, res) => {

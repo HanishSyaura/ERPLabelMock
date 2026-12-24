@@ -12,7 +12,7 @@ import { dieKey, dieSpec } from "../bom/qpa";
 import { openInterruptions } from "../shopfloor/cut-queue.service";
 import { BLOCKED_MACHINE } from "../shopfloor/state";
 import { loadCalendar } from "./capacity.routes";
-import { workedSpans, workingSpans, workWindows } from "./calendar.rules";
+import { hmMinutes, workedSpans, workingSpans, workWindows } from "./calendar.rules";
 import { buildSchedule, compareJobs, machinesFor, type InterruptInput, type JobInput, type KeptOp, type MachineInput, type Priority, type ScheduleResult, type StepInput } from "./schedule.rules";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
@@ -521,8 +521,8 @@ export async function discardRun(tx: Prisma.TransactionClient, ctx: RequestConte
   return done;
 }
 
-/** A run with its operations. The board passes its range and the live forecast for the expected times. */
-export async function runView(db: Db, id: string, board?: { range: { from: Date; to: Date }; live: LiveForecast; now: Date }) {
+/** A run with its operations. The board passes the live forecast for the expected times, and its range (none = the whole plan). */
+export async function runView(db: Db, id: string, board?: { range?: { from: Date; to: Date }; live: LiveForecast; now: Date }) {
   const range = board?.range;
   const run = await db.scheduleRun.findUnique({ where: { id } });
   if (!run) throw errors.notFound("Schedule run");
@@ -532,7 +532,7 @@ export async function runView(db: Db, id: string, board?: { range: { from: Date;
             OR: [
               { plannedStart: { lt: range.to }, OR: [{ plannedEnd: { gt: range.from } }, { woProcess: { status: "PAUSED" as const } }] },
               // A delay can move a step into (or out of) the range.
-              { woProcessId: { in: board.live.forecast.operations.filter((o) => o.start < range.to && o.end > range.from).map((o) => o.woProcessId) } },
+              { woProcessId: { in: board!.live.forecast.operations.filter((o) => o.start < range.to && o.end > range.from).map((o) => o.woProcessId) } },
             ],
           }
         : {}) },
@@ -612,20 +612,24 @@ export async function runView(db: Db, id: string, board?: { range: { from: Date;
   };
 }
 
+/** Start of the plant's day while no shift is set up. */
+const NO_SHIFT_START = "08:00";
+
 /**
- * Working days for the board, from the Shift Calendar. A working day runs from
- * its first shift to the end of its last one, so a night shift stays whole:
- * the hours after midnight belong to the day the shift started on. Without
- * `from` the board starts on the working day of now.
+ * Working days for the board. A day is always 24 hours (user request
+ * 2026-12-24) from the earliest shift of the Shift Calendar, so 08:00 to 08:00
+ * with shifts 08:00-20:00 and 20:00-08:00: the hours after midnight belong to
+ * the day the night shift started on. Without `from` the board starts on the
+ * working day of now.
  */
 export async function boardDays(db: Db, now: Date, from: string | undefined, days: number) {
   const first = from ?? dayKey(now);
   const cal = await loadCalendar(db, addDays(first, -2), addDays(first, days));
-  const all = workWindows(addDays(first, -2), addDays(first, days), cal.shifts, cal.exceptions);
-  const endOf = (key: string) => new Date(Math.max(dayRange(key).end.getTime(), ...all.filter((w) => w.day === key).map((w) => w.end.getTime())));
-  const start = from ?? (endOf(addDays(first, -1)) > now ? addDays(first, -1) : first);
+  const dayStart = hmMinutes(cal.shifts.map((s) => s.startTime).sort()[0] ?? NO_SHIFT_START);
+  const startOf = (key: string) => new Date(dayRange(key).start.getTime() + dayStart * 60_000);
+  const start = from ?? (now < startOf(first) ? addDays(first, -1) : first);
   const last = addDays(start, days - 1);
-  const windows = all.filter((w) => w.day >= start && w.day <= last);
+  const windows = workWindows(start, last, cal.shifts, cal.exceptions);
   const shifts: { day: string; code: string; start: Date; end: Date; netMinutes: number; breaks: { name: string; start: Date; end: Date }[] }[] = [];
   for (const w of windows) {
     const s = shifts.find((x) => x.day === w.day && x.code === w.shiftCode);
@@ -640,7 +644,7 @@ export async function boardDays(db: Db, now: Date, from: string | undefined, day
   }
   return {
     from: start,
-    range: { from: endOf(addDays(start, -1)), to: endOf(last) },
+    range: { from: startOf(start), to: startOf(addDays(last, 1)) },
     windows: windows.map((w) => ({ start: w.start, end: w.end })),
     shifts,
   };
@@ -679,6 +683,67 @@ export async function boardSessions(db: Db, now: Date, range: { from: Date; to: 
     /** The rest of a running session on this machine. */
     expected: s.checkOutAt ? null : expectedOn(live, now, s.woProcessId, s.machineId),
   }));
+}
+
+/**
+ * Every Job Order step assigned to a machine, whatever the day: planned on it
+ * (applied plan, at the time expected now), running on it, or tied to it by a
+ * start or a machine change without a place in the plan. Running first, then
+ * in the order they run, finished steps of the plan last.
+ */
+export async function machineJobs(db: Db, now: Date, machineId: string) {
+  const machine = await db.machine.findUnique({ where: { id: machineId }, select: { id: true, code: true, name: true, status: true } });
+  if (!machine) throw errors.notFound("Machine");
+  const live = await liveForecast(db, now);
+  const run = await currentRun(db);
+  // A step started on or moved to another machine is listed there, not where it was planned.
+  const planned = run ? (await runView(db, run.id, { live, now })).operations.filter((o) => (o.expected?.machineId ?? o.machineId) === machineId) : [];
+  const running = await db.productionSession.findMany({ where: { machineId, status: "RUNNING" }, select: { woProcessId: true, checkInAt: true } });
+  const startedAt = new Map(running.map((s) => [s.woProcessId, s.checkInAt]));
+  const steps = await db.workOrderProcess.findMany({
+    where: {
+      OR: [
+        { id: { in: [...planned.map((o) => o.woProcessId), ...startedAt.keys()] } },
+        { assignedMachineId: machineId, status: { not: "COMPLETED" }, workOrder: { status: { notIn: ["COMPLETED", "CANCELLED"] } } },
+      ],
+    },
+    include: { process: { select: { name: true } }, workOrder: { select: { woNo: true, status: true, priority: true, quantity: true, uom: true, pjo: { select: { requiredDate: true, customerRef: true, bom: { select: BOM_CODE } } } } } },
+  });
+  const jobs = steps.map((s) => {
+    const op = planned.find((o) => o.woProcessId === s.id);
+    const expected = op ? op.expected : expectedOn(live, now, s.id, machineId);
+    const open = s.status !== "COMPLETED" && !["COMPLETED", "CANCELLED"].includes(s.workOrder.status);
+    return {
+      id: s.id,
+      workOrderId: s.workOrderId,
+      woNo: s.workOrder.woNo,
+      woStatus: s.workOrder.status,
+      priority: s.workOrder.priority,
+      fatherCode: partCodeOf(s.workOrder.pjo.bom),
+      customerRef: s.workOrder.pjo.customerRef,
+      requiredDate: s.workOrder.pjo.requiredDate ? dateColumnKey(s.workOrder.pjo.requiredDate) : null,
+      stepSeq: s.seq,
+      process: s.process.name,
+      stepStatus: s.status,
+      /** Planned on this machine (part of the step when it is split). */
+      qty: op?.qty ?? q(s.workOrder.quantity),
+      /** Good output of the step so far, on every machine. */
+      madeQty: q(s.goodQty),
+      uom: s.workOrder.uom,
+      queue: op?.queue ?? ("NORMAL" as const),
+      startedAt: startedAt.get(s.id) ?? null,
+      planned: !!op,
+      plannedStart: op?.plannedStart ?? null,
+      plannedEnd: op?.plannedEnd ?? null,
+      expectedStart: expected?.machineId === machineId ? expected.start : null,
+      expectedEnd: expected?.machineId === machineId ? expected.end : null,
+      /** Still to do, but nobody can say when (machine down, on hold …). */
+      waiting: open && !startedAt.has(s.id) && !expected,
+    };
+  });
+  const group = (j: (typeof jobs)[number]) => (j.startedAt ? 0 : j.stepStatus === "COMPLETED" ? 2 : 1);
+  const at = (j: (typeof jobs)[number]) => (j.startedAt ?? j.expectedStart ?? j.plannedStart)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  return { machine, jobs: jobs.sort((a, b) => group(a) - group(b) || at(a) - at(b)) };
 }
 
 /** Applied plan position of open steps on one machine (handheld queue order). */

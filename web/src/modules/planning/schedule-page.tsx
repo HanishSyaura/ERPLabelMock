@@ -14,6 +14,7 @@ import { useToast } from "@/stores/toast";
 import { usePlanningMutation, type Priority, type WoRow } from "./api";
 import { DeliveryCheck, useDelivery } from "./delivery-check";
 import { localDay, shiftDay } from "./ops-api";
+import { MachineJobsDialog } from "./machine-jobs-dialog";
 import { hours, REASON_LABEL, useCutOptions, useScheduleBoard, useScheduleRun, type CutOption, type ScheduleOp, type ScheduleRun } from "./schedule-api";
 import { moved, ms, Timeline, when } from "./schedule-timeline";
 import { WipDialog } from "./wip-dialog";
@@ -33,7 +34,7 @@ export function MachineSchedulePage() {
     <>
       <PageHeader
         title="Machine Schedule"
-        description="What each machine made, runs now and runs next. Click a bar to see the progress of its Job Order."
+        description="What each machine made, runs now and runs next. Click a machine to see all its jobs, or a bar to see the progress of its Job Order."
         crumbs={[{ label: "Planning" }, { label: "Machine Schedule" }]}
       />
       <ScheduleBoard />
@@ -51,6 +52,8 @@ function ScheduleBoard() {
   const [review, setReview] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"auto" | "urgent" | null>(null);
   const [wip, setWip] = useState<string | null>(null);
+  const [machineId, setMachineId] = useState<string | null>(null);
+  const machine = board.data?.machines.find((m) => m.id === machineId);
   const run = board.data?.run ?? null;
   // Notifications open Auto schedule, a draft or a Job Order here.
   const [params, setParams] = useSearchParams();
@@ -101,13 +104,14 @@ function ScheduleBoard() {
         <>
           <RunStrip run={run} />
           <DeliveryCheck onOpen={setWip} />
-          <Timeline board={board.data!} onOpen={setWip} />
+          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} />
           {run && <OperationList run={run} onOpen={setWip} />}
         </>
       )}
 
       {dialog === "auto" && <AutoDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
       {dialog === "urgent" && <UrgentDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
+      {machine && <MachineJobsDialog machine={machine} onOpen={setWip} onClose={() => setMachineId(null)} />}
       {wip && <WipDialog workOrderId={wip} runId={run?.id ?? null} interruptions={board.data?.interruptions ?? []} onOpen={setWip} onClose={() => setWip(null)} />}
       {review && <ReviewDialog id={review} onClose={() => setReview(null)} />}
     </div>
