@@ -15,8 +15,9 @@ import { usePlanningMutation, type Priority, type WoRow } from "./api";
 import { DeliveryCheck, useDelivery } from "./delivery-check";
 import { localDay, shiftDay } from "./ops-api";
 import { MachineJobsDialog } from "./machine-jobs-dialog";
+import type { CutDrop } from "./queue-drag";
 import { hours, REASON_LABEL, useScheduleBoard, useScheduleRun, type ScheduleOp, type ScheduleRun } from "./schedule-api";
-import { moved, ms, Timeline, when, type CutDrop } from "./schedule-timeline";
+import { moved, ms, Timeline, when } from "./schedule-timeline";
 import { WipDialog } from "./wip-dialog";
 
 /**
@@ -69,6 +70,8 @@ function ScheduleBoard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
+  const onCut = can("planning.schedule.urgent") ? (drop: CutDrop) => setCut({ drop }) : undefined;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -106,7 +109,7 @@ function ScheduleBoard() {
         <>
           <RunStrip run={run} />
           <DeliveryCheck onOpen={setWip} />
-          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} onCut={can("planning.schedule.urgent") ? (drop) => setCut({ drop }) : undefined} />
+          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} onCut={onCut} />
           {run && run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
         </>
       )}
@@ -115,7 +118,7 @@ function ScheduleBoard() {
       {dialog === "urgent" && <UrgentDialog onClose={() => setDialog(null)} onDone={(id) => (setDialog(null), setReview(id))} />}
       {cut && !cut.runId && <UrgentDialog drop={cut.drop} horizonDays={run?.summary.horizonDays} onClose={() => setCut(null)} onDone={(runId) => setCut({ ...cut, runId })} />}
       {cut?.runId && <ReviewDialog id={cut.runId} drop={cut.drop} onClose={() => setCut(null)} />}
-      {machine && <MachineJobsDialog machine={machine} onOpen={setWip} onClose={() => setMachineId(null)} />}
+      {machine && <MachineJobsDialog machine={machine} onOpen={setWip} onCut={onCut} onClose={() => setMachineId(null)} />}
       {wip && <WipDialog workOrderId={wip} runId={run?.id ?? null} interruptions={board.data?.interruptions ?? []} onOpen={setWip} onClose={() => setWip(null)} />}
       {review && <ReviewDialog id={review} onClose={() => setReview(null)} />}
     </div>

@@ -1,9 +1,10 @@
 import { Siren } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { StatusBadge } from "@/components/status";
 import { Badge, Card } from "@/components/ui";
 import { cn, formatDate, formatQty } from "@/lib/utils";
+import { DragLabel, useQueueDrag, type CutDrop } from "./queue-drag";
 import { hours, type BoardSession, type ScheduleBoard, type ScheduleOp, type Span } from "./schedule-api";
 
 /** "MATERIAL_JAM" -> "material jam" */
@@ -23,18 +24,6 @@ export const downReason = (r: string) => REASON[r] ?? r.replace(/_/g, " ").toLow
  * reason and shows the impact first.
  */
 
-/** The planned step that was dropped at the front of its machine's queue. */
-export interface CutDrop {
-  workOrderId: string;
-  woNo: string;
-  woProcessId: string;
-  process: string;
-  machineId: string;
-  machineCode: string;
-}
-
-/** Pixels the pointer moves before a click becomes a drag. */
-const DRAG_PX = 6;
 
 type Kind = "MADE" | ScheduleOp["queue"];
 export const LOOK: Record<Kind, { bar: string; label: string }> = {
@@ -160,7 +149,8 @@ export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleB
   const ops = board.run?.operations ?? [];
   // No bar for these: nobody knows when they can run.
   const waiting = now < end ? ops.filter((o) => o.waiting) : [];
-  const drag = useQueueDrag((b) => onCut?.({ workOrderId: b.workOrderId, woNo: b.woNo, woProcessId: b.op!.woProcessId, process: b.process, machineId: b.machineId, machineCode: codeOf(b.machineId) }));
+  const drag = useQueueDrag<Bar>((b) => onCut?.({ workOrderId: b.workOrderId, woNo: b.woNo, woProcessId: b.op!.woProcessId, process: b.process, machineId: b.machineId, machineCode: codeOf(b.machineId) }));
+  const shown = drag.active?.item ?? hover?.bar;
   const runningOn = (machineId: string) => bars.find((b) => b.machineId === machineId && b.session && !b.session.checkOutAt);
   const queued = (b: Bar) => !b.session && !!b.op && b.op.stepStatus !== "RUNNING";
   /** Not running and not first already. Another day shows only its own bars, so there the queue before it is not known. */
@@ -231,7 +221,7 @@ export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleB
             LOOK[p.made ? "MADE" : b.kind].bar,
             b.overdue && "border-dashed",
             movable && "cursor-grab select-none",
-            (drag.active ?? hover) && (drag.active ?? hover)!.bar.workOrderId !== b.workOrderId && "opacity-30",
+            shown && shown.workOrderId !== b.workOrderId && "opacity-30",
           )}
           style={{ left: `${left}%`, width: `${Math.max(0.4, Math.min(100, pos(p.end)) - left)}%`, top: top + lane * 44 }}
         >
@@ -344,7 +334,7 @@ export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleB
                         );
                       })}
                       {placed.map((p) => renderBar(p.bar, p.lane, top))}
-                      {drag.active?.bar.machineId === m.id && <DropZone zone={drag.zone} over={drag.active.over} front={pos(Math.max(now, runningOn(m.id)?.end ?? now))} bar={pos(drag.active.bar.start)} after={runningOn(m.id) && shortNo(runningOn(m.id)!.woNo)} />}
+                      {drag.active?.item.machineId === m.id && <DropZone zone={drag.zone} over={drag.active.over} front={pos(Math.max(now, runningOn(m.id)?.end ?? now))} bar={pos(drag.active.item.start)} after={runningOn(m.id) && shortNo(runningOn(m.id)!.woNo)} />}
                       {now > start && now < end && <span className="pointer-events-none absolute inset-y-0 border-l-2 border-danger" style={{ left: `${pos(now)}%` }} aria-hidden />}
                     </div>
                   </div>
@@ -380,86 +370,9 @@ export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleB
         )}
       </ul>
       {hover && !drag.active && <HoverCard {...hover} machine={codeOf(hover.bar.machineId)} canCut={canCut(hover.bar)} />}
-      {drag.active && (
-        <div className="pointer-events-none fixed z-50 rounded-md edge lift bg-surface px-3 py-2 text-sm" style={{ left: Math.min(drag.active.x + 14, window.innerWidth - 270), top: drag.active.y + 14 }}>
-          <p className="font-semibold">
-            {drag.active.bar.woNo}, {drag.active.bar.process}
-          </p>
-          <p className="text-xs text-muted">{drag.active.over ? "Let go to put it first" : `Drag to the marked place on ${codeOf(drag.active.bar.machineId)}`}</p>
-        </div>
-      )}
+      {drag.active && <DragLabel {...drag.active} title={`${drag.active.item.woNo}, ${drag.active.item.process}`} place={`the marked place on ${codeOf(drag.active.item.machineId)}`} />}
     </Card>
   );
-}
-
-interface Drag {
-  bar: Bar;
-  x: number;
-  y: number;
-  /** Over the only place it can be dropped. */
-  over: boolean;
-}
-
-/**
- * Dragging a bar with a mouse or pen (touch scrolls the timeline; Urgent
- * insert does the same there and with the keyboard). It listens on the window,
- * so a refresh of the board in the middle of a drag doesn't lose the pointer.
- */
-function useQueueDrag(onDrop: (bar: Bar) => void) {
-  const [active, setActive] = useState<Drag | null>(null);
-  const zone = useRef<HTMLDivElement>(null);
-  const dragged = useRef(false);
-  const stop = useRef<(() => void) | null>(null);
-  useEffect(() => () => stop.current?.(), []);
-  const dragging = !!active;
-  // On a long period the front of the queue can be scrolled out of view.
-  useEffect(() => {
-    if (dragging) zone.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [dragging]);
-
-  const isOver = (x: number, y: number) => {
-    const r = zone.current?.getBoundingClientRect();
-    return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-  };
-  const start = (e: ReactPointerEvent, bar: Bar) => {
-    dragged.current = false;
-    if (e.button !== 0 || e.pointerType === "touch") return;
-    stop.current?.();
-    const from = { x: e.clientX, y: e.clientY };
-    const listeners = new AbortController();
-    const end = () => {
-      listeners.abort();
-      stop.current = null;
-      setActive(null);
-    };
-    stop.current = end;
-    const on = { signal: listeners.signal };
-    window.addEventListener(
-      "pointermove",
-      (m) => {
-        if (!dragged.current && Math.hypot(m.clientX - from.x, m.clientY - from.y) < DRAG_PX) return;
-        dragged.current = true;
-        setActive({ bar, x: m.clientX, y: m.clientY, over: isOver(m.clientX, m.clientY) });
-      },
-      on,
-    );
-    window.addEventListener(
-      "pointerup",
-      (u) => {
-        const dropped = dragged.current && isOver(u.clientX, u.clientY);
-        end();
-        if (dropped) onDrop(bar);
-      },
-      on,
-    );
-    window.addEventListener("pointercancel", () => ((dragged.current = false), end()), on);
-    // Also after Escape: the click of this release comes first, then the bars are normal again.
-    window.addEventListener("pointerup", () => setTimeout(() => (dragged.current = false)), { once: true });
-    window.addEventListener("keydown", (k) => k.key === "Escape" && end(), on);
-  };
-  /** The click that follows a drag is not a click on the bar. */
-  const justDragged = () => dragged.current;
-  return { active, zone, start, justDragged };
 }
 
 /** The front of a machine's queue: the only place a bar can be dropped. */
