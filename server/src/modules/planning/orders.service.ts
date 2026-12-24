@@ -75,6 +75,8 @@ export interface PjoInput {
   productRef?: string | null;
   salesOrderRef?: string | null;
   customerPoRef?: string | null;
+  soItemRemark?: string | null;
+  orderType?: string | null;
   remarks?: string | null;
   /** Several Job Orders made by hand, as before 2026-12-23. New orders are one job. */
   splitJobs?: boolean;
@@ -111,6 +113,8 @@ export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date, sa
       productRef: input.productRef ?? null,
       salesOrderRef: input.salesOrderRef ?? null,
       customerPoRef: input.customerPoRef ?? null,
+      soItemRemark: input.soItemRemark ?? null,
+      orderType: input.orderType ?? null,
       remarks: input.remarks ?? null,
       createdById: a.user.id,
       updatedById: a.user.id,
@@ -141,7 +145,7 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
     if (D(input.orderQty).lessThan(allocated)) throw errors.rule("QTY_BELOW_ALLOCATED", `Job Orders already hold ${q(allocated)}. The order quantity can't be lower.`);
     data.orderQty = D(input.orderQty);
   }
-  for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "salesOrderRef", "customerPoRef", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
+  for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "salesOrderRef", "customerPoRef", "soItemRemark", "orderType", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
   const updated = await tx.productionJobOrder.update({ where: { id }, data: { ...data, updatedById: a.user.id } });
   // Job Orders that still carry the order's old priority follow the change.
   if (input.priority && input.priority !== pjo.priority) {

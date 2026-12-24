@@ -161,6 +161,12 @@ Run typecheck, test and build before declaring work done.
   **Letterhead picture (2026-12-23, user request):** `document_settings.letterhead`, one PNG / JPEG of the whole letterhead (Document Templates ›
   Company letterhead). When set it prints across the top of every document, the Master Card included, in place of logo and company text;
   `header.showLetterhead` turns it off per template (missing on an older template = on).
+- **Production Order sheet (2026-12-24, user request):** the PJO prints as the customer's own form (`DocTypeDef.sheet`, serif, letterhead
+  picture, no footer): `productionOrder()` in `documents/data.ts`, content only from `productionSheet()` (`planning/production-sheet.ts`,
+  `GET …/production-job-orders/:id/sheet`). **One barcode = the job no.**, never one per process; a draft prints the same from its Master Card.
+  Steps are numbered in tens; machine = assigned, else planned, else the card's default machines; pick list = calculated need rounded up
+  (packs to one decimal); an entry without data stays blank. `orderType` / `soItemRemark` (PJO) and Customer Master `area` are only printed.
+  `server/tests/production-order-sheet.test.ts`.
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
   print through a label template of their type (System › Label Templates): fields,
   order, caption, size, barcode, company / logo, title, bottom line; one default per

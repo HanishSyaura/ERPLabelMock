@@ -103,6 +103,7 @@ const MASTERS: MasterDef[] = [
       shortName: text(60),
       address: text(500),
       country: text(60),
+      area: text(60),
       contactName: text(120),
       phone: text(40),
       email,

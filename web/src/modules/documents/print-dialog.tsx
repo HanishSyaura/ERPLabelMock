@@ -8,7 +8,7 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { useDocumentTemplates, useLetterhead } from "./api";
 import { docTypeDef, normalizeLayout, pageMm, type DocType } from "./config";
-import { loadDocument } from "./data";
+import { loadDocuments } from "./data";
 import { DocumentPages, downloadPdf, MM, printPages } from "./render";
 
 /** "Print" button for a record: opens the preview with its document template. */
@@ -30,7 +30,7 @@ export function DocumentPrintDialog({ type, id, onClose }: { type: DocType; id: 
   const def = docTypeDef(type);
   const templates = useDocumentTemplates({ docType: type, status: "ACTIVE" });
   const letterhead = useLetterhead();
-  const data = useQuery({ queryKey: ["documents", "data", type, id], queryFn: () => loadDocument(type, id), staleTime: 0 });
+  const data = useQuery({ queryKey: ["documents", "data", type, id], queryFn: () => loadDocuments(type, id), staleTime: 0 });
   const [templateId, setTemplateId] = useState<string>("");
   const chosen = templates.data?.find((t) => t.id === templateId) ?? templates.data?.find((t) => t.isDefault) ?? templates.data?.[0];
   const layout = normalizeLayout(type, chosen?.layout);
@@ -55,7 +55,7 @@ export function DocumentPrintDialog({ type, id, onClose }: { type: DocType; id: 
     if (!pagesRef.current || !data.data) return;
     setBusy("pdf");
     try {
-      await downloadPdf(pagesRef.current, layout, `${def.label} ${data.data.docNo}`);
+      await downloadPdf(pagesRef.current, layout, `${def.label} ${data.data[0]!.docNo}`);
     } catch (e) {
       toast.error(`The PDF could not be made: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -68,7 +68,7 @@ export function DocumentPrintDialog({ type, id, onClose }: { type: DocType; id: 
       open
       onClose={onClose}
       size="xl"
-      title={`${def.label}${data.data ? ` – ${data.data.docNo}` : ""}`}
+      title={`${def.label}${data.data ? ` – ${data.data[0]!.docNo}${data.data.length > 1 ? ` (${data.data.length} sheets)` : ""}` : ""}`}
       description="Preview with the document template. Print sends it to any printer (or Save as PDF); Download PDF saves the same pages as a file."
       footer={
         <>
@@ -120,7 +120,11 @@ export function DocumentPrintDialog({ type, id, onClose }: { type: DocType; id: 
         ) : !ready ? (
           <LoadingState label="Preparing the document…" />
         ) : (
-          <DocumentPages type={type} layout={layout} letterhead={letterhead.data ?? null} data={data.data} printedBy={session?.user.fullName ?? ""} zoom={zoom} pagesRef={pagesRef} />
+          <div ref={pagesRef} className="space-y-4">
+            {data.data.map((d, i) => (
+              <DocumentPages key={d.barcode ?? i} type={type} layout={layout} letterhead={letterhead.data ?? null} data={d} printedBy={session?.user.fullName ?? ""} zoom={zoom} />
+            ))}
+          </div>
         )}
       </div>
     </Dialog>

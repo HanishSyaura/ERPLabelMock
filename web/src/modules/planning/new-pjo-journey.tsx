@@ -48,7 +48,7 @@ export function NewPjoJourneyPage() {
   const routines = useRoutines();
   const [step, setStep] = useState<StepId>("product");
   const [pick, setPick] = useState<Pick | null>(null);
-  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", customerRef: "", requiredDate: "", priority: "NORMAL", remarks: "" });
+  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", customerRef: "", requiredDate: "", priority: "NORMAL", orderType: "", soItemRemark: "", remarks: "" });
   const [routineId, setRoutineId] = useState("");
   const [releaseOrder, setReleaseOrder] = useState(can("planning.pjo.release"));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -128,6 +128,8 @@ export function NewPjoJourneyPage() {
         requiredDate: order.requiredDate || null,
         priority: order.priority,
         customerRef: order.customerRef,
+        orderType: order.orderType,
+        soItemRemark: order.soItemRemark,
         remarks: order.remarks,
       });
       setPjo(p);
@@ -191,6 +193,8 @@ export function NewPjoJourneyPage() {
                 </Select>
               )}
             </Field>
+            <Field label="Type" hint="Printed on the Production Order, e.g. NEW">{(p) => <Input {...p} maxLength={30} value={order.orderType} onChange={(e) => setOrder((o) => ({ ...o, orderType: e.target.value }))} />}</Field>
+            <Field label="Sales order item remark" className="sm:col-span-2">{(p) => <Input {...p} maxLength={500} value={order.soItemRemark} onChange={(e) => setOrder((o) => ({ ...o, soItemRemark: e.target.value }))} />}</Field>
             <Field label="Remarks" className="sm:col-span-2">{(p) => <Textarea {...p} rows={2} value={order.remarks} onChange={(e) => setOrder((o) => ({ ...o, remarks: e.target.value }))} />}</Field>
           </div>
           <div className="mt-5 border-t border-line pt-4">

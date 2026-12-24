@@ -218,6 +218,8 @@ body {
 .doc-paper *::after {
   border-color: var(--doc-line);
 }
+/* The customer's Production Order sheet: black serif type, as on the paper form. */
+.doc-sheet { font-family: "Times New Roman", Tinos, "Liberation Serif", serif; line-height: 1.25; --doc-ink: #000000; }
 .doc-accent-primary { --doc-accent: #1d4ed8; --doc-accent-soft: #e8efff; }
 .doc-accent-neutral { --doc-accent: #111827; --doc-accent-soft: #eef1f5; }
 .doc-accent-success { --doc-accent: #15803d; --doc-accent-soft: #e7f6ec; }
@@ -228,9 +230,13 @@ body {
 .doc-paper .doc-accent-text { color: var(--doc-accent); }
 .doc-paper .doc-accent-border { border-color: var(--doc-accent); }
 .doc-paper .doc-table th { background: var(--doc-accent-soft); }
+.doc-paper .doc-rule,
+.doc-paper .doc-table-plain th { border-color: var(--doc-ink); }
 .doc-paper .doc-marked { background: var(--doc-ink); color: #ffffff; }
 .doc-paper .doc-barcode canvas,
 .doc-paper .doc-barcode img { max-height: 100%; max-width: 100%; margin-left: auto; }
+.doc-paper .doc-barcode-left canvas,
+.doc-paper .doc-barcode-left img { margin-left: 0; }
 .doc-page { flex-shrink: 0; overflow: hidden; box-shadow: 0 1px 4px rgb(15 23 42 / 0.18); }
 .print-docs { display: none; }
 .doc-export { position: fixed; left: -100000px; top: 0; }

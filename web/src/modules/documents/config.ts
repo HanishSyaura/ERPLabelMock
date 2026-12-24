@@ -35,11 +35,13 @@ export interface DocLayout {
 export interface SectionDef {
   key: string;
   label: string;
-  kind: "fields" | "table" | "text" | "image" | "revision";
+  kind: "fields" | "table" | "text" | "image" | "revision" | "lines" | "winding" | "route";
   /** Table columns, in the default order. */
   columns?: { key: string; label: string; align?: "right" | "center"; blank?: boolean; off?: boolean }[];
   /** Off by default (the user can turn it on). */
   off?: boolean;
+  /** Customer's sheet look: a table without a grid, a text under a ruled heading. */
+  plain?: boolean;
   /** Printed without a heading unless the template gives it one. */
   untitled?: boolean;
 }
@@ -56,6 +58,8 @@ export interface DocTypeDef {
   orientation?: "portrait" | "landscape";
   /** Built-in layout is the title and the sections only (under the letterhead picture, when there is one): no company text, document no. / date or footer. */
   bare?: boolean;
+  /** The customer's own sheet: letterhead picture, title centred under it, serif type, no footer. */
+  sheet?: boolean;
   /** Section that came with the present content: a template saved without it takes the built-in content. */
   since?: string;
 }
@@ -68,18 +72,21 @@ export const DOC_TYPES: DocTypeDef[] = [
   {
     type: "PJO",
     label: "Production Job Order",
-    title: "Production Job Order",
-    hint: "Order sheet: order details, product, artwork, materials and its Job Orders.",
+    title: "PRODUCTION ORDER",
+    hint: "The customer's Production Order sheet: order, label, printing direction, pick list and the process route with one barcode (the job no.).",
     sections: [
-      { key: "order", label: "Order details", kind: "fields" },
-      { key: "product", label: "Product", kind: "fields" },
-      { key: "artwork", label: "Artwork", kind: "image" },
-      { key: "components", label: "Materials (BOM)", kind: "table", columns: [col("materialCode", "Material Code"), col("description", "Description"), col("quantity", "Qty", "right"), col("uom", "UOM")] },
-      { key: "jobOrders", label: "Job Orders", kind: "table", columns: [col("woNo", "Job Order"), col("status", "Status"), col("quantity", "Qty", "right"), col("plannedDate", "Planned"), col("priority", "Priority")] },
-      { key: "remarks", label: "Remarks", kind: "text" },
+      { key: "order", label: "Order details", kind: "lines", untitled: true },
+      { key: "product", label: "Label", kind: "lines", untitled: true },
+      { key: "direction", label: "Printing direction", kind: "winding", untitled: true },
+      { key: "artwork", label: "Artwork", kind: "image", off: true },
+      { key: "pickList", label: "Work Order Pick List", kind: "table", plain: true, columns: [col("no", "No."), col("materialCode", "Material Code"), col("description", "Description"), col("uom", "UOM"), col("required", "Qty Required", "right")] },
+      { key: "route", label: "Process route", kind: "route", untitled: true },
+      { key: "remarks", label: "Remark", kind: "text", plain: true },
+      { key: "signoff", label: "Prepared / approved by", kind: "lines", untitled: true },
     ],
-    signatures: ["Prepared by", "Approved by"],
-    barcode: true,
+    signatures: [],
+    sheet: true,
+    since: "pickList",
   },
   {
     type: "JOB_ORDER",
@@ -188,8 +195,9 @@ export const FOOTER_TOKENS = ["{docNo}", "{printedBy}", "{printedAt}", "{page}",
 export function defaultLayout(t: DocType): DocLayout {
   const d = docTypeDef(t);
   const full = !d.bare;
+  const sheet = !!d.sheet;
   return {
-    page: { size: "A4", orientation: d.orientation ?? "portrait", marginMm: full ? 12 : 10, fontSizePt: full ? 9 : 8, accent: full ? "primary" : "neutral", density: full ? "comfortable" : "compact" },
+    page: { size: "A4", orientation: d.orientation ?? "portrait", marginMm: full && !sheet ? 12 : 10, fontSizePt: full ? 9 : 8, accent: full && !sheet ? "primary" : "neutral", density: full && !sheet ? "comfortable" : "compact" },
     header: {
       showLetterhead: true,
       showLogo: full,
@@ -197,20 +205,20 @@ export function defaultLayout(t: DocType): DocLayout {
       showCompanyName: full,
       showAddress: full,
       showContact: full,
-      showRegistration: false,
+      showRegistration: sheet,
       title: d.title,
       subtitle: "",
-      showDocNo: full,
-      showDocDate: full,
+      showDocNo: full && !sheet,
+      showDocDate: full && !sheet,
       showBarcode: !!d.barcode,
-      repeat: "all",
-      divider: true,
+      repeat: sheet ? "first" : "all",
+      divider: !sheet,
       extraText: "",
     },
     sections: d.sections.map((s) => ({ key: s.key, enabled: !s.off, title: s.untitled ? "" : s.label, ...(s.columns ? { columns: s.columns.filter((c) => !c.off).map((c) => c.key) } : {}) })),
     notes: { title: d.notes ? "Declaration" : "", text: d.notes ?? "" },
     signatures: d.signatures.map((label) => ({ label })),
-    footer: full ? { left: "{company}", center: "Printed {printedAt} by {printedBy}", right: "", showPageNumbers: true, divider: true } : { left: "", center: "", right: "", showPageNumbers: false, divider: false },
+    footer: full && !sheet ? { left: "{company}", center: "Printed {printedAt} by {printedBy}", right: "", showPageNumbers: true, divider: true } : { left: "", center: "", right: "", showPageNumbers: false, divider: false },
   };
 }
 

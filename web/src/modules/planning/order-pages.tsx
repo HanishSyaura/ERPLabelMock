@@ -213,7 +213,7 @@ function MaterialInfo({ p }: { p: PjoDetail }) {
 }
 
 function EditPjoDialog({ p, onClose }: { p: PjoDetail; onClose: () => void }) {
-  const [f, setF] = useState({ orderQty: p.orderQty, requiredDate: p.requiredDate?.slice(0, 10) ?? "", priority: p.priority as string, remarks: p.remarks ?? "" });
+  const [f, setF] = useState({ orderQty: p.orderQty, requiredDate: p.requiredDate?.slice(0, 10) ?? "", priority: p.priority as string, orderType: p.orderType ?? "", soItemRemark: p.soItemRemark ?? "", remarks: p.remarks ?? "" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   return (
     <FormDialog
@@ -235,6 +235,8 @@ function EditPjoDialog({ p, onClose }: { p: PjoDetail; onClose: () => void }) {
               </Select>
             )}
           </Field>
+          <Field label="Type" hint="Printed on the Production Order, e.g. NEW" error={field("orderType")}>{(x) => <Input {...x} maxLength={30} value={f.orderType} onChange={set("orderType")} />}</Field>
+          <Field label="Sales order item remark" className="sm:col-span-2" error={field("soItemRemark")}>{(x) => <Input {...x} maxLength={500} value={f.soItemRemark} onChange={set("soItemRemark")} />}</Field>
           <Field label="Remarks" className="sm:col-span-2" error={field("remarks")}>{(x) => <Input {...x} value={f.remarks} onChange={set("remarks")} />}</Field>
         </>
       )}
@@ -340,6 +342,8 @@ export function PjoDetailPage() {
               </Info>
             )}
             {p.customerPoRef && <Info label="Customer PO no.">{p.customerPoRef}</Info>}
+            {p.orderType && <Info label="Type">{p.orderType}</Info>}
+            {p.soItemRemark && <Info label="Sales order item remark">{p.soItemRemark}</Info>}
             {p.wmsReceiptRef && <Info label="WMS receipt no.">{p.wmsReceiptRef}</Info>}
             <Info label="Order quantity">{formatQty(p.orderQty)} {p.uom}</Info>
             {p.splitJobs && <Info label="In Job Orders">{formatQty(p.allocatedQty)} {p.uom}</Info>}

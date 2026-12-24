@@ -24,6 +24,7 @@ import { checkUoms } from "../masterdata/references.routes";
 import * as svc from "./orders.service";
 import { appliedDates, refreshEstimates } from "./estimate.service";
 import { customerRequirements } from "./customer-requirements";
+import { productionSheet } from "./production-sheet";
 import { jobReconciliation } from "./reconciliation";
 import { activeReasons } from "./reasons";
 import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
@@ -51,6 +52,8 @@ const pjoSchema = z.object({
   productRef: text(120),
   salesOrderRef: text(60),
   customerPoRef: text(60),
+  soItemRemark: text(500),
+  orderType: text(30),
   remarks: text(500),
   /** The way from before 2026-12-23 (several Job Orders made by hand): only for development and test data. */
   splitJobs: z.boolean().optional(),
@@ -271,6 +274,11 @@ export function orderRoutes(deps: Deps) {
     );
   });
 
+  /** Content of the printed Production Order. */
+  r.get("/production-job-orders/:id/sheet", requirePermission("planning.pjo.view"), async (req, res) => {
+    res.json(ok(await productionSheet(db, params(req, idParam).id)));
+  });
+
   r.get("/production-job-orders/:id", requirePermission("planning.pjo.view"), async (req, res) => {
     const { id } = params(req, idParam);
     const p = await db.productionJobOrder.findUnique({
@@ -301,6 +309,8 @@ export function orderRoutes(deps: Deps) {
         productRef: p.productRef,
         salesOrderRef: p.salesOrderRef,
         customerPoRef: p.customerPoRef,
+        soItemRemark: p.soItemRemark,
+        orderType: p.orderType,
         wmsReceiptRef: p.wmsReceiptRef,
         orderQty: q(p.orderQty),
         uom: p.uom,
