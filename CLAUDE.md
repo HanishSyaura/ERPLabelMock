@@ -175,6 +175,12 @@ Run typecheck, test and build before declaring work done.
   drawing of a label (black on white, text as large as fits), `printLabels()` the only
   way to print one. Machine / Job Order barcodes always hold the scanned code.
   Shipping labels freeze values and look when made.
+- **One dashboard per module (2026-12-24, user request):** only MES calls it **Production Whiteboard** (`/`); Core (`/master-data`), Sales (`/sales`),
+  WMS (`/wms`) and Configuration (`/system`) have a page **Dashboard**, first in their menu; Purchase gets one with its pages. All are listed in
+  `DASHBOARDS` (`web/src/modules/dashboards/sources.tsx`: API path, permission, sections); `AreaDashboard` draws the pages, `components/dashboard.tsx`
+  holds what they share (Board, Arrange, `FigureCards`). **Home (`/modules`)** has "My dashboard" (`home-dashboard.tsx`): each user picks and orders
+  sections from every dashboard they may view (kept per user in the browser; `onHome` = there until they choose). New section = add it to its
+  dashboard only. Figures come from the server (`documents/area-dashboards.routes.ts`), prices never. `server/tests/area-dashboards.test.ts`.
 - **Production Whiteboard (2026-12-17, user request):** the dashboard renamed (page `/`, open to every
   signed-in user, never a permission on the page). Sections in `SECTIONS` (`web/src/pages/dashboard.tsx`):
   a section shows only when the server sent its data (the server decides by permission); each user
@@ -240,7 +246,7 @@ Run typecheck, test and build before declaring work done.
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
   (System), and Purchase, Sales, WMS shown as "Coming soon" only – don't build them. The sidebar lists the menu
   of the area on screen. `/` stays the Production Whiteboard, in the MES colour like every page with the MES menu. New menu module = add its id to an area.
-- **Core home (2026-12-23, user request):** `/master-data` (`pages/core-home.tsx`, first page of Core): records per master, needs
+- **Core Dashboard (2026-12-23, user request; Core home until 2026-12-24):** `/master-data` (sections in `pages/core-home.tsx`, first page of Core): records per master, needs
   action, latest changes, all from `GET /master-data/overview` (`masterdata/overview.routes.ts`), only for masters the user may
   view. Needs action lists only what an existing rule stops or limits (rule named in the code), never an empty optional entry. Latest
   changes come from the audit trail without old / new values. New master page = add it to `MASTERS` there too. `server/tests/core-overview.test.ts`.

@@ -6,7 +6,6 @@ import {
   Factory,
   FileImage,
   FlaskConical,
-  House,
   LayoutDashboard,
   PackageOpen,
   Route,
@@ -68,7 +67,7 @@ export interface NavModule {
 
 /** First page of Core: open to everybody who may view at least one master. */
 export const CORE_HOME: NavPage = {
-  id: "core-home", label: "Core home", path: "/master-data", exact: true, permission: "bom.view", phase: 2, built: true,
+  id: "core-home", label: "Dashboard", path: "/master-data", exact: true, permission: "bom.view", phase: 2, built: true,
   anyPermission: ["bom.view", "planning.master.view", "shopfloor.routine.view", "qc.defect.view", "qc.iqc.view", "planning.mrs.view", "qc.colour.view"],
   summary: "How much master data there is, what is missing and what changed last.",
 };
@@ -142,6 +141,7 @@ const ALL_MODULES: NavModule[] = [
     label: "Sales (demo)",
     icon: TrendingUp,
     pages: [
+      { id: "sales-dashboard", label: "Dashboard", path: "/sales", exact: true, permission: "sales.order.view", anyPermission: ["sales.quotation.view", "sales.order.view", "sales.delivery.view"], phase: 7, built: true, summary: "Drafts to finish, deliveries by date and delivery orders to issue." },
       { id: "quotation", label: "Quotation", path: "/sales/quotation", permission: "sales.quotation.view", phase: 7, built: true, summary: "Demo: price list by MOQ for a customer's Part Codes, transferred to draft Master Cards." },
       { id: "sales-order", label: "Sales order", path: "/sales/order", permission: "sales.order.view", phase: 7, built: true, summary: "Demo: customer orders from released Master Cards, sent to production as Production Job Orders." },
       { id: "delivery-order", label: "Delivery order", path: "/sales/delivery-order", permission: "sales.delivery.view", phase: 7, built: true, summary: "Demo: cartons labelled for direct delivery, on a draft that Sales checks and issues." },
@@ -153,6 +153,7 @@ const ALL_MODULES: NavModule[] = [
     label: "WMS (demo)",
     icon: Warehouse,
     pages: [
+      { id: "wms-dashboard", label: "Dashboard", path: "/wms", exact: true, permission: "wms.view", phase: 7, built: true, summary: "Material requests to act on, lots waiting for IQC and what suppliers still owe." },
       { id: "material-request", label: "Material request", path: "/wms/material-request", permission: "wms.view", phase: 7, built: true, summary: "Demo: material the MES asks for at the release of an order; stock is checked and booked, and what is short goes on a purchase request." },
       { id: "wms-stock", label: "Stock", path: "/wms/stock", permission: "wms.view", phase: 7, built: true, summary: "Demo: material per lot, what is booked and what is free." },
       { id: "finished-goods", label: "Finished goods", path: "/wms/finished-goods", permission: "wms.view", phase: 7, built: true, summary: "Demo: labelled cartons kept in stock, per OQC lot." },
@@ -203,6 +204,7 @@ const ALL_MODULES: NavModule[] = [
     icon: ShieldCheck,
     supporting: true,
     pages: [
+      { id: "configuration-dashboard", label: "Dashboard", path: "/system", exact: true, permission: "system.users.view", anyPermission: ["system.users.view", "system.roles.view", "system.audit.view", "system.documents.manage", "qc.label.view"], phase: 1, built: true, summary: "Users, roles, templates, failed sign-ins and the latest changes." },
       { id: "users", label: "Users", group: "Users & Roles", tab: "Users", path: "/system/users", permission: "system.users.view", phase: 1, built: true, summary: "User accounts, role assignment and password resets." },
       { id: "roles", label: "Roles & Permissions", group: "Users & Roles", tab: "Roles & Permissions", path: "/system/roles", permission: "system.roles.view", phase: 1, built: true, summary: "Role templates and configurable permissions." },
       { id: "document-templates", label: "Document Templates", group: "Templates", tab: "Documents", path: "/system/document-templates", permission: "system.documents.manage", phase: 1, built: true, summary: "Design every printed document (Job Order, MRS, Master Card, QC reports…): letterhead, header, content sections, footer and signatures; print or PDF." },
@@ -236,7 +238,7 @@ export interface Area {
 }
 export const AREAS: Area[] = [
   { id: "core", label: "Core", summary: "Products, customers, suppliers, machines and other master data.", icon: Database, modules: ["master-data"], sections: [
-    { id: "home", label: "Core home", icon: House, pages: ["core-home"] },
+    { id: "home", label: "Dashboard", icon: LayoutDashboard, pages: ["core-home"] },
     { id: "parts", label: "Products & Units", icon: Package, pages: ["product-master", "part-group-master", "part-category-master", "unit-of-measure"] },
     { id: "tooling", label: "Print Tooling", icon: Stamp, pages: ["print-tool-master"] },
     { id: "machines", label: "Machines & Process", icon: Cog, pages: ["process", "routine-master", "machine", "machine-category", "handheld-device", "shift-calendar"] },
@@ -245,10 +247,17 @@ export const AREAS: Area[] = [
     { id: "warehouses", label: "Warehouses", icon: Warehouse, pages: ["warehouse-master"] },
   ] },
   { id: "purchase", label: "Purchase", summary: "", icon: ShoppingCart, modules: [], comingSoon: true },
-  { id: "sales", label: "Sales", summary: "Demo: quotation, sales order and delivery order.", icon: TrendingUp, modules: ["sales"] },
+  { id: "sales", label: "Sales", summary: "Demo: quotation, sales order and delivery order.", icon: TrendingUp, modules: ["sales"], sections: [
+    { id: "home", label: "Dashboard", icon: LayoutDashboard, pages: ["sales-dashboard"] },
+    { id: "sales", label: "Sales (demo)", icon: TrendingUp, pages: ["quotation", "sales-order", "delivery-order"] },
+  ] },
   { id: "mes", label: "MES", summary: "Master Card, planning, material, shopfloor and QC.", icon: Factory, modules: ["bom", "planning", "material", "shopfloor", "qc", "sample", "reports"] },
-  { id: "wms", label: "WMS", summary: "Demo: material requests, stock, finished goods and purchase requests.", icon: Warehouse, modules: ["wms"] },
+  { id: "wms", label: "WMS", summary: "Demo: material requests, stock, finished goods and purchase requests.", icon: Warehouse, modules: ["wms"], sections: [
+    { id: "home", label: "Dashboard", icon: LayoutDashboard, pages: ["wms-dashboard"] },
+    { id: "wms", label: "WMS (demo)", icon: Warehouse, pages: ["material-request", "wms-stock", "finished-goods", "purchase-request"] },
+  ] },
   { id: "configuration", label: "Configuration", summary: "Users, roles, templates and audit trail.", icon: Settings, modules: ["system"], sections: [
+    { id: "home", label: "Dashboard", icon: LayoutDashboard, pages: ["configuration-dashboard"] },
     { id: "users", label: "Users & Roles", icon: Users, pages: ["users", "roles"] },
     { id: "templates", label: "Templates", icon: LayoutTemplate, pages: ["document-templates", "label-templates"] },
     { id: "audit", label: "Audit Trail", icon: ScrollText, pages: ["audit"] },
@@ -260,6 +269,7 @@ export const areaOfModule = (moduleId: string) => AREAS.find((a) => a.modules.in
 /** Area of the page on screen; a master data page that is not in the menu (Die Cut Master) is still Core. */
 export const areaOfPath = (pathname: string) => areaOfModule(locateNav(pathname)?.module.id ?? (pathname.startsWith("/master-data/") ? "master-data" : ""));
 
+/** The dashboard of MES. Every other area calls its own "Dashboard" (user request 2026-12-24). */
 export const DASHBOARD = { label: "Production Whiteboard", path: "/", icon: LayoutDashboard };
 export const JOURNEYS = { label: "User Journeys", path: "/flows", icon: Route };
 
