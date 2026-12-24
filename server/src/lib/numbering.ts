@@ -7,6 +7,13 @@ import { errors } from "./errors";
  * the record: the row lock serialises concurrent creators.
  */
 export async function nextNumber(tx: Tx, key: string, now: Date): Promise<string> {
+  const { prefix, padding, value, year, yearly } = await takeNumber(tx, key, now);
+  const num = String(value).padStart(padding, "0");
+  return yearly ? `${prefix}-${year}-${num}` : `${prefix}-${num}`;
+}
+
+/** Takes the next value of a sequence, for numbers written another way (sales orders). */
+export async function takeNumber(tx: Tx, key: string, now: Date) {
   const rows = await tx.$queryRaw<{ prefix: string; padding: number; next_value: number; yearly: number; year: number | null }[]>`
     SELECT prefix, padding, next_value, yearly, year FROM number_sequences WHERE \`key\` = ${key} FOR UPDATE`;
   const seq = rows[0];
@@ -14,9 +21,9 @@ export async function nextNumber(tx: Tx, key: string, now: Date): Promise<string
   const year = now.getUTCFullYear();
   let value = Number(seq.next_value);
   if (seq.yearly && seq.year !== year) value = 1;
-  await tx.numberSequence.update({ where: { key }, data: { nextValue: value + 1, year: seq.yearly ? year : null } });
-  const num = String(value).padStart(Number(seq.padding), "0");
-  return seq.yearly ? `${seq.prefix}-${year}-${num}` : `${seq.prefix}-${num}`;
+  // Raw: a sequence somebody else first used at the same moment is locked here but not in this transaction's snapshot, so a Prisma update would not find it.
+  await tx.$executeRaw`UPDATE number_sequences SET next_value = ${value + 1}, year = ${seq.yearly ? year : null}, updated_at = ${now} WHERE \`key\` = ${key}`;
+  return { prefix: seq.prefix, padding: Number(seq.padding), value, year, yearly: !!seq.yearly };
 }
 
 /** Sequences the system ships with (inserted by the seed when missing). */

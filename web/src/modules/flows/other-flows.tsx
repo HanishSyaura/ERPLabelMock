@@ -117,7 +117,7 @@ export function FinishFlow({ flow }: { flow: SystemFlow }) {
   const p = useFlowParams();
   const [q, setQ] = useState("");
   const pjoId = p.get("pjo");
-  const list = usePjos({ page: 1, pageSize: 25, q, stage: "in_progress" });
+  const list = usePjos({ page: 1, pageSize: 25, q, stage: "started" });
   const step = pjoId ? "finish" : "order";
   return (
     <FlowShell flow={flow} current={step} onSelect={(s) => s === "order" && p.set({ pjo: null })} locked={(s) => s === "finish" && !pjoId}>

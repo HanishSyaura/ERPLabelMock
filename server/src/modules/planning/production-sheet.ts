@@ -103,7 +103,7 @@ export async function productionSheet(db: Db, pjoId: string) {
     area: customer?.area ?? null,
     salesOrderRef: p.salesOrderRef,
     // An order made by hand has its customer PO in the reference; one from Sales has the customer's name there.
-    customerPoRef: p.customerPoRef ?? (p.salesOrderRef ? null : p.customerRef),
+    customerPoRef: p.customerPoRef ?? (p.salesOrderLine ? null : p.customerRef),
     createdAt: p.createdAt,
     requiredDate: p.requiredDate,
     uom: p.uom,

@@ -48,7 +48,7 @@ export function NewPjoJourneyPage() {
   const routines = useRoutines();
   const [step, setStep] = useState<StepId>("product");
   const [pick, setPick] = useState<Pick | null>(null);
-  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", customerRef: "", requiredDate: "", priority: "NORMAL", orderType: "", soItemRemark: "", remarks: "" });
+  const [order, setOrder] = useState({ orderQty: "", uom: "PCS", salesOrderRef: "", customerRef: "", requiredDate: "", priority: "NORMAL", orderType: "", soItemRemark: "", remarks: "" });
   const [routineId, setRoutineId] = useState("");
   const [releaseOrder, setReleaseOrder] = useState(can("planning.pjo.release"));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -127,6 +127,7 @@ export function NewPjoJourneyPage() {
         uom: order.uom,
         requiredDate: order.requiredDate || null,
         priority: order.priority,
+        salesOrderRef: order.salesOrderRef,
         customerRef: order.customerRef,
         orderType: order.orderType,
         soItemRemark: order.soItemRemark,
@@ -180,6 +181,7 @@ export function NewPjoJourneyPage() {
                 </Select>
               )}
             </Field>
+            <Field label="Sales order no." hint="The order number comes from it: SO2600016182 gives P26-16182-01. Without one it is PJO and the year.">{(p) => <Input {...p} maxLength={60} value={order.salesOrderRef} onChange={(e) => setOrder((o) => ({ ...o, salesOrderRef: e.target.value }))} />}</Field>
             <Field label="Customer PO / reference">{(p) => <Input {...p} value={order.customerRef} onChange={(e) => setOrder((o) => ({ ...o, customerRef: e.target.value }))} />}</Field>
             <Field label="Required date">{(p) => <Input {...p} type="date" value={order.requiredDate} onChange={(e) => setOrder((o) => ({ ...o, requiredDate: e.target.value }))} />}</Field>
             <Field label="Priority">
@@ -341,7 +343,7 @@ export function NewPjoJourneyPage() {
           <NextJourney
             items={[
               { label: "Issue material", detail: "The WMS checks and books the stock, then the store issues the booked lots.", action: <Link to="/planning/material-requisition-sheet" className="text-xs text-primary hover:underline">MRS</Link> },
-              { label: "Run the job", detail: "Operators scan the order's barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/production-job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
+              { label: "Run the job", detail: "Operators scan the order's barcode on the handheld: Check In, record output, Check Out per process.", action: <Link to="/planning/production-job-order?stage=in_progress" className="text-xs text-primary hover:underline">Orders in progress</Link> },
               { label: "OQC", detail: "Offer the finished labels to QC; a passed lot is released.", action: <Link to="/qc/oqc-check-in-out" className="text-xs text-primary hover:underline">OQC</Link> },
               { label: "Shipping labels", detail: "Print carton labels for the released quantity.", action: <Link to="/qc/shipping-label" className="text-xs text-primary hover:underline">Labels</Link> },
               { label: "Complete the order", detail: "Close the Production Job Order from its page (Completion card)." },

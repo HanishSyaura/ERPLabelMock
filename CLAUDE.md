@@ -111,7 +111,7 @@ Run typecheck, test and build before declaring work done.
   Measurement), later changes never touch a card. New Master Card never asks again for what the Part Code has: `findMaterials()` also
   makes its Part Master materials the first Component Code rows; a specification in words is named there, to be chosen. Form: `artwork-details.tsx`, shared with New Master Card.
   The window that makes one is called **New Part Code** (user request 2026-12-23) and says to key it in before the quotation;
-  there is no quotation in this system, so nothing checks it. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
+  the quotation form (Sales, demo) opens the same window from an item without a Part Code and takes the new code (user request 2026-12-24; Sales / Customer Service has `bom.create` for it); nothing checks the order. Transfer to Master Card opens the draft form. A released Master Card has New sales order (`sales.order.manage`), which opens the form with its customer and Part Code. A new card starts with Sample Count 0. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –
@@ -161,6 +161,9 @@ Run typecheck, test and build before declaring work done.
   **Letterhead picture (2026-12-23, user request):** `document_settings.letterhead`, one PNG / JPEG of the whole letterhead (Document Templates ›
   Company letterhead). When set it prints across the top of every document, the Master Card included, in place of logo and company text;
   `header.showLetterhead` turns it off per template (missing on an older template = on).
+- **Order numbers (2026-12-24, user request):** sales order `SO<YY><8 digits>` (`SO2600016182`), Production Job Order
+  `P<YY>-<last 5 digits of the sales order>-<NN>` (`P26-16182-02`, NN = running number within that sales order, never reused), made only by
+  `nextSoNo()` / `nextPjoNo()` (`planning/order-no.ts`). Without a sales order no. (sample, order by hand) it stays `PJO-<year>-<number>`.
 - **Production Order sheet (2026-12-24, user request):** the PJO prints as the customer's own form (`DocTypeDef.sheet`, serif, letterhead
   picture, no footer): `productionOrder()` in `documents/data.ts`, content only from `productionSheet()` (`planning/production-sheet.ts`,
   `GET …/production-job-orders/:id/sheet`). **One barcode = the job no.**, never one per process; a draft prints the same from its Master Card.
@@ -477,11 +480,11 @@ Run typecheck, test and build before declaring work done.
   never mix them; Job Orders are never completed automatically. Quantity rules
   only in `processQuantities()` / `checkAddition()`. Output rows are
   append-only; never move historical output between machines.
-- **Planning ops & material (`server/src/modules/planning/{daily,material,completion}.service.ts`):**
-  No Pre-Plan (removed 2026-11-23): Daily Job Information reads Job Orders
-  directly (Planned = released PJO, no session yet; In Progress = has a
-  session, not completed; Completed = completed that day). PJO list stages:
-  planned / in_progress / completed (`PJO_STAGE`, orders.routes.ts). MRS lines come only from the PJO's frozen BOM
+- **Planning ops & material (`server/src/modules/planning/{material,completion}.service.ts`):**
+  No Pre-Plan (removed 2026-11-23), no Daily jobs (removed 2026-12-24, user request: it repeated the tabs of the
+  order list). PJO list stages = its tabs: planned / in_progress / to_finish (job done, only Finish order left) /
+  completed, and what runs now, output today per step and finished quantity, all only in `pjo-progress.ts`
+  (`stage=started` = in progress + to finish; `floor=`, `completedOn=` filters). MRS lines come only from the PJO's frozen BOM
   revision. Every material movement goes through `recordMovement()` inside
   `idempotent()`; limits live there (issue ≤ requested; additional only
   after full issue + reason; return / reject / scrap ≤ out on line).

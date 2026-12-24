@@ -245,7 +245,7 @@ function OldPartRedirect() {
   const { id } = useParams();
   return <Navigate to={`/master-data/product-master/${id}${useLocation().search}`} replace />;
 }
-/** The Job Order list and Daily Job Information are part of Production Job Order; the old schedule tab is Machine Schedule. */
+/** The Job Order list and Daily Job Information (its day and section, see `dailyTarget`) are part of Production Job Order; the old schedule tab is Machine Schedule. */
 function JobOrderListRedirect({ tab }: { tab?: string }) {
   const next = new URLSearchParams(useLocation().search);
   if (next.get("tab") === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
@@ -312,12 +312,12 @@ export const PAGE_ROUTES: RouteObject[] = [
     // Product Master became Product Master (2026-12-23).
     ["/master-data/part-master", "/master-data/product-master"],
     ["/master-data/part-master/new", "/master-data/product-master/new"],
-    ["/planning/pre-plan", "/planning/production-job-order?tab=daily"],
+    ["/planning/pre-plan", "/planning/production-job-order?stage=planned"],
     ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
     ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
     ["/shopfloor/mrs-reject", "/planning/material-movement?type=REJECT"],
     ["/shopfloor/scrap-bad-material", "/planning/material-movement?type=SCRAP"],
-    ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=in_progress"],
+    ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=to_finish"],
     ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
   ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
   { path: "/master-data/part-master/:id", element: <OldPartRedirect /> },

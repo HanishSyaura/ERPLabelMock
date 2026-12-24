@@ -14,7 +14,6 @@ import { requestView } from "../wms/wms.routes";
 import { completePjo, completionCheck } from "./completion.service";
 import * as mat from "./material.service";
 import type { Actor } from "./orders.service";
-import { dailyView } from "./daily.service";
 import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
@@ -31,17 +30,11 @@ const txnId = z.string().trim().min(8).max(64);
 
 const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
 
-/** Daily Job Information and Production Order Complete Utility (mounted at /planning). */
+/** Production Order Complete Utility (mounted at /planning). */
 export function planningOpsRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
-
-  // ----- Daily Job Information ----------------------------------------------
-  r.get("/daily", requirePermission("planning.daily.view"), async (req, res) => {
-    const f = query(req, z.object({ date: day.optional() }));
-    res.json(ok(await dailyView(db, f.date ?? dayKey(deps.now()), deps.now())));
-  });
 
   // ----- Production Order Complete Utility ------------------------------------
   r.get("/completion", requirePermission("planning.pjo.view"), async (req, res) => {

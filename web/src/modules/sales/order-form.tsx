@@ -42,9 +42,11 @@ function SalesOrderForm({ order: x, customers }: { order?: SalesOrder; customers
   const toast = useToast();
   const qc = useQueryClient();
   const { field, handle, setError } = useFormError();
-  const [customerCode, setCustomerCode] = useState(x?.customerCode ?? customers.find((c) => c.id === params.get("customerId"))?.code ?? "");
+  // Opened from a quotation (customerId) or a Master Card (customer code and its Part Code).
+  const from = customers.find((c) => c.id === params.get("customerId") || c.code === params.get("customer"));
+  const [customerCode, setCustomerCode] = useState(x?.customerCode ?? from?.code ?? "");
   const [head, setHead] = useState({ orderDate: x?.orderDate.slice(0, 10) ?? todayInput(), customerPoNo: x?.customerPoNo ?? "", remarks: x?.remarks ?? "" });
-  const [lines, setLines] = useState<Line[]>(() => x?.lines.map((l) => ({ key: nextKey++, bomId: l.bomId, quantity: l.quantity, deliveryDate: l.urgent || (l.suggestedDate && l.deliveryDate > l.suggestedDate) ? l.deliveryDate.slice(0, 10) : "", urgent: l.urgent, urgentReason: l.urgentReason ?? "", unitPrice: l.priceSource ? "" : l.unitPrice })) ?? [newLine()]);
+  const [lines, setLines] = useState<Line[]>(() => x?.lines.map((l) => ({ key: nextKey++, bomId: l.bomId, quantity: l.quantity, deliveryDate: l.urgent || (l.suggestedDate && l.deliveryDate > l.suggestedDate) ? l.deliveryDate.slice(0, 10) : "", urgent: l.urgent, urgentReason: l.urgentReason ?? "", unitPrice: l.priceSource ? "" : l.unitPrice })) ?? [{ ...newLine(), bomId: (from && params.get("bomId")) || "" }]);
   const customer = customers.find((c) => c.code === customerCode);
   const labels = useSalesLabels(customer?.id ?? "");
   // Production is asked about the lines that are complete, together: they wait for the same machines.
