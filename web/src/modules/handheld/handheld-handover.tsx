@@ -8,7 +8,7 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { HandoverFloorView, type HandoverFloor } from "@/modules/shopfloor/handover-floor";
 import { useProcesses } from "@/modules/planning/api";
 import { useAuth } from "@/stores/auth";
-import { ScreenTitle } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { TxButton, TxError, useTransaction } from "./transaction";
 import { Actions, Alert, allowLeave, FormScreen, Panel, RowButton, Section, TextInput } from "./ui";
 import { useSteps } from "./use-params";
@@ -36,6 +36,7 @@ interface FloorAnswer {
 }
 
 export function HandheldHandover() {
+  const listPath = useListPath("production");
   const navigate = useNavigate();
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -63,7 +64,7 @@ export function HandheldHandover() {
   const show = (h: Handover) => <Row key={h.id} h={h} onOpen={() => (setDone(null), steps.open({ id: h.id }))} />;
   return (
     <div className="space-y-5">
-      <ScreenTitle icon={ClipboardList} title="Shift handover" onBack={() => navigate("/hh?home=1")} />
+      <ScreenTitle icon={ClipboardList} title="Shift handover" onBack={() => navigate(listPath)} />
       {done && <Alert tone="success">{done}</Alert>}
       {record && (
         <Button size="xl" variant="primary" className="w-full" icon={<PenLine className="size-6" />} onClick={() => (setDone(null), steps.open({ do: "write" }))}>

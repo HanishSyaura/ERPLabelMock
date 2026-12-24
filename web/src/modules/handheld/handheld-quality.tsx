@@ -10,7 +10,7 @@ import { DISPOSITION_LABEL, DISPOSITIONS, useDefects, useInspections, useOqcCand
 import { attachPhotos, PhotoPicker } from "@/modules/qc/photos";
 import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
-import { ScreenTitle } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { ScanBox } from "./scan-box";
 import { TxButton, TxError, useTransaction } from "./transaction";
 import { Actions, Alert, allowLeave, Big, CheckCard, ErrorPanel, FormScreen, GuardForm, Loading, NumberInput, Panel, PassTiles, QtyInput, RowButton, Section, StepBar, TextInput, Tile } from "./ui";
@@ -76,6 +76,7 @@ const TITLE: Record<QcType, { title: string; icon: typeof PackageCheck; add: str
   OQC: { title: "Finished labels (OQC)", icon: ClipboardCheck, add: "Offer a Job Order to OQC" },
 };
 function Waiting({ type }: { type: QcType }) {
+  const listPath = useListPath("quality");
   const { can } = useAuth();
   const navigate = useNavigate();
   const steps = useSteps();
@@ -83,7 +84,7 @@ function Waiting({ type }: { type: QcType }) {
   const t = TITLE[type];
   return (
     <div className="space-y-5">
-      <ScreenTitle icon={t.icon} title={t.title} onBack={() => navigate("/hh?home=1")} />
+      <ScreenTitle icon={t.icon} title={t.title} onBack={() => navigate(listPath)} />
       {can(`qc.${type.toLowerCase()}.inspect`) && (
         <Button size="xl" variant="primary" className="w-full" icon={<Plus className="size-6" />} onClick={() => steps.open({ do: "new" })}>
           {t.add}

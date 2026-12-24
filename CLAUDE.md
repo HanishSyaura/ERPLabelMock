@@ -474,7 +474,7 @@ Run typecheck, test and build before declaring work done.
   handheld screens are separate mobile-first UI over the same API.
 - **Handheld look and logic (2026-12-24, user request: match the web):** `web/src/modules/handheld`. Every screen is built from `ui.tsx`
   (`Panel`, `RowButton`, `Tile`, `FormScreen`, `Actions` = the bar at the bottom …), never its own boxes; `shell.tsx` = header, sign-in, menu.
-  Start screen: one scan field for every barcode (`GET /shopfloor/handheld/scan/:code`, whole codes only), own work and what waits
+  Start screen: one scan field for every barcode (`GET /shopfloor/handheld/scan/:code`, whole codes only) and at most five buttons; every list (own work, what waits, the tasks of an area) is one step in on `/hh/module/:id`, never on the start screen
   (`/handheld/home`). Steps of a screen are in the address (`useSteps()`), so the phone's Back goes back one step; a form with entries asks first
   (`dirty`). Every write goes through `useTransaction()` (`clientTxnId`, server `idempotent()` / `idempotentIf()`): the same id with other figures is refused
   (`SAVED_EARLIER`), never answered with the old result. A session that runs out keeps the form behind the sign-in. Show an error screen only when there is no data (`!q.data`):

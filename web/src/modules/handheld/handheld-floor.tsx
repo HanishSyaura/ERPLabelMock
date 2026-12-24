@@ -8,7 +8,7 @@ import { api, qs } from "@/lib/api";
 import { formatDate, formatQty } from "@/lib/utils";
 import { useInspectionTemplates } from "@/modules/qc/api";
 import { useAuth } from "@/stores/auth";
-import { ScreenTitle } from "./handheld-home";
+import { ScreenTitle, useListPath } from "./handheld-home";
 import { ScanBox } from "./scan-box";
 import { TxButton, TxError, useTransaction } from "./transaction";
 import type { Session } from "./types";
@@ -263,6 +263,7 @@ const ROLL_STATUS: Record<Roll["status"], [string, Tone]> = { OPEN: ["Open", "su
 type RollAction = "MOVE" | "HOLD" | "RELEASE" | "USE";
 
 export function HandheldRolls() {
+  const listPath = useListPath("production");
   const navigate = useNavigate();
   const { can } = useAuth();
   const steps = useSteps();
@@ -304,7 +305,7 @@ export function HandheldRolls() {
     );
   return (
     <div className="mx-auto w-full max-w-xl space-y-4">
-      <ScreenTitle icon={Disc3} title="Rolls" onBack={() => navigate("/hh?home=1")} />
+      <ScreenTitle icon={Disc3} title="Rolls" onBack={() => navigate(listPath)} />
       <ScanBox label="Scan the roll label" placeholder="e.g. ROL-2026-000001" onScan={scan} busy={found.isFetching} />
       {found.error && !rows && <Alert tone="danger">{(found.error as Error).message}</Alert>}
       {rows && !roll && <Alert tone="danger">{rows.length ? "More than one roll matches. Scan the roll label." : `No roll ${code}.`}</Alert>}
