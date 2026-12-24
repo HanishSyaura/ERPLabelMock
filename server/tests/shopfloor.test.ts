@@ -376,7 +376,9 @@ describe("retry with changed figures and retry-safe writes (2026-12-24)", () => 
   });
 
   it("counts today by the working day, so a night shift keeps its count after midnight", async () => {
-    await w.admin.post("/planning/shifts", { code: "N", name: "Night", startTime: "20:00", endTime: "08:00", weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201);
+    // The working day is 24 hours from the earliest shift (`boardDays()`): 08:00 to 08:00 here.
+    for (const s of [{ code: "D", name: "Day", startTime: "08:00", endTime: "20:00" }, { code: "N", name: "Night", startTime: "20:00", endTime: "08:00" }])
+      await w.admin.post("/planning/shifts", { ...s, weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201);
     const at = (day: number, hour: number) => t.clock.advance(new Date(2026, 10, day, hour).getTime() - t.clock.now().getTime());
     at(10, 22);
     w.op = await t.login("op1");
