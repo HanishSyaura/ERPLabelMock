@@ -11,7 +11,7 @@ import { BOM_CODE, partCodeOf } from "../bom/art-no";
 const MAX_JOBS = 50;
 
 export async function trace(db: Db, code: string) {
-  const [roll, wo, pjo, label, batch, insp, issued, inBatches, iqc] = await Promise.all([
+  const [roll, wo, pjo, label, batch, insp, issued, inBatches, iqc, epc] = await Promise.all([
     db.productionRoll.findUnique({ where: { rollNo: code }, select: { workOrderId: true } }),
     db.workOrder.findUnique({ where: { woNo: code }, select: { id: true } }),
     db.productionJobOrder.findUnique({ where: { pjoNo: code }, select: { workOrders: { select: { id: true } } } }),
@@ -21,13 +21,14 @@ export async function trace(db: Db, code: string) {
     db.materialTransaction.findMany({ where: { lotRef: code }, select: { workOrderId: true }, distinct: ["workOrderId"] }),
     db.inkBatchComponent.findMany({ where: { lotRef: code }, select: { batchId: true } }),
     db.qcInspection.findMany({ where: { type: "IQC", lotRef: code }, orderBy: { checkedInAt: "desc" }, select: { id: true, inspNo: true, status: true, supplierName: true, qty: true, uom: true, checkedInAt: true, material: { select: { code: true, description: true } } } }),
+    db.epcTag.findUnique({ where: { epcNo: code }, select: { transactions: { select: { workOrderId: true } } } }),
   ]);
   const batchIds = [...(batch ? [batch.id] : []), ...inBatches.map((b) => b.batchId)];
   const inked = batchIds.length ? await db.inkBatchTransaction.findMany({ where: { batchId: { in: batchIds }, workOrderId: { not: null } }, select: { workOrderId: true }, distinct: ["workOrderId"] }) : [];
   // An IQC number leads on to the jobs that got its lot.
   const viaIqc = insp?.lotRef ? await db.materialTransaction.findMany({ where: { lotRef: insp.lotRef }, select: { workOrderId: true }, distinct: ["workOrderId"] }) : [];
-  const found = [roll && "Roll", wo && "Job Order", pjo && "Production Job Order", label && "Shipping label", batch && "Ink batch", insp && "Inspection", (issued.length || iqc.length || inBatches.length) && "Material lot"].filter((x): x is string => !!x);
-  const ids = [...new Set([roll?.workOrderId, wo?.id, ...(pjo?.workOrders.map((w) => w.id) ?? []), label?.inspection.workOrderId, insp?.workOrderId, ...issued.map((x) => x.workOrderId), ...viaIqc.map((x) => x.workOrderId), ...inked.map((x) => x.workOrderId)].filter((x): x is string => !!x))];
+  const found = [roll && "Roll", epc && "EPC", wo && "Job Order", pjo && "Production Job Order", label && "Shipping label", batch && "Ink batch", insp && "Inspection", (issued.length || iqc.length || inBatches.length) && "Material lot"].filter((x): x is string => !!x);
+  const ids = [...new Set([roll?.workOrderId, wo?.id, ...(pjo?.workOrders.map((w) => w.id) ?? []), label?.inspection.workOrderId, insp?.workOrderId, ...issued.map((x) => x.workOrderId), ...(epc?.transactions.map((x) => x.workOrderId) ?? []), ...viaIqc.map((x) => x.workOrderId), ...inked.map((x) => x.workOrderId)].filter((x): x is string => !!x))];
   const jobs = await Promise.all(ids.slice(0, MAX_JOBS).map((id) => jobTrace(db, id)));
   return { code, found, lots: iqc.map((l) => ({ ...l, qty: q(l.qty) })), jobs: jobs.sort((a, b) => a.woNo.localeCompare(b.woNo)), totalJobs: ids.length };
 }
@@ -45,13 +46,14 @@ async function jobTrace(db: Db, id: string) {
       ncrs: { orderBy: { raisedAt: "asc" }, select: { id: true, ncrNo: true, title: true, status: true } },
     },
   });
-  const moves = await db.materialTransaction.findMany({ where: { workOrderId: id }, orderBy: { id: "asc" }, include: { material: { select: { code: true, description: true } } } });
-  const lots = new Map<string, { code: string; description: string; lotRef: string | null; uom: string; materialId: string; issued: number; back: number }>();
+  const moves = await db.materialTransaction.findMany({ where: { workOrderId: id }, orderBy: { id: "asc" }, include: { material: { select: { code: true, description: true } }, epc: { select: { epcNo: true } } } });
+  const lots = new Map<string, { epcs: string[]; code: string; description: string; lotRef: string | null; uom: string; materialId: string; issued: number; back: number }>();
   for (const m of moves) {
     const key = `${m.materialId}|${m.lotRef ?? ""}|${m.uom}`;
-    const g = lots.get(key) ?? { code: m.material.code, description: m.material.description, lotRef: m.lotRef, uom: m.uom, materialId: m.materialId, issued: 0, back: 0 };
+    const g = lots.get(key) ?? { epcs: [], code: m.material.code, description: m.material.description, lotRef: m.lotRef, uom: m.uom, materialId: m.materialId, issued: 0, back: 0 };
     if (m.type === "ISSUE" || m.type === "ADDITIONAL_ISSUE") g.issued += Number(m.qty);
     else g.back += Number(m.qty);
+    if (m.epc && !g.epcs.includes(m.epc.epcNo)) g.epcs.push(m.epc.epcNo);
     lots.set(key, g);
   }
   const refs = [...lots.values()].flatMap((l) => (l.lotRef ? [l.lotRef] : []));

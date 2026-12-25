@@ -219,8 +219,10 @@ export async function workOrderEligibility(db: DbOrTx, wo: WorkOrder, machine: M
   const step = blockers.length ? null : chosen;
   const change = !chosen && WORKABLE_WO.has(wo.status) && machine.isActive && !BLOCKED_MACHINE.has(machine.status) ? movable : null;
   // Warnings never stop Check In: the floor decides (the dashboard keeps "Running without full material" open).
-  const warnings = step ? [...(await materialWarnings(db, wo)), ...(await machineFitWarnings(db, wo, machine, now))] : [];
-  return { step, blockers, warnings, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
+  // Kept apart from the blockers: the job is still offered on the machine, its material is scanned first.
+  const issueFirst = step ? await issueFirstBlocker(db, wo, steps) : null;
+  const warnings = step ? [...(issueFirst ? [] : await materialWarnings(db, wo)), ...(await machineFitWarnings(db, wo, machine, now))] : [];
+  return { step, blockers, issueFirst, warnings, processName: step ? (processNames.get(step.processId) ?? null) : null, change };
 }
 
 /**
@@ -256,9 +258,25 @@ export async function machineFitWarnings(db: DbOrTx, wo: WorkOrder, machine: Mac
 }
 
 /**
- * Material of a Job Order before it starts: no MRS raised, or MRS lines not
- * fully issued. A warning only (material may come from the line side or
- * another job's return), never a blocker.
+ * Before its first Check In every material on the MRS of a Job Order has to be issued,
+ * a part of the quantity is enough (user decision 2026-12-24). Not for a sample (only
+ * warned), a job that has started, or a split order without an MRS.
+ */
+async function issueFirstBlocker(db: DbOrTx, wo: WorkOrder, steps: { startedAt: Date | null }[]): Promise<Blocker | null> {
+  if (steps.some((s) => s.startedAt)) return null;
+  const lines = await db.mrsLine.findMany({
+    where: { issuedQty: { lte: 0 }, requestedQty: { gt: 0 }, mrs: { workOrderId: wo.id, status: { not: "CANCELLED" }, workOrder: { pjo: { kind: { not: "SAMPLE" } } } } },
+    orderBy: [{ mrs: { mrsNo: "asc" } }, { lineNo: "asc" }],
+    select: { materialCode: true, mrs: { select: { mrsNo: true } } },
+  });
+  if (!lines.length) return null;
+  const codes = [...new Set(lines.map((l) => l.materialCode))].join(", ");
+  return { code: "ISSUE_MATERIAL_FIRST", message: `Issue the material before starting: ${codes} on ${[...new Set(lines.map((l) => l.mrs.mrsNo))].join(", ")}.` };
+}
+
+/**
+ * Material of a Job Order that may start: no MRS raised, or MRS lines not fully
+ * issued. A warning only, never a blocker (`issueFirstBlocker()` is the blocker).
  */
 export async function materialWarnings(db: DbOrTx, wo: WorkOrder): Promise<Blocker[]> {
   const mrs = await db.materialRequisition.findMany({ where: { workOrderId: wo.id, status: { not: "CANCELLED" } }, select: { mrsNo: true, lines: { select: { requestedQty: true, issuedQty: true } } } });
@@ -285,6 +303,7 @@ export async function checkIn(tx: Tx, a: Actor, input: { machineId: string; work
   }
   const first = await workOrderEligibility(tx, wo, machine, a.user, now);
   if (!first.step) throw errors.rule(first.blockers[0]!.code, first.blockers[0]!.message, { blockers: first.blockers });
+  if (first.issueFirst) throw errors.rule(first.issueFirst.code, first.issueFirst.message, { blockers: [first.issueFirst] });
   // Lock the chosen step and re-check under the lock.
   await lockProcess(tx, first.step.id);
   const { step, blockers } = await workOrderEligibility(tx, wo, machine, a.user, now);

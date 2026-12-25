@@ -43,6 +43,7 @@ import { documentRoutes } from "./modules/documents/documents.routes";
 import { capacityRoutes } from "./modules/planning/capacity.routes";
 import { planningMasterRoutes } from "./modules/planning/masters.routes";
 import { scheduleRoutes } from "./modules/planning/schedule.routes";
+import { epcRoutes } from "./modules/planning/epc.routes";
 import { materialMovementRoutes, planningOpsRoutes } from "./modules/planning/material.routes";
 import { orderRoutes } from "./modules/planning/orders.routes";
 import { routineRoutes } from "./modules/shopfloor/routines.routes";
@@ -123,6 +124,7 @@ export function createApp(deps: Deps) {
     ["/planning", orderRoutes(deps)],
     ["/planning", planningOpsRoutes(deps)],
     ["/material", materialMovementRoutes(deps)],
+    ["/epc", epcRoutes(deps)],
     ["/shopfloor", routineRoutes(deps)],
     ["/shopfloor", shopfloorRoutes(deps)],
     ["/shopfloor", downtimeRoutes(deps)],

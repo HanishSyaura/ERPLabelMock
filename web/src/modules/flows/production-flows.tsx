@@ -11,6 +11,7 @@ import { useAuth } from "@/stores/auth";
 import { useToast } from "@/stores/toast";
 import { CheckOutForm, OutputForm } from "@/modules/handheld/forms";
 import { CutQueueNotice, EligibleList } from "@/modules/handheld/handheld-app";
+import { IssueJobMaterial, JobMaterialList, type JobMaterialLine } from "@/modules/handheld/job-material";
 import type { Dashboard } from "@/modules/handheld/types";
 import type { Notice } from "@/modules/handheld/ui";
 import { usePlanningMutation, type WoProcess, type WoView } from "@/modules/planning/api";
@@ -39,6 +40,13 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
+  // The same scan as on the handheld: its material is issued before the first Check In.
+  const [issue, setIssue] = useState<{ lineId: string; lot: string; epcNo?: string } | null>(null);
+  const job = useQuery({
+    queryKey: ["hh", "wo", pick?.woNo, d.machine.id],
+    queryFn: () => api.get<{ material: JobMaterialLine[]; eligibility: { issueFirst: boolean; blockers: { message: string }[] } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(pick!.woNo)}?machineId=${d.machine.id}`),
+    enabled: !!pick,
+  });
   if (unavailable(d.machine.status)) return <p className="rounded-md edge bg-surface p-4 text-sm">The machine is {d.machine.status.toLowerCase()}; no Check In until it is released.</p>;
   if (d.blockers.length)
     return (
@@ -48,6 +56,31 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
             <li key={b.code}>{b.message}</li>
           ))}
         </ul>
+      </Card>
+    );
+  const issueLine = pick && issue && job.data?.material.find((l) => l.lineId === issue.lineId);
+  if (issueLine)
+    return (
+      <IssueJobMaterial
+        key={issueLine.lineId}
+        line={issueLine}
+        startLot={issue.lot}
+        epcNo={issue.epcNo}
+        onBack={() => setIssue(null)}
+        onSaved={(text, warnings) => {
+          setIssue(null);
+          toast.success([text, ...warnings].join(" "));
+          void job.refetch();
+        }}
+      />
+    );
+  if (pick && !job.data) return job.error ? <ErrorState error={job.error} onRetry={() => void job.refetch()} /> : <LoadingState />;
+  if (pick && job.data?.eligibility.issueFirst)
+    return (
+      <Card title={`Material of ${pick.woNo}`}>
+        <p className="mb-3 text-sm">{job.data.eligibility.blockers[0]?.message}</p>
+        <JobMaterialList lines={job.data.material} onPick={(lineId, lot, epcNo) => setIssue({ lineId, lot, epcNo })} />
+        <StepNav onBack={() => setPick(null)} />
       </Card>
     );
   if (pick)

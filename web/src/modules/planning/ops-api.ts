@@ -56,6 +56,7 @@ export interface MovementRow {
   qty: string;
   uom: string;
   lotRef: string | null;
+  epcNo: string | null;
   wmsRef: string | null;
   reason: string | null;
   machine: string | null;

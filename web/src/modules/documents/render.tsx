@@ -393,10 +393,10 @@ function Winding({ position, note }: { position: number | null; note: string }) 
       <div className="mt-[1mm] grid grid-cols-8">
         {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
           <div key={p} className="flex justify-center">
-            <div className="relative flex h-[18mm] w-[19mm] flex-col items-center justify-center">
-              <img src={windingImage(p)} alt="" className="h-[12.5mm] w-auto" />
+            <div className="relative flex h-[33mm] w-full flex-col items-center justify-center">
+              <img src={windingImage(p)} alt="" className="h-[25mm] w-auto max-w-full object-contain" />
               <span className="font-semibold">{p}</span>
-              {p === position && <span className="doc-rule absolute inset-0 rounded-[50%] border-2" />}
+              {p === position && <span className="doc-rule absolute inset-0 rounded-[8mm] border-2" />}
             </div>
           </div>
         ))}
@@ -405,15 +405,9 @@ function Winding({ position, note }: { position: number | null; note: string }) 
   );
 }
 
-/** One barcode for the whole Job Order; every process has its own Check In / Check Out boxes. */
+/** One barcode for the whole Job Order, then its processes; no Check In / Check Out boxes (user request 2026-12-24). */
 function Route({ block }: { block: Extract<Block, { kind: "route" }> }) {
   if (!block.jobNo) return <p className="doc-muted">No Job Order yet: the barcode prints once it is made.</p>;
-  const box = (label: string) => (
-    <span className="flex items-center gap-[2mm]">
-      <span className="doc-rule inline-block size-[4.5mm] border" />
-      {label}
-    </span>
-  );
   const head = (
     <div className="grid grid-cols-[13mm_1.35fr_1fr] font-semibold">
       <span>Seq No</span>
@@ -441,11 +435,6 @@ function Route({ block }: { block: Extract<Block, { kind: "route" }> }) {
             <span>{s.seq}</span>
             <span className="min-w-0 pr-[2mm] break-words uppercase">{s.process}</span>
             <span className="min-w-0 break-words">{s.machine}</span>
-            <span />
-            <span className="col-span-2 mt-[1.5mm] flex gap-[8mm]">
-              {box("Check In")}
-              {box("Check Out")}
-            </span>
           </div>
         ))}
       </div>

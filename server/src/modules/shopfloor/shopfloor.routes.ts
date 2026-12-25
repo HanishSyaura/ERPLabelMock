@@ -21,6 +21,7 @@ import { activeReasons } from "../planning/reasons";
 import * as svc from "./session.service";
 import { BLOCKED_MACHINE, processQuantities, STANDING, WORKABLE_WO } from "./state";
 import { WASTE_TYPES, wasteLines } from "./waste";
+import { jobMaterial } from "../planning/material.service";
 import { BOM_CODE, partCodeOf } from "../bom/art-no";
 
 const txnId = z.string().trim().min(8, "Missing transaction id").max(64);
@@ -194,6 +195,8 @@ export function shopfloorRoutes(deps: Deps) {
         plan: plan.get(wo.id) ?? null,
         /** Moved here by a machine change. */
         moved: e.step.assignedMachineId === id && !plan.has(wo.id),
+        /** Its material has to be issued before Check In. */
+        issueFirst: !!e.issueFirst,
       });
       if (out.length >= 30) break;
     }
@@ -219,9 +222,9 @@ export function shopfloorRoutes(deps: Deps) {
         e.blockers.push({ code: "MACHINE_BUSY", message: `Machine ${machine.code} is already running ${busy.workOrder.woNo}. Check Out first.` });
         e.step = null;
       }
-      eligibility = { canStart: !!e.step, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.blockers, warnings: e.warnings, change: e.change };
+      eligibility = { canStart: !!e.step && !e.issueFirst, issueFirst: !!e.step && !!e.issueFirst, woProcessId: e.step?.id ?? null, process: e.processName, blockers: e.step && e.issueFirst ? [e.issueFirst] : e.blockers, warnings: e.warnings, change: e.change };
     }
-    res.json(ok({ ...view, eligibility }));
+    res.json(ok({ ...view, eligibility, material: machineId ? await jobMaterial(db, wo.id) : [] }));
   });
 
   // ----- Handheld: transactions (idempotent) ------------------------------------

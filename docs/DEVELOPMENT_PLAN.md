@@ -474,7 +474,9 @@ switches or values a person sets, none is shipped.
   raw material and packaging (untick when not needed).
 - **Check In without material (`materialWarnings()`):** no MRS / lines not issued =
   a warning on the handheld and the Check In result, never a block (material may
-  come from the line side).
+  come from the line side). *Changed 2026-12-24 (user decision):* before the first Check In
+  every material on the MRS needs at least one lot issued (`issueFirstBlocker()`); the rest
+  of the quantity stays a warning.
 - **Checks against the Master Card (`withCardTargets()`, qc/checks.ts):** a
   measurement may take its target from a card field (label width, height, gaps,
   core, roll diameter, labels per roll) with − / + tolerances; limits come from the
@@ -737,6 +739,19 @@ repeat)? *Design:* unit of measure per transaction line, no single global unit.
   printing), label sizes.
 - **TBS reference material:** any screenshots, user manual or report samples of
   the current TBS Manufacturing screens, so names and field order can match.
+
+## EPC (2026-12-24, user request)
+
+Core › EPC gives every unit the WMS received its own label ID with a running
+number per product, printed as a QR code or barcode and scanned at material issue.
+
+Assumptions, to be confirmed by the user:
+- The number is `<Material Code>-<running number>` (e.g. PPWG80-330-000001), not a
+  GS1 / SGTIN code: that needs the factory's GS1 company prefix. No RFID encoding.
+- The WMS is not connected: the store keys in its receipt (product, quantity per
+  unit, number of units, lot, receipt no.).
+- Scanning is offered, not required: material without an EPC label can still be issued.
+- One unit can be issued in parts; what is left stays on its EPC.
 
 ## Assumptions made in Phase 1
 

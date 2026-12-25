@@ -28,7 +28,7 @@ const text = (max: number) =>
 const day = z.string().regex(DAY_KEY, "Use a date like 2026-11-20");
 const txnId = z.string().trim().min(8).max(64);
 
-const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
+const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.material.issue", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
 
 /** Production Order Complete Utility (mounted at /planning). */
 export function planningOpsRoutes(deps: Deps) {
@@ -136,12 +136,19 @@ export function materialMovementRoutes(deps: Deps) {
         withOnHand: z.enum(["1"]).optional(),
       }),
     );
+    // A scanned EPC finds the requisitions its material can move on: still to issue, or that unit went out on it.
+    const epc = f.q ? await db.epcTag.findUnique({ where: { epcNo: f.q }, select: { id: true, materialId: true } }) : null;
+    const byEpc: Prisma.MaterialRequisitionWhereInput[] = !epc
+      ? []
+      : f.withOnHand
+        ? [{ transactions: { some: { epcId: epc.id } } }]
+        : [{ status: { in: ["OPEN", "PARTIALLY_ISSUED", "ISSUED"] }, workOrder: { status: { in: ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] } }, lines: { some: { materialId: epc.materialId } } }];
     const where: Prisma.MaterialRequisitionWhereInput = {
       ...(f.status ? { status: { in: f.status } } : {}),
       ...(f.workOrderId ? { workOrderId: f.workOrderId } : {}),
       ...(f.activeJob ? { workOrder: { status: { in: ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"] } } } : {}),
       ...(f.withOnHand ? { status: { notIn: ["CLOSED", "CANCELLED"] }, lines: { some: { OR: [{ issuedQty: { gt: 0 } }, { additionalQty: { gt: 0 } }] } } } : {}),
-      ...(f.q ? { OR: [{ mrsNo: { contains: f.q } }, { workOrder: { woNo: { contains: f.q } } }, { workOrder: { pjo: { pjoNo: { contains: f.q } } } }, { lines: { some: { materialCode: { contains: f.q } } } }] } : {}),
+      ...(f.q ? { OR: [{ mrsNo: { contains: f.q } }, { workOrder: { woNo: { contains: f.q } } }, { workOrder: { pjo: { pjoNo: { contains: f.q } } } }, { lines: { some: { materialCode: { contains: f.q } } } }, ...byEpc] } : {}),
     };
     const [total, rows] = await Promise.all([
       db.materialRequisition.count({ where }),
@@ -180,7 +187,7 @@ export function materialMovementRoutes(deps: Deps) {
       include: {
         lines: { orderBy: { lineNo: "asc" }, include: { sonCode: { select: { sonCode: true } } } },
         workOrder: { include: { pjo: { select: { id: true, pjoNo: true, status: true, bom: { select: BOM_CODE }, artworkRevision: { select: { labelDescription: true } }, componentRevision: { select: { revisionNo: true } } } }, processes: { orderBy: { seq: "asc" }, include: { process: { select: { name: true } } } } } },
-        transactions: { orderBy: { id: "desc" }, include: { reasonCode: { select: { code: true, description: true } } } },
+        transactions: { orderBy: { id: "desc" }, include: { reasonCode: { select: { code: true, description: true } }, epc: { select: { epcNo: true } } } },
       },
     });
     if (!m) throw errors.notFound("MRS");
@@ -224,6 +231,7 @@ export function materialMovementRoutes(deps: Deps) {
           qty: q(t.qty),
           uom: t.uom,
           lotRef: t.lotRef,
+          epcNo: t.epc?.epcNo ?? null,
           wmsRef: t.wmsRef,
           reason: t.reasonCode ? `${t.reasonCode.code} – ${t.reasonCode.description}` : null,
           machine: t.machineId ? (machineOf.get(t.machineId) ?? null) : null,
@@ -267,8 +275,8 @@ export function materialMovementRoutes(deps: Deps) {
     res.json(ok({ wmsStatus: "REQUESTED" }));
   });
 
-  const movement = (type: MaterialTxnType, permission: string) =>
-    r.post(`/lines/:id/${type.toLowerCase().replace("_", "-")}`, requirePermission(permission), async (req, res) => {
+  const movement = (type: MaterialTxnType, ...permissions: string[]) =>
+    r.post(`/lines/:id/${type.toLowerCase().replace("_", "-")}`, requireAnyPermission(...permissions), async (req, res) => {
       const { id } = params(req, idParam);
       const input = body(
         req,
@@ -276,6 +284,7 @@ export function materialMovementRoutes(deps: Deps) {
           clientTxnId: txnId,
           qty,
           lotRef: text(80),
+          epcNo: text(60),
           wmsRef: text(60),
           reasonCodeId: z.uuid().optional().nullable(),
           machineId: z.uuid().optional().nullable(),
@@ -288,7 +297,8 @@ export function materialMovementRoutes(deps: Deps) {
       if (type === "RETURN") await autoSchedule(deps, req);
       res.status(result.replayed ? 200 : 201).json(ok(result));
     });
-  movement("ISSUE", "planning.mrs.issue");
+  // The floor scans the material of the job it is about to start (user request 2026-12-24).
+  movement("ISSUE", "planning.mrs.issue", "shopfloor.material.issue");
   movement("ADDITIONAL_ISSUE", "planning.mrs.additional");
   movement("RETURN", "shopfloor.mrs.return");
   movement("REJECT", "shopfloor.mrs.reject");
@@ -311,7 +321,7 @@ export function materialMovementRoutes(deps: Deps) {
     const where: Prisma.MaterialTransactionWhereInput = {
       ...(f.type ? { type: f.type } : {}),
       ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(`${f.from}T00:00:00`) } : {}), ...(f.to ? { lt: new Date(`${addDays(f.to, 1)}T00:00:00`) } : {}) } } : {}),
-      ...(f.q ? { OR: [{ txnNo: { contains: f.q } }, { lotRef: { contains: f.q } }, { wmsRef: { contains: f.q } }, { mrs: { mrsNo: { contains: f.q } } }, { line: { materialCode: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ txnNo: { contains: f.q } }, { lotRef: { contains: f.q } }, { epc: { is: { epcNo: { contains: f.q } } } }, { wmsRef: { contains: f.q } }, { mrs: { mrsNo: { contains: f.q } } }, { line: { materialCode: { contains: f.q } } }] } : {}),
     };
     const [total, rows] = await Promise.all([
       db.materialTransaction.count({ where }),
@@ -320,7 +330,7 @@ export function materialMovementRoutes(deps: Deps) {
         orderBy: { id: "desc" },
         skip: (f.page - 1) * f.pageSize,
         take: f.pageSize,
-        include: { mrs: { select: { id: true, mrsNo: true, workOrder: { select: { woNo: true } } } }, line: { select: { materialCode: true, materialDescription: true } }, reasonCode: { select: { code: true, description: true } } },
+        include: { mrs: { select: { id: true, mrsNo: true, workOrder: { select: { woNo: true } } } }, line: { select: { materialCode: true, materialDescription: true } }, reasonCode: { select: { code: true, description: true } }, epc: { select: { epcNo: true } } },
       }),
     ]);
     const userIds = [...new Set(rows.map((t) => t.createdById))];
@@ -348,6 +358,7 @@ export function materialMovementRoutes(deps: Deps) {
           qty: q(t.qty),
           uom: t.uom,
           lotRef: t.lotRef,
+          epcNo: t.epc?.epcNo ?? null,
           wmsRef: t.wmsRef,
           reason: t.reasonCode ? `${t.reasonCode.code} – ${t.reasonCode.description}` : null,
           machine: t.machineId ? (machineOf.get(t.machineId) ?? null) : null,

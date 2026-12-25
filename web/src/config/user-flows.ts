@@ -241,7 +241,7 @@ const ALL_FLOWS: SystemFlow[] = [
     icon: Truck,
     keywords: ["mrs", "issue", "material", "keluarkan", "bahan", "store", "stor"],
     steps: [
-      { id: "mrs", title: "MRS", permission: "planning.mrs.issue", keyIn: ["MRS (or scan its barcode)"], result: "Open lines with their requested quantity." },
+      { id: "mrs", title: "MRS", permission: "planning.mrs.issue", keyIn: ["MRS (or scan its barcode, or the EPC of a unit)"], result: "Open lines with their requested quantity." },
       { id: "qty", title: "Quantity & lot", keyIn: ["Issued quantity per line (≤ requested)", "Lot / roll no. (passed IQC when required; a held lot never, an unknown lot warns)", "WMS document no. (keyed in)"], result: "Material is out to production." },
       { id: "done", title: "Done", keyIn: [], result: "The MRS is partially / fully issued." },
     ],
@@ -259,7 +259,7 @@ const ALL_FLOWS: SystemFlow[] = [
     keywords: ["production", "operator", "check in", "check out", "handheld", "scan", "mesin", "pengeluaran"],
     steps: [
       { id: "machine", title: "Machine", permission: "shopfloor.handheld", keyIn: ["Choose the machine"], result: "Its planned queue and current session." },
-      { id: "check-in", title: "Check In", permission: "shopfloor.handheld", keyIn: ["Job Order (planned ones first)"], result: "A session starts; the step is in progress. Material, machine capacity and overdue maintenance show as warnings, never blocks." },
+      { id: "check-in", title: "Check In", permission: "shopfloor.handheld", keyIn: ["Job Order (planned ones first)", "Lot of every material not issued yet (first Check In only)"], result: "A session starts; the step is in progress. Every material on the MRS must have a lot issued before the first Check In; a quantity still short, machine capacity and overdue maintenance are warnings." },
       { id: "output", title: "Output", permission: "shopfloor.handheld", keyIn: ["First article first where the process needs it", "Set-up sheet and process parameters when the process has them", "Good quantity (add)", "Waste: type, quantity and defect", "A stop (machine stands still) or finished rolls on the handheld"], result: "Output rows are added; good output counts only after a passed first article." },
       { id: "check-out", title: "Check Out", permission: "shopfloor.handheld", keyIn: ["Completed, Partial / Pause, Shift End, Machine Change or Machine Breakdown", "Total good this session, waste not recorded yet", "Reason when completing short"], result: "The session ends; the next step can start." },
     ],
