@@ -44,7 +44,7 @@ async function setup(): Promise<World> {
   const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: file, labelDescription: "Mango juice front" }).expect(201)).body.data.id;
   await admin.post(`/boms/${bomId}/son-codes`, { lines: [{ materialId: face, quantity: 12 }, { materialId: ink, quantity: 0.5 }] }).expect(201);
   const comps = (await admin.get(`/boms/${bomId}`).expect(200)).body.data.components;
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 2000, uom: "PCS" }).expect(201)).body.data;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 2000, uom: "PCS" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   return { admin, pjoId: pjo.id, bomId, print, slit, fx1, sl1, sons: { face: comps[0].sonCodeId, ink: comps[1].sonCodeId } };
 }

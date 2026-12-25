@@ -269,7 +269,7 @@ export async function loadVolume(d: VolumeDeps) {
     const tRel = now - hoursAgo * HOUR;
     const po = `${p.cpn.split("-")[0]}-PO-${5100 + i}`;
     at(tRel - 3 * HOUR, 1, async () => {
-      const r = await post<{ id: string }>("/planning/production-job-orders", { bomId: bomOf[code], orderQty: qty, uom: "PCS", customerRef: po, requiredDate: ymd(tRel + leadDays * 24 * HOUR), priority });
+      const r = await post<{ id: string }>("/planning/production-job-orders", { splitJobs: true, bomId: bomOf[code], orderQty: qty, uom: "PCS", customerRef: po, requiredDate: ymd(tRel + leadDays * 24 * HOUR), priority });
       await post(`/planning/production-job-orders/${r.id}/release`);
       j.pjoId = r.id;
     });
@@ -362,7 +362,7 @@ export async function loadVolume(d: VolumeDeps) {
     const labels = (id: () => string | undefined) => async () => {
       const perCarton = Number(p.spec.labelsPerRoll) * Number(p.spec.rollsPerCarton);
       const totalQty = oqc === "pass, part labelled" ? Math.min(j.good, Math.max(1, Math.floor(j.good / perCarton / 2)) * perCarton) : j.good;
-      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty, qtyPerCarton: perCarton });
+      const r = await post<{ ids: string[] }>("/qc/labels", { inspectionId: id(), templateId: d.ctnLabel, totalQty, qtyPerCarton: perCarton, destination: "STOCK" });
       await post("/qc/labels/print", { ids: r.ids });
     };
     if (oqc.startsWith("pass") && t + 3 * HOUR < now) {
@@ -432,7 +432,7 @@ export async function loadVolume(d: VolumeDeps) {
   const waiting = jobs.filter((j) => !j.started && j.woId);
   // Draft orders and Job Orders not released yet.
   for (const [k, [code, qty, lead]] of ([["FG-20301", 500000, 14], ["FG-20201", 80000, 12], ["FG-20402", 150000, 18]] as const).entries()) {
-    const r = await post<{ id: string }>("/planning/production-job-orders", { bomId: bomOf[code], orderQty: qty, uom: "PCS", customerRef: `FC-${7700 + k}`, requiredDate: ymd(now + lead * 24 * HOUR), priority: "NORMAL" });
+    const r = await post<{ id: string }>("/planning/production-job-orders", { splitJobs: true, bomId: bomOf[code], orderQty: qty, uom: "PCS", customerRef: `FC-${7700 + k}`, requiredDate: ymd(now + lead * 24 * HOUR), priority: "NORMAL" });
     if (k === 0) {
       await post(`/planning/production-job-orders/${r.id}/release`);
       await post("/planning/work-orders", { pjoId: r.id, quantity: qty / 2, plannedDate: ymd(now + 3 * 24 * HOUR) });

@@ -1,14 +1,16 @@
 import { demoLabel } from "./seed-demo-labels";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../lib/prisma";
+import { startBlockers } from "../modules/planning/start-gate";
 
 /**
  * DEVELOPMENT ONLY: the cut queue story for today's Machine Schedule.
- * JO1 (10,000 PCS) stops at 4,000, JO2 (3,000 PCS) goes first and is running,
- * the remaining 6,000 of JO1 continue after it. Both then go on to die cutting
- * and slitting on other machines. The digital press is slow on purpose (3,000
- * PCS an hour), so every part is visible in one day. Once per day: a new run
- * first finishes the printing of the previous day's story.
+ * JO1 (10,000 PCS) is running with 4,000 made and JO3 (6,000 PCS) waits behind
+ * it. JO2 (3,000 PCS) turns up, urgent: it goes right after JO1, before JO3. A
+ * running job is never stopped. All then go on to die cutting and slitting on
+ * other machines. The digital press is slow on purpose (3,000 PCS an hour), so
+ * every part is visible in one day. Once per day: a new run first finishes the
+ * printing of the previous day's story.
  */
 export interface StoryDeps {
   db: Db;
@@ -28,7 +30,7 @@ const dayText = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
 export async function demoOrder({ db, get, post }: StoryDeps, o: { prefix: string; part: number | string; product: string; qty: number; dueDays: number; priority: string; now: Date }) {
   const today = dayText(o.now);
   const { bomId } = await db.product.findFirstOrThrow({ where: demoLabel(o.product), select: { bomId: true } });
-  const pjo = await post<{ id: string }>("/planning/production-job-orders", { bomId, orderQty: o.qty, uom: "PCS", customerRef: `${o.prefix}${o.part} ${today}`, requiredDate: dayText(new Date(o.now.getTime() + o.dueDays * 24 * 60 * MIN)), priority: o.priority });
+  const pjo = await post<{ id: string }>("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: o.qty, uom: "PCS", customerRef: `${o.prefix}${o.part} ${today}`, requiredDate: dayText(new Date(o.now.getTime() + o.dueDays * 24 * 60 * MIN)), priority: o.priority });
   await post(`/planning/production-job-orders/${pjo.id}/release`);
   const wo = await post<{ id: string; woNo: string }>("/planning/work-orders", { pjoId: pjo.id, quantity: o.qty, plannedDate: today, priority: o.priority });
   await post(`/planning/work-orders/${wo.id}/release`);
@@ -84,35 +86,28 @@ export async function loadCutQueue(deps: StoryDeps) {
     if (!running.workOrder.pjo.customerRef?.startsWith(PREFIX)) throw new Error("DP-01 is running another Job Order. Check it out first.");
     await finish(running.id, Number(running.availableAtStart));
   }
-  const paused = await db.workOrder.findMany({ where: { pjo: { customerRef: { startsWith: `${PREFIX}1` } }, processes: { some: { processId: proc.id, status: "PAUSED" } } } });
-  for (const w of paused) {
+  const open = await db.workOrder.findMany({ where: { status: { in: ["RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED"] }, pjo: { customerRef: { startsWith: PREFIX } }, processes: { some: { processId: proc.id, status: { in: ["PENDING", "PAUSED"] } } } }, orderBy: { woNo: "asc" }, include: { processes: { select: { startedAt: true } } } });
+  for (const w of open) {
+    if ((await startBlockers(db, w, w.processes, now)).length) await post(`/planning/work-orders/${w.id}/early-start`, { reason: "Demo started again" });
     const { sessionId } = await checkIn(w.id);
     const s = await db.productionSession.findUniqueOrThrow({ where: { id: sessionId } });
     await finish(sessionId, Number(s.availableAtStart));
   }
 
-  const order = (n: 1 | 2, product: string, qty: number) => demoOrder(deps, { prefix: PREFIX, part: n, product, qty, dueDays: n === 1 ? 2 : 1, priority: "HIGH", now });
+  const order = (n: 1 | 2 | 3, product: string, qty: number) => demoOrder(deps, { prefix: PREFIX, part: n, product, qty, dueDays: n === 2 ? 1 : 2, priority: n === 3 ? "NORMAL" : "HIGH", now });
   const at = (minutesAgo: number) => setClock(new Date(now.getTime() - minutesAgo * MIN));
   try {
     at(150);
     const jo1 = await order(1, "FG-20302", 10_000);
+    const jo3 = await order(3, "FG-20302", 6000);
     at(120);
     const s1 = await checkIn(jo1.id);
     at(35);
     await post(`/shopfloor/sessions/${s1.sessionId}/outputs`, { goodQty: 4000, rejectQty: 0, clientTxnId: txn() });
     const jo2 = await order(2, "FG-20101", 3000);
-    const cut = await post<{ id: string }>("/planning/schedule/urgent", { workOrderId: jo2.id, reason: "Customer line stops tonight without these labels", cut: { action: "PAUSE", machineId } });
+    const cut = await post<{ id: string }>("/planning/schedule/urgent", { workOrderId: jo2.id, reason: "Customer line stops tonight without these labels", horizonDays: 14, frozenHours: 0 });
     await post(`/planning/schedule/runs/${cut.id}/apply`);
-    at(30);
-    await post(`/shopfloor/sessions/${s1.sessionId}/check-out`, { type: "PARTIAL", totalGood: 4000, totalReject: 0, remarks: `Stopped for ${jo2.woNo} (cut queue)`, clientTxnId: txn() });
-    at(29);
-    const s2 = await checkIn(jo2.id);
-    at(1);
-    await post(`/shopfloor/sessions/${s2.sessionId}/outputs`, { goodQty: 1000, rejectQty: 0, clientTxnId: txn() });
-    setClock(null);
-    const run = await post<{ id: string }>("/planning/schedule/runs", { horizonDays: 14, frozenHours: 0 });
-    await post(`/planning/schedule/runs/${run.id}/apply`);
-    console.log(`Cut queue demo: ${jo1.woNo} stopped at 4,000 of 10,000; ${jo2.woNo} is running; the remaining 6,000 continue after it.`);
+    console.log(`Cut queue demo: ${jo1.woNo} is running with 4,000 of 10,000 made; urgent ${jo2.woNo} goes right after it, before ${jo3.woNo}.`);
   } finally {
     setClock(null);
   }

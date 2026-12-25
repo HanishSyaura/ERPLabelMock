@@ -1,8 +1,8 @@
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { DataTable, PageHeader, SearchInput, type Column, type SortState } from "@/components/common";
-import { Filter } from "@/components/table-tools";
+import { Filter, FilterText } from "@/components/table-tools";
 import { Badge, Button, Input, Select } from "@/components/ui";
 import { CustomerSelect } from "@/modules/master-data/reference-pickers";
 import { formatDate } from "@/lib/utils";
@@ -40,20 +40,6 @@ function LabelStatus({ b }: { b: BomRow }) {
       {p.currentCardRevNo > 0 && p.draftRevNo && <Badge tone="primary">{rev(p.draftRevNo)} in draft</Badge>}
     </div>
   );
-}
-
-/** Typed filter: searches shortly after the last key. */
-function FilterText({ label, value, onChange, whole }: { label: string; value: string; onChange: (v: string) => void; whole: boolean }) {
-  const [text, setText] = useState(value);
-  const change = useRef(onChange);
-  change.current = onChange;
-  useEffect(() => setText(value), [value]);
-  useEffect(() => {
-    const t = setTimeout(() => text.trim() !== value && change.current(text.trim()), 300);
-    return () => clearTimeout(t);
-  }, [text, value]);
-  // Only digits for a number: the server refuses anything else.
-  return <Input value={text} inputMode={whole ? "numeric" : undefined} onChange={(e) => setText(whole ? e.target.value.replace(/\D|^0+/g, "") : e.target.value)} aria-label={label} />;
 }
 
 function LabelList() {

@@ -1,11 +1,12 @@
-import { ArrowRight, KeyRound, ScanLine } from "lucide-react";
+import { KeyRound, ScanLine } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { DataTable, EmptyState } from "@/components/common";
 import { areaEntry, AreaTile, useVisibleModules } from "@/components/module-switcher";
-import { AREAS, areaOfModule, DASHBOARD, JOURNEYS, type Area, type NavPage } from "@/config/navigation";
+import { AREAS, areaOfModule, JOURNEYS, type Area, type NavPage } from "@/config/navigation";
 import { recentPages } from "@/lib/recent-pages";
 import { cn, formatDateTime } from "@/lib/utils";
+import { HomeDashboard } from "@/modules/dashboards/home-dashboard";
 import { useAuth } from "@/stores/auth";
 
 /** "Just now", "5 min ago", then the date and time. */
@@ -38,7 +39,7 @@ function AreaCard({ area, to }: { area: Area; to: string | null }) {
   );
 }
 
-/** Choose a module: Core, Purchase, Sales, MES, WMS, Configuration. */
+/** Home: choose a module, and the user's own dashboard made of sections of the modules' dashboards. */
 export function ModulesPage() {
   const { session, can } = useAuth();
   const navigate = useNavigate();
@@ -73,17 +74,7 @@ export function ModulesPage() {
         </div>
       </section>
 
-      <section aria-labelledby="dashboards-title">
-        <h2 id="dashboards-title" className="mb-3 font-display text-xl font-semibold tracking-tight">Dashboards</h2>
-        <Link to={DASHBOARD.path} className="card card-border flex-row items-center gap-4 border-edge bg-base-100 p-4 shadow-xs hover:bg-base-200 md:max-w-xl">
-          <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-neutral-soft text-muted"><DASHBOARD.icon className="size-7" /></span>
-          <span className="min-w-0">
-            <span className="block font-semibold">{DASHBOARD.label}</span>
-            <span className="block text-sm text-muted">Job Orders, machines, material and quality, live</span>
-            <span className="mt-1 flex items-center gap-1 text-sm font-medium text-primary">Open dashboard <ArrowRight className="size-4" /></span>
-          </span>
-        </Link>
-      </section>
+      <HomeDashboard />
 
       <section aria-labelledby="recent-title">
         <h2 id="recent-title" className="mb-3 font-display text-xl font-semibold tracking-tight">Recently opened</h2>
@@ -93,7 +84,7 @@ export function ModulesPage() {
           onRowClick={(r) => navigate(r.page.path)}
           empty={<EmptyState title="Nothing opened yet" description="Pages you open are listed here, in this browser." />}
           columns={[
-            { key: "page", header: "Page", cell: (r) => <span className="flex items-center gap-3 font-medium">{r.area && <AreaTile area={r.area} />}{r.page.label}</span> },
+            { key: "page", header: "Page", cell: (r) => <span className="flex items-center gap-3 font-medium">{r.area && <AreaTile area={r.area} />}{r.page.label === "Dashboard" && r.area ? `${r.area.label} Dashboard` : r.page.label}</span> },
             { key: "area", header: "Module", cell: (r) => r.area?.label ?? "" },
             { key: "at", header: "Last opened", cell: (r) => <span title={formatDateTime(new Date(r.at))}>{ago(r.at)}</span> },
           ]}

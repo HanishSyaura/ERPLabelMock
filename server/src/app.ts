@@ -27,6 +27,8 @@ import { handheldRoutes } from "./modules/shopfloor/handheld.routes";
 import { handoverRoutes } from "./modules/shopfloor/handover.routes";
 import { maintenanceRoutes } from "./modules/shopfloor/maintenance.routes";
 import { rollRoutes } from "./modules/shopfloor/rolls.routes";
+import { salesRoutes } from "./modules/sales/sales.routes";
+import { wmsRoutes } from "./modules/wms/wms.routes";
 import { sampleRoutes } from "./modules/sample/sample.routes";
 import { setupRoutes } from "./modules/shopfloor/setup.routes";
 import { dieCutRoutes } from "./modules/masterdata/die-cuts.routes";
@@ -36,6 +38,7 @@ import { referenceRoutes } from "./modules/masterdata/references.routes";
 import { qcMasterRoutes } from "./modules/qc/masters.routes";
 import { qcRoutes } from "./modules/qc/qc.routes";
 import { dashboardRoutes } from "./modules/documents/dashboard.routes";
+import { areaDashboardRoutes } from "./modules/documents/area-dashboards.routes";
 import { documentRoutes } from "./modules/documents/documents.routes";
 import { capacityRoutes } from "./modules/planning/capacity.routes";
 import { planningMasterRoutes } from "./modules/planning/masters.routes";
@@ -128,6 +131,8 @@ export function createApp(deps: Deps) {
     ["/shopfloor/handovers", handoverRoutes(deps)],
     ["/rolls", rollRoutes(deps)],
     ["/samples", sampleRoutes(deps)],
+    ["/sales", salesRoutes(deps)],
+    ["/wms", wmsRoutes(deps)],
     ["/maintenance", maintenanceRoutes(deps)],
     ["/ink/formulas", inkFormulaRoutes(deps)],
     ["/ink", inkRoutes(deps)],
@@ -139,6 +144,7 @@ export function createApp(deps: Deps) {
     ["/qc", qcRoutes(deps)],
     ["/documents", documentRoutes(deps)],
     ["/dashboard", dashboardRoutes(deps)],
+    ["/dashboard", areaDashboardRoutes(deps)],
     ["/reports", reportRoutes(deps)],
   ];
   for (const [path, router] of FEATURE_ROUTES) api.use(path, router);

@@ -61,6 +61,7 @@ function entriesOf(area: Area, visible: NavModule[]): Entry[] {
       ...itemsOf(pages.filter((p) => !placed.has(p.id))).map((p) => ({ id: p.id, label: p.label, icon: area.icon, pages: [p] })),
     ].filter((e) => e.pages.length);
   }
+  // Only MES has no sections: the Production Whiteboard is its dashboard.
   return [
     { id: DASHBOARD.path, label: DASHBOARD.label, icon: DASHBOARD.icon, pages: [{ id: DASHBOARD.path, label: DASHBOARD.label, path: DASHBOARD.path, ids: [DASHBOARD.path] }] },
     ...modules.map((m) => ({ id: m.id, label: m.single ? m.pages[0]!.label : m.label, icon: m.icon, pages: itemsOf(m.pages) })),

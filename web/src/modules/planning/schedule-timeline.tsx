@@ -1,9 +1,10 @@
 import { Siren } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { StatusBadge } from "@/components/status";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Card } from "@/components/ui";
 import { cn, formatDate, formatQty } from "@/lib/utils";
+import { DragLabel, useQueueDrag, type CutDrop } from "./queue-drag";
 import { hours, type BoardSession, type ScheduleBoard, type ScheduleOp, type Span } from "./schedule-api";
 
 /** "MATERIAL_JAM" -> "material jam" */
@@ -14,10 +15,15 @@ export const downReason = (r: string) => REASON[r] ?? r.replace(/_/g, " ").toLow
  * Machine Schedule timeline. Left of "now" is what the machines really did
  * (sessions); right of it is the applied plan at the times expected now. Bars
  * come from the server as working parts, so breaks, downtime and time outside
- * the shifts stay blank. A Job Order moves from machine
- * to machine with its process steps, so the same bars can be read per machine
- * or per Job Order.
+ * the shifts stay blank. One row per machine, one column per hour; a day is
+ * always 24 hours from the first shift (user request 2026-12-24).
+ *
+ * Cut queue by drag and drop (user request 2026-12-24): a planned bar can be
+ * dropped in one place only, the front of its machine's queue, right after the
+ * job running now. Dropping changes nothing by itself: `onCut` asks for the
+ * reason and shows the impact first.
  */
+
 
 type Kind = "MADE" | ScheduleOp["queue"];
 export const LOOK: Record<Kind, { bar: string; label: string }> = {
@@ -57,6 +63,9 @@ interface Bar {
 
 export const ms = (iso: string) => new Date(iso).getTime();
 const HOUR = 3_600_000;
+/** Narrowest hour column with room for its "08:00", and the machine column (w-40). */
+const HOUR_PX = 37;
+const HEAD_PX = 160;
 const clock = (t: number) => new Date(t).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: false });
 /** "14:30", with the day when it isn't today. */
 export const when = (t: number) =>
@@ -127,30 +136,12 @@ function lanes(bars: Bar[]) {
   });
 }
 
-/** One day: from the first shift to the end of the last one (and any work outside them). More days: everything. */
-function axisOf(board: ScheduleBoard, bars: Bar[]) {
-  const from = ms(board.range.start);
-  const to = ms(board.range.end);
-  if (board.range.days > 1 || !board.windows.length) return { start: from, end: to };
-  const points = [
-    ...board.windows.flatMap((w) => [Math.max(from, ms(w.start)), Math.min(to, ms(w.end))]),
-    ...bars.flatMap((b) => b.parts.filter((p) => p.made).flatMap((p) => [p.start, p.end])).filter((t) => t >= from && t < to),
-  ];
-  return { start: Math.floor(Math.min(...points) / HOUR) * HOUR, end: Math.ceil(Math.max(...points) / HOUR) * HOUR };
-}
-
-interface Row {
-  id: string;
-  head: ReactNode;
-  bars: Bar[];
-}
-
-export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (workOrderId: string) => void }) {
-  const [view, setView] = useState<"machine" | "job">("machine");
+export function Timeline({ board, onOpen, onMachine, onCut }: { board: ScheduleBoard; onOpen: (workOrderId: string) => void; onMachine: (machineId: string) => void; /** Missing = the user may not cut the queue. */ onCut?: (drop: CutDrop) => void }) {
   const [hover, setHover] = useState<{ bar: Bar; x: number; top: number; bottom: number } | null>(null);
   const now = Date.now();
   const bars = buildBars(board, now);
-  const { start, end } = axisOf(board, bars);
+  const start = ms(board.range.start);
+  const end = ms(board.range.end);
   const span = end - start;
   const pos = (t: number) => ((t - start) / span) * 100;
   const visible = bars.filter((b) => b.parts.some((p) => p.end > start && p.start < end));
@@ -158,17 +149,18 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
   const ops = board.run?.operations ?? [];
   // No bar for these: nobody knows when they can run.
   const waiting = now < end ? ops.filter((o) => o.waiting) : [];
+  const drag = useQueueDrag<Bar>((b) => onCut?.({ workOrderId: b.workOrderId, woNo: b.woNo, woProcessId: b.op!.woProcessId, process: b.process, machineId: b.machineId, machineCode: codeOf(b.machineId) }));
+  const shown = drag.active?.item ?? hover?.bar;
+  const runningOn = (machineId: string) => bars.find((b) => b.machineId === machineId && b.session && !b.session.checkOutAt);
+  const queued = (b: Bar) => !b.session && !!b.op && b.op.stepStatus !== "RUNNING";
+  /** Not running and not first already. Another day shows only its own bars, so there the queue before it is not known. */
+  const canCut = (b: Bar) => !!onCut && queued(b) && (start > now || bars.some((x) => x.machineId === b.machineId && x.workOrderId !== b.workOrderId && queued(x) && x.start < b.start));
   const waitingText = (o: ScheduleOp) => `${shortNo(o.woNo)}${o.stopped ? ` (${formatQty(o.stopped.leftQty)} ${o.uom} left)` : ""}`;
 
-  const ticks = useMemo(() => {
-    const step = (span <= 13 * HOUR ? 1 : span <= 24 * HOUR ? 2 : span <= 72 * HOUR ? 6 : 24) * HOUR;
-    const list: { t: number; label: string; day: boolean }[] = [];
-    for (let t = start; t < end; t += step) {
-      const day = new Date(t).getHours() === 0;
-      list.push({ t, day, label: day && span > 24 * HOUR ? new Date(t).toLocaleDateString("en-MY", { weekday: "short", day: "2-digit", month: "short" }) : clock(t) });
-    }
-    return list;
-  }, [start, end, span]);
+  const columns = Math.round(span / HOUR);
+  const ticks = Array.from({ length: columns }, (_, i) => start + i * HOUR);
+  // One line per hour, drawn as a background: a week on every row would be thousands of elements.
+  const hourLines = { backgroundImage: "linear-gradient(to right, var(--color-line) 1px, transparent 1px)", backgroundSize: `${100 / columns}% 100%` };
 
   const oneDay = board.range.days === 1;
   const shifts = board.shifts.filter((s) => ms(s.end) > start && ms(s.start) < end);
@@ -182,45 +174,13 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
   }
   if (cursor < end) idle.push({ from: cursor, to: end });
 
-  const groups: { title: string | null; rows: Row[] }[] = [];
-  if (view === "machine") {
-    // Printing first, then die cutting, then slitting: a Job Order moves down the page.
-    const first = (m: ScheduleBoard["machines"][number]) => m.processes[0]?.sequence ?? Number.MAX_SAFE_INTEGER;
-    for (const m of [...board.machines].sort((a, b) => first(a) - first(b) || a.code.localeCompare(b.code))) {
-      const title = m.processes[0]?.name ?? "No process";
-      if (groups.at(-1)?.title !== title) groups.push({ title, rows: [] });
-      groups.at(-1)!.rows.push({
-        id: m.id,
-        bars: visible.filter((b) => b.machineId === m.id),
-        head: (
-          <>
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold">
-              {m.code}
-              {m.status !== "AVAILABLE" && <StatusBadge kind="machine" value={m.status} />}
-            </p>
-            <p className="truncate text-xs text-muted" title={m.name}>
-              {m.name}
-            </p>
-            {!m.rateCount && <Badge tone="warning">No speeds</Badge>}
-          </>
-        ),
-      });
-    }
-  } else {
-    const rows = [...new Set(visible.map((b) => b.workOrderId))].map((id): Row => {
-      const mine = visible.filter((b) => b.workOrderId === id);
-      return {
-        id,
-        bars: mine,
-        head: (
-          <button type="button" onClick={() => onOpen(id)} className="block w-full text-left">
-            <span className="block text-sm font-semibold hover:underline">{mine[0]!.woNo}</span>
-            <span className="block truncate text-xs text-muted">{mine[0]!.customerRef ?? mine[0]!.fatherCode}</span>
-          </button>
-        ),
-      };
-    });
-    if (rows.length) groups.push({ title: null, rows });
+  // Printing first, then die cutting, then slitting: a Job Order moves down the page.
+  const groups: { title: string; machines: ScheduleBoard["machines"] }[] = [];
+  const first = (m: ScheduleBoard["machines"][number]) => m.processes[0]?.sequence ?? Number.MAX_SAFE_INTEGER;
+  for (const m of [...board.machines].sort((a, b) => first(a) - first(b) || a.code.localeCompare(b.code))) {
+    const title = m.processes[0]?.name ?? "No process";
+    if (groups.at(-1)?.title !== title) groups.push({ title, machines: [] });
+    groups.at(-1)!.machines.push(m);
   }
 
   const renderBar = (b: Bar, lane: number, top: number) => {
@@ -229,6 +189,7 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
     const main = parts.reduce((a, p) => (p.end - p.start > a.end - a.start ? p : a));
     const running = !!b.session && !b.session.checkOutAt;
     const machine = codeOf(b.machineId);
+    const movable = canCut(b);
     const show = (x: number, el: Element) => {
       const box = el.getBoundingClientRect();
       setHover({ bar: b, x, top: box.top, bottom: box.bottom });
@@ -237,16 +198,19 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
       ? `${formatQty(b.session.goodQty)} ${b.session.uom} made`
       : b.kind === "RESUME" && b.op && !running
         ? `${toMake(b.op)} left`
-        : view === "machine"
-          ? b.process
-          : machine;
+        : b.process;
     return parts.map((p) => {
       const left = Math.max(0, pos(p.start));
       return (
         <button
           key={b.key + p.start}
           type="button"
-          onClick={() => (setHover(null), onOpen(b.workOrderId))}
+          onClick={() => {
+            if (drag.justDragged()) return;
+            setHover(null);
+            onOpen(b.workOrderId);
+          }}
+          onPointerDown={movable ? (e) => drag.start(e, b) : undefined}
           onMouseEnter={(e) => show(e.clientX, e.currentTarget)}
           onMouseLeave={() => setHover(null)}
           onFocus={(e) => e.currentTarget.matches(":focus-visible") && show(e.currentTarget.getBoundingClientRect().left, e.currentTarget)}
@@ -256,15 +220,16 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
             "absolute h-10 overflow-hidden rounded-sm border-[1.5px] border-edge px-1.5 text-left text-xs leading-tight transition-opacity focus-visible:outline-2 focus-visible:outline-focus",
             LOOK[p.made ? "MADE" : b.kind].bar,
             b.overdue && "border-dashed",
-            hover && hover.bar.workOrderId !== b.workOrderId && "opacity-30",
+            movable && "cursor-grab select-none",
+            shown && shown.workOrderId !== b.workOrderId && "opacity-30",
           )}
           style={{ left: `${left}%`, width: `${Math.max(0.4, Math.min(100, pos(p.end)) - left)}%`, top: top + lane * 44 }}
         >
-          {(p === main || p.end - p.start > span * 0.07) && (
+          {(p === main || p.end - p.start > 1.5 * HOUR) && (
             <>
               <span className="flex items-center gap-1 font-semibold whitespace-nowrap">
                 {b.kind === "CUT_QUEUE" && <Siren className="size-3 shrink-0 text-danger" aria-hidden />}
-                {view === "machine" ? shortNo(b.woNo) : b.process}
+                {shortNo(b.woNo)}
                 {b.late && <span className="text-danger">late</span>}
               </span>
               <span className="block whitespace-nowrap">{detail}</span>
@@ -276,18 +241,8 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
   };
 
   return (
-    <Card
-      title="Timeline"
-      actions={
-        <div className="flex gap-1" role="group" aria-label="Show rows by">
-          {(["machine", "job"] as const).map((v) => (
-            <Button key={v} size="sm" variant={view === v ? "primary" : "ghost"} aria-pressed={view === v} onClick={() => setView(v)}>
-              {v === "machine" ? "By machine" : "By Job Order"}
-            </Button>
-          ))}
-        </div>
-      }
-    >
+    <Card title="Timeline">
+      {bars.some(canCut) && <p className="mb-3 text-sm text-muted">To put a planned job first, drag its bar to the marked place on the same machine. You give the reason and see the impact before anything changes.</p>}
       {oneDay && !board.shifts.length && (
         <p className="mb-3 text-sm">
           <b>No shift on this day.</b> Nothing is planned here. Shifts, holidays and overtime days are set in the{" "}
@@ -298,8 +253,17 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
         </p>
       )}
       <div className="overflow-x-auto" onScroll={() => setHover(null)}>
-        <div className="min-w-[820px]">
-          {oneDay && shifts.length > 0 && (
+        <div style={{ minWidth: columns * HOUR_PX + HEAD_PX }}>
+          {!oneDay && (
+            <div className="relative ml-32 h-6 text-xs font-semibold sm:ml-40">
+              {ticks.filter((_, i) => i % 24 === 0).map((t) => (
+                <span key={t} className="absolute top-0 pl-1 whitespace-nowrap" style={{ left: `${pos(t)}%` }}>
+                  {new Date(t).toLocaleDateString("en-MY", { weekday: "short", day: "2-digit", month: "short" })}
+                </span>
+              ))}
+            </div>
+          )}
+          {shifts.length > 0 && (
             <div className="relative mb-1 ml-32 h-7 text-xs sm:ml-40">
               {shifts.map((s) => (
                 <div
@@ -312,51 +276,65 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
                     const part = ms(s.end) - ms(s.start);
                     return (
                       <span key={b.start} className="absolute inset-y-0 overflow-hidden bg-neutral-soft text-center text-muted" style={{ left: `${((ms(b.start) - ms(s.start)) / part) * 100}%`, width: `${((ms(b.end) - ms(b.start)) / part) * 100}%` }}>
-                        {b.name}
+                        {/* A short break has no room for its name; the tooltip has it. */}
+                        {ms(b.end) - ms(b.start) >= HOUR && b.name}
                       </span>
                     );
                   })}
-                  <span className="relative font-semibold">Shift {s.code}</span> <span className="relative">{clock(ms(s.start))} to {clock(ms(s.end))}, {hours(s.netMinutes)} working</span>
+                  <span className="relative font-semibold">Shift {s.code}</span> <span className="relative">{clock(ms(s.start))} to {clock(ms(s.end))}</span>
                 </div>
               ))}
             </div>
           )}
           <div className="relative ml-32 h-6 sm:ml-40 text-xs text-muted tabular-nums">
             {ticks.map((t) => (
-              <span key={t.t} className={cn("absolute top-0 pl-1 whitespace-nowrap", t.day && "font-semibold text-text")} style={{ left: `${pos(t.t)}%` }}>
-                {t.label}
+              <span key={t} className={cn("absolute top-0 pl-1 whitespace-nowrap", new Date(t).getHours() === 0 && "font-semibold text-text")} style={{ left: `${pos(t)}%` }}>
+                {clock(t)}
               </span>
             ))}
           </div>
           {groups.map((g, gi) => (
             <div key={`${g.title}-${gi}`}>
-              {g.title && <h3 className="rounded-sm bg-neutral-soft px-2 py-1 text-xs font-semibold"><span className="sticky left-2">{g.title}</span></h3>}
-              {g.rows.map((r) => {
-                const placed = lanes(r.bars);
-                const down = view === "machine" ? board.downtime.filter((d) => d.machineId === r.id && ms(d.from) < end && (!d.to || ms(d.to) > start)) : [];
+              <h3 className="rounded-sm bg-neutral-soft px-2 py-1 text-xs font-semibold"><span className="sticky left-2">{g.title}</span></h3>
+              {g.machines.map((m) => {
+                const placed = lanes(visible.filter((b) => b.machineId === m.id));
+                const down = board.downtime.filter((d) => d.machineId === m.id && ms(d.from) < end && (!d.to || ms(d.to) > start));
                 // The reason gets its own line above the bars.
                 const top = down.length ? 22 : 6;
                 return (
-                  <div key={r.id} className="flex border-b border-line">
-                    <div className="sticky left-0 z-10 w-32 shrink-0 bg-surface py-2 pr-2 sm:w-40">{r.head}</div>
+                  <div key={m.id} className="flex border-b border-line">
+                    <button
+                      type="button"
+                      onClick={() => (setHover(null), onMachine(m.id))}
+                      aria-label={`${m.code}, ${m.name}. Show all its jobs`}
+                      className="group sticky left-0 z-10 w-32 shrink-0 cursor-pointer bg-surface py-2 pr-2 text-left hover:bg-neutral-soft focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus sm:w-40"
+                    >
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold">
+                        <span className="text-primary group-hover:underline">{m.code}</span>
+                        {m.status !== "AVAILABLE" && <StatusBadge kind="machine" value={m.status} />}
+                      </span>
+                      <span className="block truncate text-xs text-muted" title={m.name}>
+                        {m.name}
+                      </span>
+                      {!m.rateCount && <Badge tone="warning">No speeds</Badge>}
+                    </button>
                     <div className="relative min-w-0 flex-1 overflow-hidden" style={{ minHeight: Math.max(1, ...placed.map((p) => p.lane + 1)) * 44 + top + 2 }}>
                       {idle.map((i) => (
                         <span key={i.from} className="absolute inset-y-0 bg-neutral-soft/60" style={{ left: `${pos(i.from)}%`, width: `${((i.to - i.from) / span) * 100}%` }} aria-hidden />
                       ))}
-                      {ticks.map((t) => (
-                        <span key={t.t} className="absolute inset-y-0 border-l border-line" style={{ left: `${pos(t.t)}%` }} aria-hidden />
-                      ))}
+                      <span className="absolute inset-0" style={hourLines} aria-hidden />
                       {down.map((d) => {
                         const left = Math.max(0, pos(ms(d.from)));
                         const text = `Down ${when(ms(d.from))}${d.to ? ` to ${when(ms(d.to))}${d.estimated ? " (expected)" : ""}` : ", end not known"}: ${downReason(d.reason)}`;
                         return (
                           <span key={d.from} title={text} className="absolute inset-y-0 overflow-hidden border-x-2 border-danger bg-danger-soft px-1 text-xs leading-5 whitespace-nowrap" style={{ left: `${left}%`, width: `${(d.to ? Math.min(100, pos(ms(d.to))) : 100) - left}%` }}>
                             {text}
-                            {d.open && !d.to && waiting.some((o) => o.machineId === r.id) && <span className="block font-semibold">Waiting: {[...new Set(waiting.filter((o) => o.machineId === r.id).map(waitingText))].join(", ")}</span>}
+                            {d.open && !d.to && waiting.some((o) => o.machineId === m.id) && <span className="block font-semibold">Waiting: {[...new Set(waiting.filter((o) => o.machineId === m.id).map(waitingText))].join(", ")}</span>}
                           </span>
                         );
                       })}
                       {placed.map((p) => renderBar(p.bar, p.lane, top))}
+                      {drag.active?.item.machineId === m.id && <DropZone zone={drag.zone} over={drag.active.over} front={pos(Math.max(now, runningOn(m.id)?.end ?? now))} bar={pos(drag.active.item.start)} after={runningOn(m.id) && shortNo(runningOn(m.id)!.woNo)} />}
                       {now > start && now < end && <span className="pointer-events-none absolute inset-y-0 border-l-2 border-danger" style={{ left: `${pos(now)}%` }} aria-hidden />}
                     </div>
                   </div>
@@ -364,7 +342,7 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
               })}
             </div>
           ))}
-          {!groups.length && <p className="py-8 text-center text-sm text-muted">{view === "machine" ? "No active machines." : "No Job Order in this period."}</p>}
+          {!groups.length && <p className="py-8 text-center text-sm text-muted">No active machines.</p>}
         </div>
       </div>
       <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -391,13 +369,29 @@ export function Timeline({ board, onOpen }: { board: ScheduleBoard; onOpen: (wor
           </li>
         )}
       </ul>
-      {hover && <HoverCard {...hover} machine={codeOf(hover.bar.machineId)} />}
+      {hover && !drag.active && <HoverCard {...hover} machine={codeOf(hover.bar.machineId)} canCut={canCut(hover.bar)} />}
+      {drag.active && <DragLabel {...drag.active} title={`${drag.active.item.woNo}, ${drag.active.item.process}`} place={`the marked place on ${codeOf(drag.active.item.machineId)}`} />}
     </Card>
   );
 }
 
+/** The front of a machine's queue: the only place a bar can be dropped. */
+function DropZone({ zone, over, front, bar, after }: { zone: RefObject<HTMLDivElement | null>; over: boolean; front: number; bar: number; after?: string }) {
+  return (
+    <div
+      ref={zone}
+      className={cn("pointer-events-none absolute inset-y-0 z-[5] w-44 scroll-ml-40 overflow-hidden rounded-sm border-2 border-dashed border-primary px-2 py-1 text-xs leading-tight", over ? "bg-primary text-primary-content" : "bg-surface text-text")}
+      // At the front of the queue, but always in view and never on the dragged bar itself: a small slip must not count as a drop.
+      style={{ left: `max(0px, min(${front}%, ${bar}% - 11rem, 100% - 11rem))` }}
+    >
+      <span className="block font-semibold">Put first</span>
+      <span className="block truncate">{after ? `After ${after}, running now` : "Next on this machine"}</span>
+    </div>
+  );
+}
+
 /** Details next to the pointer (or the focused bar). */
-function HoverCard({ bar: b, x, top, bottom, machine }: { bar: Bar; x: number; top: number; bottom: number; machine: string }) {
+function HoverCard({ bar: b, x, top, bottom, machine, canCut }: { bar: Bar; x: number; top: number; bottom: number; machine: string; canCut: boolean }) {
   const s = b.session;
   const running = !!s && !s.checkOutAt;
   const below = bottom + 260 < window.innerHeight;
@@ -444,7 +438,7 @@ function HoverCard({ bar: b, x, top, bottom, machine }: { bar: Bar; x: number; t
         ))}
       </dl>
       {b.kind === "CUT_QUEUE" && b.op?.cutQueue?.reason && <p className="mt-2 border-t border-line pt-2">Goes first: {b.op.cutQueue.reason}</p>}
-      <p className="mt-2 text-xs text-muted">Click to see the progress of every step</p>
+      <p className="mt-2 text-xs text-muted">Click to see the progress of every step{canCut && ". Drag to put it first"}</p>
     </div>
   );
 }

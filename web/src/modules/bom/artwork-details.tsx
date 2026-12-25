@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { SearchSelect } from "@/components/search-select";
 import { Plus, Trash2 } from "lucide-react";
-import { Button, Field, Input } from "@/components/ui";
+import { Button, Field, Input, Select } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import type { ArtworkDetails } from "./api";
 import type { PickedMaterial } from "./material-picker";
@@ -14,16 +14,19 @@ export interface ArtworkDetailValues {
   colourCount: string;
   labelHeightMm: string;
   labelWidthMm: string;
+  /** Round label: one diameter, kept as height and width. */
+  labelRound: boolean;
 }
 export const DEFAULT_COLOURS = "4";
 const MAX_MATERIALS = 10;
-export const NEW_ARTWORK_DETAILS: ArtworkDetailValues = { materials: [""], colourCount: DEFAULT_COLOURS, labelHeightMm: "", labelWidthMm: "" };
+export const NEW_ARTWORK_DETAILS: ArtworkDetailValues = { materials: [""], colourCount: DEFAULT_COLOURS, labelHeightMm: "", labelWidthMm: "", labelRound: false };
 
 export const detailValues = (a: ArtworkDetails): ArtworkDetailValues => ({
   materials: a.materials.length ? a.materials : [""],
   colourCount: a.colourCount?.toString() ?? "",
   labelHeightMm: a.labelHeightMm?.toString() ?? "",
   labelWidthMm: a.labelWidthMm?.toString() ?? "",
+  labelRound: a.labelRound,
 });
 
 const number = (v: string) => (v.trim() ? Number(v) : null);
@@ -32,8 +35,12 @@ export const detailBody = (v: ArtworkDetailValues) => ({
   materials: v.materials.map((m) => m.trim()).filter(Boolean),
   colourCount: number(v.colourCount),
   labelHeightMm: number(v.labelHeightMm),
-  labelWidthMm: number(v.labelWidthMm),
+  labelWidthMm: number(v.labelRound ? v.labelHeightMm : v.labelWidthMm),
+  labelRound: v.labelRound,
 });
+
+/** "47 mm diameter" or "50 mm x 30 mm" (H x W). */
+export const measurementText = (h: number | null | undefined, w: number | null | undefined, round?: boolean) => (h == null && w == null ? "—" : round && h === w ? `${h} mm diameter` : `${h ?? "—"} mm x ${w ?? "—"} mm`);
 
 /**
  * The Product Master items behind the materials of an artwork. A material chosen from
@@ -63,7 +70,7 @@ export const detailText = (a: ArtworkDetails) =>
   [
     a.materials.join(" + "),
     a.colourCount !== null && `${a.colourCount} colour${a.colourCount === 1 ? "" : "s"}`,
-    a.labelHeightMm !== null && a.labelWidthMm !== null && `${a.labelHeightMm} × ${a.labelWidthMm} mm (H × W)`,
+    a.labelHeightMm !== null && a.labelWidthMm !== null && (a.labelRound ? `${a.labelHeightMm} mm diameter` : `${a.labelHeightMm} × ${a.labelWidthMm} mm (H × W)`),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -123,16 +130,26 @@ export function ArtworkDetailFields({ value, onChange, field, disabled }: { valu
           </Button>
         )}
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <Field label="Color (quantity)" error={field("colourCount")}>
           {(p) => <Input {...p} type="number" min={0} max={20} step={1} disabled={disabled} value={value.colourCount} onChange={(e) => set({ colourCount: e.target.value })} />}
         </Field>
-        <Field label="Measurement H (mm)" error={field("labelHeightMm")}>
-          {(p) => <Input {...p} type="number" min={0} step="any" disabled={disabled} value={value.labelHeightMm} onChange={(e) => set({ labelHeightMm: e.target.value })} />}
+        <Field label="Shape">
+          {(p) => (
+            <Select {...p} disabled={disabled} value={value.labelRound ? "round" : "sides"} onChange={(e) => set(e.target.value === "round" ? { labelRound: true, labelWidthMm: value.labelHeightMm } : { labelRound: false })}>
+              <option value="sides">Height x width</option>
+              <option value="round">Round</option>
+            </Select>
+          )}
         </Field>
-        <Field label="Measurement W (mm)" error={field("labelWidthMm")}>
-          {(p) => <Input {...p} type="number" min={0} step="any" disabled={disabled} value={value.labelWidthMm} onChange={(e) => set({ labelWidthMm: e.target.value })} />}
+        <Field label={value.labelRound ? "Diameter (mm)" : "Measurement H (mm)"} className={value.labelRound ? "sm:col-span-2" : undefined} error={field("labelHeightMm")}>
+          {(p) => <Input {...p} type="number" min={0} step="any" disabled={disabled} value={value.labelHeightMm} onChange={(e) => set({ labelHeightMm: e.target.value, ...(value.labelRound ? { labelWidthMm: e.target.value } : {}) })} />}
         </Field>
+        {!value.labelRound && (
+          <Field label="Measurement W (mm)" error={field("labelWidthMm")}>
+            {(p) => <Input {...p} type="number" min={0} step="any" disabled={disabled} value={value.labelWidthMm} onChange={(e) => set({ labelWidthMm: e.target.value })} />}
+          </Field>
+        )}
       </div>
     </>
   );

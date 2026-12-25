@@ -99,7 +99,7 @@ function NewMasterCard({ parent, onAnother }: { parent: ParentPick | null; onAno
   const [part, setPart] = useState({ description: parent?.labelDescription ?? "", uom: "PCS", categoryId: "", groupId: "", pcsPerRoll: "", packQty: "" });
   const partGroups = usePartGroups(part.categoryId ? { categoryId: part.categoryId } : {});
   // 4–6 (Master Card spec, keyed by spec field)
-  const [spec, setSpec] = useState<Record<string, string>>({ sampleCount: "300" });
+  const [spec, setSpec] = useState<Record<string, string>>({ sampleCount: "0" });
   const [routineId, setRoutineId] = useState("");
   const [proc, setProc] = useState<Record<number, StepValues>>({});
   // 7

@@ -5,7 +5,7 @@ import { AppShell } from "@/components/layout";
 import { MODULES_PATH, NAV_MODULES } from "@/config/navigation";
 import { ChangePasswordPage, LoginPage } from "@/pages/auth-pages";
 import { ForbiddenPage, NotBuiltPage, NotFoundPage } from "@/pages/general-pages";
-import { CoreHomePage } from "@/pages/core-home";
+import { ConfigurationDashboardPage, CoreDashboardPage, SalesDashboardPage, WmsDashboardPage } from "@/modules/dashboards/area-dashboard-page";
 import { DashboardPage } from "@/pages/dashboard";
 import { ModulesPage } from "@/pages/modules-page";
 import { useAuth } from "@/stores/auth";
@@ -37,6 +37,20 @@ const audit = () => import("@/modules/system/audit-page");
 const roles = () => import("@/modules/system/roles-pages");
 const users = () => import("@/modules/system/users-page");
 
+const QuotationListPage = lazyNamed(() => import("@/modules/sales/quotation-pages"), "QuotationListPage");
+const QuotationDetailPage = lazyNamed(() => import("@/modules/sales/quotation-pages"), "QuotationDetailPage");
+const QuotationFormPage = lazyNamed(() => import("@/modules/sales/quotation-form"), "QuotationFormPage");
+const SalesOrderListPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderListPage");
+const SalesOrderDetailPage = lazyNamed(() => import("@/modules/sales/order-pages"), "SalesOrderDetailPage");
+const SalesOrderFormPage = lazyNamed(() => import("@/modules/sales/order-form"), "SalesOrderFormPage");
+const DeliveryListPage = lazyNamed(() => import("@/modules/sales/delivery-pages"), "DeliveryListPage");
+const DeliveryDetailPage = lazyNamed(() => import("@/modules/sales/delivery-pages"), "DeliveryDetailPage");
+const FinishedGoodsPage = lazyNamed(() => import("@/modules/wms/finished-page"), "FinishedGoodsPage");
+const MaterialRequestListPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestListPage");
+const MaterialRequestDetailPage = lazyNamed(() => import("@/modules/wms/request-pages"), "MaterialRequestDetailPage");
+const StockPage = lazyNamed(() => import("@/modules/wms/stock-page"), "StockPage");
+const PurchaseRequestListPage = lazyNamed(() => import("@/modules/wms/pr-pages"), "PurchaseRequestListPage");
+const PurchaseRequestDetailPage = lazyNamed(() => import("@/modules/wms/pr-pages"), "PurchaseRequestDetailPage");
 const MasterCardHomePage = lazyNamed(bom, "MasterCardHomePage");
 const BomDetailPage = lazyNamed(bomDetail, "BomDetailPage");
 const ProductDetailPage = lazyNamed(() => import("@/modules/bom/product-detail-page"), "ProductDetailPage");
@@ -55,7 +69,6 @@ const NewPjoJourneyPage = lazyNamed(() => import("@/modules/planning/new-pjo-jou
 const MachineSchedulePage = lazyNamed(() => import("@/modules/planning/schedule-page"), "MachineSchedulePage");
 const HandheldDevicePage = lazyNamed(masters, "HandheldDevicePage");
 const LabelTemplatesPage = lazyNamed(() => import("@/modules/labels/templates-page"), "LabelTemplatesPage");
-const JobOrderListPage = lazyNamed(orders, "JobOrderListPage");
 const JobOrderDetailPage = lazyNamed(orders, "JobOrderDetailPage");
 const MrsListPage = lazyNamed(material, "MrsListPage");
 const MrsDetailPage = lazyNamed(material, "MrsDetailPage");
@@ -133,13 +146,15 @@ const WarehouseMasterPage = lazyNamed(refPages, "WarehouseMasterPage");
 export const PAGE_REGISTRY: Record<string, ComponentType> = {
   "master-card": MasterCardHomePage,
   "production-job-order": PjoListPage,
-  "job-order": JobOrderListPage,
   "machine-schedule": MachineSchedulePage,
   "handheld-device": HandheldDevicePage,
   "label-templates": LabelTemplatesPage,
   "material-requisition-sheet": MrsListPage,
   "material-movement": MaterialMovementPage,
-  "core-home": CoreHomePage,
+  "core-home": CoreDashboardPage,
+  "sales-dashboard": SalesDashboardPage,
+  "wms-dashboard": WmsDashboardPage,
+  "configuration-dashboard": ConfigurationDashboardPage,
   "product-master": ProductMasterPage,
   "part-group-master": PartGroupPage,
   "part-category-master": PartCategoryPage,
@@ -173,6 +188,13 @@ export const PAGE_REGISTRY: Record<string, ComponentType> = {
   ncr: NcrListPage,
   reports: ReportsPage,
   traceability: TraceabilityPage,
+  quotation: QuotationListPage,
+  "sales-order": SalesOrderListPage,
+  "delivery-order": DeliveryListPage,
+  "material-request": MaterialRequestListPage,
+  "wms-stock": StockPage,
+  "finished-goods": FinishedGoodsPage,
+  "purchase-request": PurchaseRequestListPage,
   users: UsersPage,
   roles: RolesPage,
   audit: AuditPage,
@@ -207,19 +229,30 @@ const MODULE_ROUTES: [string, string, ComponentType][] = [
   ["/qc/in-process-inspection/:id", "qc.ipqc.view", ProcessInspectionDetailPage],
   ["/qc/ncr/:id", "qc.ncr.view", NcrDetailPage],
   ["/planning/ink-batch/:id", "planning.ink.view", InkBatchDetailPage],
+  ["/sales/quotation/new", "sales.quotation.manage", QuotationFormPage],
+  ["/sales/quotation/:id/edit", "sales.quotation.manage", QuotationFormPage],
+  ["/sales/quotation/:id", "sales.quotation.view", QuotationDetailPage],
+  ["/sales/order/new", "sales.order.manage", SalesOrderFormPage],
+  ["/sales/order/:id/edit", "sales.order.manage", SalesOrderFormPage],
+  ["/sales/order/:id", "sales.order.view", SalesOrderDetailPage],
+  ["/sales/delivery-order/:id", "sales.delivery.view", DeliveryDetailPage],
+  ["/wms/material-request/:id", "wms.view", MaterialRequestDetailPage],
+  ["/wms/purchase-request/:id", "wms.view", PurchaseRequestDetailPage],
   ["/system/roles/:id", "system.roles.view", RoleDetailPage],
 ];
 
-/** Old Daily Job Information URL → Job Order › Daily jobs, or Machine Schedule. */
 function OldPartRedirect() {
   const { id } = useParams();
   return <Navigate to={`/master-data/product-master/${id}${useLocation().search}`} replace />;
 }
-function DailyJobInformationRedirect() {
+/** The Job Order list and Daily Job Information (its day and section, see `dailyTarget`) are part of Production Job Order; the old schedule tab is Machine Schedule. */
+function JobOrderListRedirect({ tab }: { tab?: string }) {
   const next = new URLSearchParams(useLocation().search);
   if (next.get("tab") === "schedule") return <Navigate to="/planning/machine-schedule" replace />;
-  next.set("tab", "daily");
-  return <Navigate to={`/planning/job-order?${next.toString()}`} replace />;
+  if (tab) next.set("tab", tab);
+  const status = next.get("status");
+  if (status) (next.set("jobStatus", status), next.delete("status"));
+  return <Navigate to={`/planning/production-job-order?${next.toString()}`} replace />;
 }
 
 function RequireAuth() {
@@ -279,17 +312,18 @@ export const PAGE_ROUTES: RouteObject[] = [
     // Product Master became Product Master (2026-12-23).
     ["/master-data/part-master", "/master-data/product-master"],
     ["/master-data/part-master/new", "/master-data/product-master/new"],
-    ["/planning/pre-plan", "/planning/job-order?tab=daily"],
+    ["/planning/pre-plan", "/planning/production-job-order?stage=planned"],
     ["/planning/mrs-additional-issued", "/planning/material-movement?type=ADDITIONAL_ISSUE"],
     ["/shopfloor/mrs-return", "/planning/material-movement?type=RETURN"],
     ["/shopfloor/mrs-reject", "/planning/material-movement?type=REJECT"],
     ["/shopfloor/scrap-bad-material", "/planning/material-movement?type=SCRAP"],
-    ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=in_progress"],
+    ["/planning/production-order-complete-utility", "/planning/production-job-order?stage=to_finish"],
     ["/shopfloor/wip-check-in-out", "/shopfloor/machine-output-control?tab=history"],
   ].map(([from, to]) => ({ path: from, element: <Navigate to={to!} replace /> })),
-  // Daily Job Information became tabs of Job Order (keeps date and section).
   { path: "/master-data/part-master/:id", element: <OldPartRedirect /> },
-  { path: "/planning/daily-job-information", element: <DailyJobInformationRedirect /> },
+  { path: "/planning/daily-job-information", element: <JobOrderListRedirect tab="daily" /> },
+  // One order, one job (user request 2026-12-24): no Job Order menu any more.
+  { path: "/planning/job-order", element: <JobOrderListRedirect /> },
 ];
 
 export const router = createBrowserRouter([

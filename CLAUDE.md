@@ -111,7 +111,7 @@ Run typecheck, test and build before declaring work done.
   Measurement), later changes never touch a card. New Master Card never asks again for what the Part Code has: `findMaterials()` also
   makes its Part Master materials the first Component Code rows; a specification in words is named there, to be chosen. Form: `artwork-details.tsx`, shared with New Master Card.
   The window that makes one is called **New Part Code** (user request 2026-12-23) and says to key it in before the quotation;
-  there is no quotation in this system, so nothing checks it. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
+  the quotation form (Sales, demo) opens the same window from an item without a Part Code and takes the new code (user request 2026-12-24; Sales / Customer Service has `bom.create` for it); nothing checks the order. Transfer to Master Card opens the draft form. A released Master Card has New sales order (`sales.order.manage`), which opens the form with its customer and Part Code. A new card starts with Sample Count 0. The form shows the next Part Code (`peekArtNo()`); the number is taken on save.
 - **Unit conversion (2026-12-14):** labels ↔ web metres ↔ m² ↔ finished rolls ↔ kg
   only in `server/src/modules/bom/conversion.ts` (`convertQuantity`), returned
   with the formula; a unit with missing data is null and says what it needs –
@@ -161,6 +161,15 @@ Run typecheck, test and build before declaring work done.
   **Letterhead picture (2026-12-23, user request):** `document_settings.letterhead`, one PNG / JPEG of the whole letterhead (Document Templates ›
   Company letterhead). When set it prints across the top of every document, the Master Card included, in place of logo and company text;
   `header.showLetterhead` turns it off per template (missing on an older template = on).
+- **Order numbers (2026-12-24, user request):** sales order `SO<YY><8 digits>` (`SO2600016182`), Production Job Order
+  `P<YY>-<last 5 digits of the sales order>-<NN>` (`P26-16182-02`, NN = running number within that sales order, never reused), made only by
+  `nextSoNo()` / `nextPjoNo()` (`planning/order-no.ts`). Without a sales order no. (sample, order by hand) it stays `PJO-<year>-<number>`.
+- **Production Order sheet (2026-12-24, user request):** the PJO prints as the customer's own form (`DocTypeDef.sheet`, serif, letterhead
+  picture, no footer): `productionOrder()` in `documents/data.ts`, content only from `productionSheet()` (`planning/production-sheet.ts`,
+  `GET …/production-job-orders/:id/sheet`). **One barcode = the job no.**, never one per process; a draft prints the same from its Master Card.
+  Steps are numbered in tens; machine = assigned, else planned, else the card's default machines; pick list = calculated need rounded up
+  (packs to one decimal); an entry without data stays blank. `orderType` / `soItemRemark` (PJO) and Customer Master `area` are only printed.
+  `server/tests/production-order-sheet.test.ts`.
 - **Labels (2026-12-09, user request):** shipping, machine and Job Order labels all
   print through a label template of their type (System › Label Templates): fields,
   order, caption, size, barcode, company / logo, title, bottom line; one default per
@@ -169,6 +178,12 @@ Run typecheck, test and build before declaring work done.
   drawing of a label (black on white, text as large as fits), `printLabels()` the only
   way to print one. Machine / Job Order barcodes always hold the scanned code.
   Shipping labels freeze values and look when made.
+- **One dashboard per module (2026-12-24, user request):** only MES calls it **Production Whiteboard** (`/`); Core (`/master-data`), Sales (`/sales`),
+  WMS (`/wms`) and Configuration (`/system`) have a page **Dashboard**, first in their menu; Purchase gets one with its pages. All are listed in
+  `DASHBOARDS` (`web/src/modules/dashboards/sources.tsx`: API path, permission, sections); `AreaDashboard` draws the pages, `components/dashboard.tsx`
+  holds what they share (Board, Arrange, `FigureCards`). **Home (`/modules`)** has "My dashboard" (`home-dashboard.tsx`): each user picks and orders
+  sections from every dashboard they may view (kept per user in the browser; `onHome` = there until they choose). New section = add it to its
+  dashboard only. Figures come from the server (`documents/area-dashboards.routes.ts`), prices never. `server/tests/area-dashboards.test.ts`.
 - **Production Whiteboard (2026-12-17, user request):** the dashboard renamed (page `/`, open to every
   signed-in user, never a permission on the page). Sections in `SECTIONS` (`web/src/pages/dashboard.tsx`):
   a section shows only when the server sent its data (the server decides by permission); each user
@@ -204,7 +219,7 @@ Run typecheck, test and build before declaring work done.
   Instruction show only when a card has them; Part Code and Art No are shown once.
 - **List filters (2026-12-23, user request):** one separate labelled `Filter` (`components/table-tools.tsx`) per column of a list, all filtered by
   the server. The Master Card list (`LABEL_FILTERS`) has them in the order of its columns: artwork with revision, Part Code, Label Description, Customer,
-  End User, UOM, Material Used, Status, Updated.
+  End User, UOM, Material Used, Status, Updated. The Production Job Order list too (`PJO_FILTERS`, 2026-12-24; they count in the numbers on its tabs).
 - **Paging:** the user chooses the rows per page under any table (default
   10, one choice for every table, kept in the browser; `PAGE_SIZES` in
   `web/src/lib/api.ts`). `api.list` sends it with every `page=`, so never pass a
@@ -234,25 +249,35 @@ Run typecheck, test and build before declaring work done.
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
   (System), and Purchase, Sales, WMS shown as "Coming soon" only – don't build them. The sidebar lists the menu
   of the area on screen. `/` stays the Production Whiteboard, in the MES colour like every page with the MES menu. New menu module = add its id to an area.
-- **Core home (2026-12-23, user request):** `/master-data` (`pages/core-home.tsx`, first page of Core): records per master, needs
+- **Core Dashboard (2026-12-23, user request; Core home until 2026-12-24):** `/master-data` (sections in `pages/core-home.tsx`, first page of Core): records per master, needs
   action, latest changes, all from `GET /master-data/overview` (`masterdata/overview.routes.ts`), only for masters the user may
   view. Needs action lists only what an existing rule stops or limits (rule named in the code), never an empty optional entry. Latest
   changes come from the audit trail without old / new values. New master page = add it to `MASTERS` there too. `server/tests/core-overview.test.ts`.
 - **Zora UI concepts (2026-12-23, user request):** header: `ModuleSwitcher` ("Go to"), date and time, notifications as a
   dropdown (All / Unread, Mark all read; a row stays unread until opened), `HelpButton` (the user journeys; they are not in the sidebar, user request). Sidebar
   (`components/sidebar.tsx`): search, order, list / compact / grid, collapse, all kept per browser; Core and Configuration
-  group their pages in `sections` of `AREAS` (a new master page = add its id there). Every list with a toolbar (or
+  group their pages in `sections` of `AREAS` (a new master page = add its id there);
+  Sales and WMS list every page directly, one section per page, no sub-list (2026-12-24, user request). Every list with a toolbar (or
   `tools`) gets the grid tools in `DataTable`: `splitToolbar()` puts search left, choices with an "All" option
   (first option value "") behind Filter, what follows the `flex-1` spacer right; Columns, Download (CSV as on screen; a
   server-paged list gives its page), full screen, row numbers with ticks (`selectable={false}` when a table has its own),
   column menu (sort, group, pin, hide). Pass toolbar items in a fragment, not a wrapping div. Floating panels = `PopMenu`.
-- **Machine Schedule timeline (2026-12-08):** `schedule-timeline.tsx` shows one
-  day by default: real sessions left of now, the applied plan right of it, by
-  machine (grouped by process) or by Job Order. Hover = details, click =
-  `WipDialog` (progress per process and the cut queue), never a page jump.
+- **Machine Schedule timeline (2026-12-08; 24 hours and machines only 2026-12-24, user request):** `schedule-timeline.tsx`
+  shows real sessions left of now, the applied plan right of it, one row per machine (grouped by process, never by Job
+  Order) and one column per hour. A board day is always 24 hours from the earliest shift of the Shift Calendar
+  (`boardDays()`; 08:00 without shifts), so a night shift stays with the day it starts on. Working hours are DAY
+  08:00–20:00 and NIGHT 20:00–08:00, kept in the Shift Calendar, never in code. Hover = details; click a bar =
+  `WipDialog` (progress per process and the cut queue); click a machine = `MachineJobsDialog`, every job assigned to it on
+  any day (`GET /planning/schedule/machines/:id/jobs`, `machineJobs()`); never a page jump.
   `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
-  A day is a working day of the Shift Calendar (`boardDays()`): first shift to
-  the end of the last, so a night shift stays with the day it starts on.
+  The page has no table of the planned steps (2026-12-24, user request; the timeline shows them),
+  only "Not planned"; the review of a draft plan keeps its table.
+- **Cut queue by drag and drop (2026-12-24, user request):** on the timeline a planned bar can be dropped in one place only, the front of
+  its own machine's queue, right after the job running now (`useQueueDrag`, `onCut`). It is Urgent insert with the Job Order already
+  chosen: `UrgentDialog drop` asks the reason, `ReviewDialog drop` shows impact and decision; leaving discards the draft. Never the
+  middle of the queue, never another machine row: the scheduler still picks the machine. Touch and keyboard use Urgent insert.
+  The list of a machine (`MachineJobsDialog`, any day) has the same with a handle per job: drag it to the top, or press it.
+  Drag logic for both: `queue-drag.tsx`.
 - **Production time (2026-12-08, user request):** no production in a break,
   during a breakdown or outside the shifts. `workedSpans()` (`calendar.rules.ts`)
   is the one rule for sessions: timeline, session list and utilisation use it
@@ -398,6 +423,8 @@ Run typecheck, test and build before declaring work done.
 - **Routes:** feature routers in `FEATURE_ROUTES` (`server/src/app.ts`).
   Validate with `body/query/params(req, zodSchema)`; throw `errors.*`
   (`lib/errors.ts`), never build error responses in routes. Success = `ok()`.
+  An update reads its input with `changes(req, schema.partial())`: only the fields sent, never a default
+  (`.partial()` alone fills defaults in). New update route = a test in `server/tests/partial-updates.test.ts`.
 - **Permissions:** every route uses `requirePermission(key)` with a key from
   `server/src/modules/access/catalog.ts`. Never check role names. New key →
   catalog + role templates; `db:seed` grants new keys to template roles once.
@@ -460,11 +487,11 @@ Run typecheck, test and build before declaring work done.
   never mix them; Job Orders are never completed automatically. Quantity rules
   only in `processQuantities()` / `checkAddition()`. Output rows are
   append-only; never move historical output between machines.
-- **Planning ops & material (`server/src/modules/planning/{daily,material,completion}.service.ts`):**
-  No Pre-Plan (removed 2026-11-23): Daily Job Information reads Job Orders
-  directly (Planned = released PJO, no session yet; In Progress = has a
-  session, not completed; Completed = completed that day). PJO list stages:
-  planned / in_progress / completed (`PJO_STAGE`, orders.routes.ts). MRS lines come only from the PJO's frozen BOM
+- **Planning ops & material (`server/src/modules/planning/{material,completion}.service.ts`):**
+  No Pre-Plan (removed 2026-11-23), no Daily jobs (removed 2026-12-24, user request: it repeated the tabs of the
+  order list). PJO list stages = its tabs: planned / in_progress / to_finish (job done, only Finish order left) /
+  completed, and what runs now, output today per step and finished quantity, all only in `pjo-progress.ts`
+  (`stage=started` = in progress + to finish; `floor=`, `completedOn=` filters). MRS lines come only from the PJO's frozen BOM
   revision. Every material movement goes through `recordMovement()` inside
   `idempotent()`; limits live there (issue ≤ requested; additional only
   after full issue + reason; return / reject / scrap ≤ out on line).

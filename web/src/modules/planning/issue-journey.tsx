@@ -17,7 +17,8 @@ import { lotNote, useLineLots, useMrs, useMrsList } from "./ops-api";
  * Issue material, start to end:
  *   1 MRS     pick an open Material Requisition Sheet
  *   2 Issue   quantity and lot / roll no. per line (defaults: what is still to issue);
- *             Require-IQC parts need a lot that passed IQC (stock is kept in the WMS)
+ *             Require-IQC parts need a lot that passed IQC (stock is kept in the WMS).
+ *             An MRS the WMS handles has one row per booked lot and nothing else to issue.
  *   Done      what was issued, and next: run the Job Order
  * Each line is issued as its own movement (the server checks every limit).
  */
@@ -44,12 +45,14 @@ export function IssueMaterialJourney() {
   const partQueries = useQueries({ queries: materialIds.map((id) => ({ queryKey: ["materials", "detail", id], queryFn: () => api.get<PartDetail>(`/materials/${id}`) })) });
   const partOf = new Map(partQueries.filter((x) => x.data).map((x) => [x.data!.id, x.data!]));
 
-  const val = (id: string, remaining: string) => form[id] ?? { qty: remaining, lot: "" };
+  const booked = mrs.data?.wms ? new Map(mrs.data.wms.lines.map((l) => [l.lineId, l.lots])) : null;
+  const rowsToIssue = lines.flatMap((l) => (booked ? (booked.get(l.id) ?? []).map((b) => ({ key: `${l.id}/${b.lotRef}`, line: l, start: { qty: b.qty, lot: b.lotRef }, fixed: true })) : [{ key: l.id, line: l, start: { qty: l.remainingToIssue, lot: "" }, fixed: false }]));
+  const notBooked = booked ? lines.filter((l) => !booked.get(l.id)?.length) : [];
   const issue = async () => {
     setBusy(true);
     const out: typeof outcome = [];
-    for (const l of lines) {
-      const v = val(l.id, l.remainingToIssue);
+    for (const { key, line: l, start } of rowsToIssue) {
+      const v = form[key] ?? start;
       if (!(Number(v.qty) > 0)) continue;
       try {
         const r = await api.post<{ warnings?: string[] }>(`/material/lines/${l.id}/issue`, { qty: v.qty, lotRef: v.lot || null, clientTxnId: newTxnId() });
@@ -59,7 +62,9 @@ export function IssueMaterialJourney() {
       }
     }
     setOutcome(out);
-    await qc.invalidateQueries({ queryKey: ["planning"] });
+    // The quantities start again from what is left.
+    setForm({});
+    await Promise.all(["planning", "wms"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
     setBusy(false);
     setStep("done");
   };
@@ -109,13 +114,14 @@ export function IssueMaterialJourney() {
             <p className="text-sm text-muted">Every line is fully issued. More material goes through MRS Additional Issued (Material Movement).</p>
           ) : (
             <>
-              <p className="mb-3 text-sm text-muted">Quantities default to what is still to issue. Parts that require IQC need a lot no. that passed IQC.</p>
+              <p className="mb-3 text-sm text-muted">{booked ? "These are the lots the WMS booked for this MRS." : "Quantities default to what is still to issue. Parts that require IQC need a lot no. that passed IQC."}</p>
+              {notBooked.length > 0 && <p className="mb-3 rounded-md bg-warning-soft p-2 text-sm text-warning">Not booked in the WMS yet: {notBooked.map((l) => `${l.materialCode} (${formatQty(l.remainingToIssue)} ${l.uom})`).join(", ")}. It can't be issued now.</p>}
               <ul className="space-y-3">
-                {lines.map((l) => {
-                  const v = val(l.id, l.remainingToIssue);
+                {rowsToIssue.map(({ key, line: l, start, fixed }) => {
+                  const v = form[key] ?? start;
                   const p = partOf.get(l.materialId);
                   return (
-                    <li key={l.id} className="rounded-lg border border-line p-3">
+                    <li key={key} className="rounded-lg border border-line p-3">
                       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-sm">
                         <span className="font-medium">{l.materialCode}</span>
                         <span className="min-w-0 flex-1 truncate text-muted">{l.materialDescription}</span>
@@ -125,8 +131,8 @@ export function IssueMaterialJourney() {
                         {p?.requireIqc && <span className="rounded bg-warning-soft px-1.5 text-xs text-warning">Require IQC</span>}
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
-                        <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [l.id]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
-                        <LotInput lineId={l.id} value={v.lot} onChange={(lot) => setForm((f) => ({ ...f, [l.id]: { ...v, lot } }))} label={`${l.materialCode} lot`} />
+                        <Input inputMode="decimal" value={v.qty} onChange={(e) => setForm((f) => ({ ...f, [key]: { ...v, qty: e.target.value } }))} aria-label={`${l.materialCode} quantity`} placeholder={`Quantity (${l.uom})`} />
+                        {fixed ? <p className="self-center text-sm">Lot <span className="font-medium">{v.lot}</span></p> : <LotInput lineId={l.id} value={v.lot} onChange={(lot) => setForm((f) => ({ ...f, [key]: { ...v, lot } }))} label={`${l.materialCode} lot`} />}
                       </div>
                     </li>
                   );
@@ -162,7 +168,7 @@ export function IssueMaterialJourney() {
           </Card>
           <NextJourney
             items={[
-              { label: "Run the Job Order", detail: "Operators Check In on the handheld by scanning the Job Order barcode.", action: <Link to="/planning/job-order?tab=daily" className="text-xs text-primary hover:underline">Daily jobs</Link> },
+              { label: "Run the job", detail: "Operators Check In on the handheld by scanning the job's barcode.", action: <Link to="/planning/production-job-order?stage=in_progress" className="text-xs text-primary hover:underline">Orders in progress</Link> },
               { label: "Returns, rejects and scrap", detail: "Unused, damaged or scrapped material goes back through Material Movement.", action: <Link to="/planning/material-movement" className="text-xs text-primary hover:underline">Material Movement</Link> },
             ]}
           />
@@ -173,8 +179,8 @@ export function IssueMaterialJourney() {
         <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md edge bg-surface px-4 py-3">
           <Button onClick={() => setStep("mrs")}>Back</Button>
           <div className="flex-1" />
-          <Button variant="primary" loading={busy} disabled={!lines.length || !can("planning.mrs.issue")} onClick={() => void issue()}>
-            Issue {lines.length} line{lines.length === 1 ? "" : "s"}
+          <Button variant="primary" loading={busy} disabled={!rowsToIssue.length || !can("planning.mrs.issue")} onClick={() => void issue()}>
+            Issue {rowsToIssue.length} {booked ? "lot" : "line"}{rowsToIssue.length === 1 ? "" : "s"}
           </Button>
         </div>
       )}

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Deps } from "../../deps";
 import type { Prisma } from "../../generated/prisma/client";
 import { errors, type FieldIssue } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { userNames } from "../../lib/users";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
@@ -160,9 +160,7 @@ export function printToolRoutes(deps: Deps) {
   r.patch("/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const parsed = body(req, updateSchema);
-    const sent = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in (req.body as object))) as typeof parsed;
-    const { colourStandardId, ...rest } = sent;
+    const { colourStandardId, ...rest } = changes(req, updateSchema);
     await db.$transaction(async (tx) => {
       const t = await lock(tx, id);
       rest.location = await checkLocationRef(tx, rest.location, "location", t.location);

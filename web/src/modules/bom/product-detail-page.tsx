@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, FilePlus2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, FilePlus2, RefreshCw, ShoppingCart } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, useBlocker, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ConfirmDialog,
   ErrorState,
@@ -19,7 +19,7 @@ import {
   Input,
   Select,
 } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, qs } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatQty, humanize } from "@/lib/utils";
 import { useFormError } from "@/lib/use-form-error";
 import { useAuth } from "@/stores/auth";
@@ -30,7 +30,7 @@ import { rev, useBom } from "./api";
 import { ArtworkThumb } from "./artwork";
 import { usePart } from "@/modules/master-data/api";
 import { packingErrors, PartClassAndPacking, PartUom, partValues, type PartValues } from "./part-details";
-import { cardColour, cardMaterial, detailValues } from "./artwork-details";
+import { cardColour, cardMaterial, detailValues, measurementText } from "./artwork-details";
 import { useRoutines } from "@/modules/planning/api";
 import { buildProcess, MACHINE_NOTE, ProcessFactsTable, ProcessStepsTable, stepValues, type StepValues } from "./card-process";
 import { CARD_GRID, CardField, cardFields, ColourQuantity, DieCutEntries, FactRows, HeaderEntries, NotEntered, Num, spanClass, SpecificationEntries, Th } from "./card-fields";
@@ -71,6 +71,7 @@ export function ProductDetailPage() {
 export function MasterCardPanel({ productId }: { productId: string }) {
   const { can } = useAuth();
   const toast = useToast();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const raw = params.get("mc");
   const product = useProduct(productId);
@@ -122,6 +123,12 @@ export function MasterCardPanel({ productId }: { productId: string }) {
         actions={
           <>
             {shown && <PrintDocumentButton type="MASTER_CARD" id={p.id} />}
+            {/* Only a released card can be ordered. The Part Code starts with its customer's code. */}
+            {can("sales.order.manage") && p.status === "ACTIVE" && p.released && (
+              <Button icon={<ShoppingCart className="size-4" />} onClick={() => navigate(`/sales/order/new${qs({ customer: p.productCode.replace(/-\d+$/, ""), bomId: p.fatherCode.id })}`)}>
+                New sales order
+              </Button>
+            )}
             {manage && p.status === "ACTIVE" && (p.released || p.samples.length > 0) && !p.draft && (
               <Button variant="primary" icon={<FilePlus2 className="size-4" />} loading={start.isPending} onClick={startDraft}>
                 New revision
@@ -222,7 +229,7 @@ function NextAction({ p, manage, starting, onStart, onEdit }: { p: ProductDetail
   );
 }
 
-const measurement = (s: CardSpec) => (s.labelHeightMm || s.labelWidthMm ? `${s.labelHeightMm ?? "—"} × ${s.labelWidthMm ?? "—"} mm` : null);
+const measurement = (s: CardSpec, round?: boolean) => (s.labelHeightMm || s.labelWidthMm ? measurementText(s.labelHeightMm, s.labelWidthMm, round) : null);
 
 /** What the label is, at a glance: artwork, codes, status, who it is for and who signed the card. */
 function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
@@ -232,7 +239,7 @@ function CardHeader({ p, card }: { p: ProductDetail; card: CardView | null }) {
     { label: "Customer", value: p.customerName ? `${p.customerName}${s.customerCode && s.customerCode !== p.customerName ? ` (${s.customerCode})` : ""}` : s.customerCode },
     { label: "End User", value: s.endUser },
     { label: "Customer Part Code", value: s.customerPartCode },
-    { label: "Measurement (H × W)", value: measurement(s) },
+    { label: "Measurement (H × W)", value: measurement(s, card?.artwork.round) },
   ];
   return (
     <section className="edge lift mb-5 min-w-0 overflow-hidden rounded-lg bg-surface">

@@ -1,9 +1,12 @@
+import { autoSchedule } from "./auto-schedule.service";
+import { FLOOR_STATES, FLOOR_WHERE, MATERIAL_FILTERS, MATERIAL_ORDER, materialWhere, PJO_STAGE, pjoProgress, pjosAtProcess, pjoStage } from "./pjo-progress";
+import { startBlockers, waitingForMaterial } from "./start-gate";
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { Prisma } from "../../generated/prisma/client";
+import type { Prisma, WmsStatus } from "../../generated/prisma/client";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import type { DbOrTx } from "../../lib/prisma";
 import { addDays, DAY_KEY, dateColumn, dayKey, dayRange } from "../../lib/day";
 import { D, isQtyInput, q } from "../../lib/qty";
@@ -12,6 +15,7 @@ import { requireUser } from "../../middleware/context";
 import { conversionQuery } from "../bom/conversion";
 import { fileView } from "../bom/files.routes";
 import { cardConversion } from "../bom/product.service";
+import { SHOPFLOOR_TX } from "../shopfloor/session.service";
 import { openInterruptions } from "../shopfloor/cut-queue.service";
 import { plannedMachines } from "../shopfloor/machine-lock";
 import { rejectView } from "../shopfloor/reject-limit";
@@ -19,7 +23,9 @@ import { isStanding, processQuantities, qtyView } from "../shopfloor/state";
 import { uomCode } from "../bom/uom";
 import { checkUoms } from "../masterdata/references.routes";
 import * as svc from "./orders.service";
+import { appliedDates, refreshEstimates } from "./estimate.service";
 import { customerRequirements } from "./customer-requirements";
+import { productionSheet } from "./production-sheet";
 import { jobReconciliation } from "./reconciliation";
 import { activeReasons } from "./reasons";
 import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
@@ -47,8 +53,13 @@ const pjoSchema = z.object({
   productRef: text(120),
   salesOrderRef: text(60),
   customerPoRef: text(60),
+  soItemRemark: text(500),
+  orderType: text(30),
   remarks: text(500),
+  /** The way from before 2026-12-23 (several Job Orders made by hand): only for development and test data. */
+  splitJobs: z.boolean().optional(),
 });
+const releaseSchema = z.object({ routineId: z.uuid().optional().nullable(), processIds: z.array(z.uuid()).max(30).optional() });
 const woSchema = z.object({
   pjoId: z.uuid({ message: "Choose a Production Job Order" }),
   quantity: qty,
@@ -63,13 +74,48 @@ const listSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
   q: z.string().trim().max(60).optional(),
   status: z.string().max(200).optional(),
-  stage: z.enum(["planned", "in_progress", "completed"]).optional(),
+  /** "started" = in progress or to finish (orders that Finish order can take). */
+  stage: z.enum(["planned", "in_progress", "to_finish", "completed", "started"]).optional(),
+  /** Orders in production by what happens now. */
+  floor: z.enum(FLOOR_STATES).optional(),
   pjoId: z.uuid().optional(),
+  /** Production Job Orders by the status of their job, "A,B". */
+  jobStatus: z.string().max(200).optional(),
   /** Open Job Orders by the order's required date (plant day). */
   due: z.enum(["overdue", "today", "week"]).optional(),
   /** Job Orders completed on or after this plant day. */
   completedFrom: z.string().regex(DAY_KEY, "Use YYYY-MM-DD").optional(),
+  /** Job Orders completed on this plant day. */
+  completedOn: z.string().regex(DAY_KEY, "Use YYYY-MM-DD").optional(),
 });
+const day = z.string().regex(DAY_KEY, "Enter a date").optional();
+const wholeNo = z.coerce.number().int().min(1).max(100_000).optional();
+const orderQty = z.coerce.number().min(0).max(1_000_000_000).optional();
+/** The order list: one filter per column (user request 2026-12-24). */
+const pjoListSchema = listSchema.extend({
+  pjoNo: z.string().trim().max(30).optional(),
+  customer: z.string().trim().max(120).optional(),
+  salesOrder: z.string().trim().max(60).optional(),
+  customerPo: z.string().trim().max(60).optional(),
+  partCode: z.string().trim().max(40).optional(),
+  label: z.string().trim().max(100).optional(),
+  qtyFrom: orderQty,
+  qtyTo: orderQty,
+  startFrom: day,
+  startTo: day,
+  endFrom: day,
+  endTo: day,
+  requiredFrom: day,
+  requiredTo: day,
+  priority: priority.optional(),
+  /** Process of the current step. */
+  processId: z.uuid().optional(),
+  material: z.enum(MATERIAL_FILTERS).optional(),
+  artworkRev: wholeNo,
+  bomRev: wholeNo,
+});
+/** From / to plant days (both included) of a moment. */
+const between = (from?: string, to?: string) => ({ ...(from ? { gte: dayRange(from).start } : {}), ...(to ? { lt: dayRange(to).end } : {}) });
 const WO_STATUSES = ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "COMPLETED", "ON_HOLD", "CANCELLED"] as const;
 const PJO_STATUSES = ["DRAFT", "RELEASED", "CLOSED", "CANCELLED"] as const;
 /** "A,B" status filter, validated against the enum (an unknown value is a 422, not a server error). */
@@ -81,23 +127,15 @@ export function statusIn<T extends string>(raw: string | undefined, allowed: rea
   return values as T[];
 }
 
-/**
- * PJO stage for the list sections:
- * - planned: draft, or released with no production session on any Job Order yet;
- * - in_progress: released and production has started on a Job Order;
- * - completed: closed (Production Order Complete Utility) or cancelled.
- */
-const STARTED: Prisma.ProductionJobOrderWhereInput = { workOrders: { some: { sessions: { some: {} } } } };
-const PJO_STAGE: Record<"planned" | "in_progress" | "completed", Prisma.ProductionJobOrderWhereInput> = {
-  planned: { OR: [{ status: "DRAFT" }, { status: "RELEASED", NOT: STARTED }] },
-  in_progress: { status: "RELEASED", ...STARTED },
-  completed: { status: { in: ["CLOSED", "CANCELLED"] } },
+const worstMaterial = (mrs: { wmsStatus: WmsStatus | null }[]) => MATERIAL_ORDER.find((s) => mrs.some((m) => m.wmsStatus === s)) ?? null;
+
+const jobOf = (p: { splitJobs: boolean; workOrders: { status: string; processes: { status: string; process: { name: string } }[] }[] }) => {
+  const w = p.splitJobs ? undefined : p.workOrders[0];
+  return w ? { status: w.status, currentProcess: w.processes.find((x) => x.status !== "COMPLETED")?.process.name ?? null, processCount: w.processes.length, completedProcesses: w.processes.filter((x) => x.status === "COMPLETED").length } : null;
 };
-const pjoStage = (p: { status: string; workOrders: { _count: { sessions: number } }[] }) =>
-  p.status === "CLOSED" || p.status === "CANCELLED" ? "completed" : p.status === "RELEASED" && p.workOrders.some((w) => w._count.sessions > 0) ? "in_progress" : "planned";
 
 /** Work Order (Job Order) full view: PJO, frozen artwork, route with quantities. */
-export async function workOrderView(db: DbOrTx, id: string) {
+export async function workOrderView(db: DbOrTx, id: string, now: Date) {
   const wo = await db.workOrder.findUnique({
     where: { id },
     include: {
@@ -120,6 +158,7 @@ export async function workOrderView(db: DbOrTx, id: string) {
   const pending = await db.machineChange.findMany({ where: { workOrderId: id, status: "PENDING" }, select: { woProcessId: true, toMachineId: true, id: true } });
   const cuts = new Map((await openInterruptions(db, { woProcess: { workOrderId: id } })).map((i) => [i.woProcessId, { urgentWoNo: i.urgentWoProcess.workOrder.woNo, status: i.status }]));
   const currentSeq = wo.processes.find((p) => p.status !== "COMPLETED")?.seq ?? null;
+  const early = wo.earlyStartById ? await db.user.findUnique({ where: { id: wo.earlyStartById }, select: { fullName: true } }) : null;
   return {
     id: wo.id,
     woNo: wo.woNo,
@@ -134,10 +173,14 @@ export async function workOrderView(db: DbOrTx, id: string) {
     releasedAt: wo.releasedAt,
     completedAt: wo.completedAt,
     completionNote: wo.completionNote,
+    /** Why the first Check In has to wait (material, planned day). */
+    startBlockers: wo.status === "RELEASED" ? await startBlockers(db, wo, wo.processes, now) : [],
+    earlyStart: wo.earlyStartAt ? { at: wo.earlyStartAt, by: early?.fullName ?? null, note: wo.earlyStartNote } : null,
     pjo: {
       id: wo.pjo.id,
       pjoNo: wo.pjo.pjoNo,
       kind: wo.pjo.kind,
+      splitJobs: wo.pjo.splitJobs,
       sample: wo.pjo.sampleRound ? { requestId: wo.pjo.sampleRound.request.id, requestNo: wo.pjo.sampleRound.request.requestNo, roundNo: wo.pjo.sampleRound.roundNo } : null,
       status: wo.pjo.status,
       customerRef: wo.pjo.customerRef,
@@ -177,21 +220,60 @@ const masterCardView = (p: { product: { productCode: string; currentCardRevNo: n
     ? { productCode: p.product.productCode, revisionNo: p.masterCardRevision.revisionNo, newerAvailable: p.product.currentCardRevNo > p.masterCardRevision.revisionNo }
     : null;
 
+/** Jobs by status, required date and completion day: one rule for the list of jobs and the orders that have them. */
+function jobWhere(status: (typeof WO_STATUSES)[number][] | undefined, f: { due?: "overdue" | "today" | "week"; completedFrom?: string; completedOn?: string }, now: Date): Prisma.WorkOrderWhereInput {
+  const todayKey = dayKey(now);
+  const dueWhere: Record<"overdue" | "today" | "week", Prisma.DateTimeNullableFilter> = {
+    overdue: { lt: dateColumn(todayKey) },
+    today: { equals: dateColumn(todayKey) },
+    week: { gte: dateColumn(todayKey), lt: dateColumn(addDays(todayKey, 7)) },
+  };
+  return {
+    ...(status ? { status: { in: status } } : {}),
+    ...(f.due ? { status: { in: (status ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
+    ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
+    ...(f.completedOn ? { completedAt: { gte: dayRange(f.completedOn).start, lt: dayRange(f.completedOn).end } } : {}),
+  };
+}
+
 export function orderRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
   const actor = (req: Request): svc.Actor => ({ user: requireUser(req), ctx: req.ctx });
+  /** The change is saved already: an estimate that can't be worked out must not turn it into an error. */
+  const estimate = (releasedId?: string) => refreshEstimates(db, deps.now(), releasedId).catch((err: unknown) => deps.logger.error({ err }, "estimate of Production Job Orders failed"));
 
   // ----- Production Job Order -------------------------------------------
   r.get("/production-job-orders", requirePermission("planning.pjo.view"), async (req, res) => {
-    const f = query(req, listSchema);
+    const f = query(req, pjoListSchema);
     const pjoStatus = statusIn(f.status, PJO_STATUSES);
+    const jobStatus = statusIn(f.jobStatus, WO_STATUSES);
+    const atProcess = f.processId ? await pjosAtProcess(db, f.processId) : null;
+    // Column filters count in the tabs too.
     const search: Prisma.ProductionJobOrderWhereInput = {
+      AND: [
+        ...(f.pjoNo ? [{ pjoNo: { contains: f.pjoNo } }] : []),
+        ...(f.customer ? [{ customerRef: { contains: f.customer } }] : []),
+        ...(f.salesOrder ? [{ salesOrderRef: { contains: f.salesOrder } }] : []),
+        ...(f.customerPo ? [{ customerPoRef: { contains: f.customerPo } }] : []),
+        ...(f.partCode ? [{ bom: codeContains(f.partCode) }] : []),
+        ...(f.label ? [{ artworkRevision: { labelDescription: { contains: f.label } } }] : []),
+        ...(f.qtyFrom !== undefined || f.qtyTo !== undefined ? [{ orderQty: { gte: f.qtyFrom, lte: f.qtyTo } }] : []),
+        ...(f.startFrom || f.startTo ? [{ estimatedStart: between(f.startFrom, f.startTo) }] : []),
+        ...(f.endFrom || f.endTo ? [{ estimatedEnd: between(f.endFrom, f.endTo) }] : []),
+        ...(f.requiredFrom || f.requiredTo ? [{ requiredDate: { ...(f.requiredFrom ? { gte: dateColumn(f.requiredFrom) } : {}), ...(f.requiredTo ? { lte: dateColumn(f.requiredTo) } : {}) } }] : []),
+        ...(f.priority ? [{ priority: f.priority }] : []),
+        ...(atProcess ? [{ id: { in: atProcess } }] : []),
+        ...(f.material ? [materialWhere(f.material)] : []),
+        ...(f.artworkRev ? [{ artworkRevision: { revisionNo: f.artworkRev } }] : []),
+        ...(f.bomRev ? [{ componentRevision: { revisionNo: f.bomRev } }] : []),
+      ],
       ...(pjoStatus ? { status: { in: pjoStatus } } : {}),
-      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
+      ...(f.q ? { OR: [{ pjoNo: { contains: f.q } }, { customerRef: { contains: f.q } }, { salesOrderRef: { contains: f.q } }, { customerPoRef: { contains: f.q } }, { workOrders: { some: { woNo: { contains: f.q } } } }, { bom: codeContains(f.q) }, { bom: { labelDescription: { contains: f.q } } }] } : {}),
     };
-    const where: Prisma.ProductionJobOrderWhereInput = f.stage ? { AND: [search, PJO_STAGE[f.stage]] } : search;
-    const [total, rows, planned, inProgress, completed] = await Promise.all([
+    const byJob = jobStatus || f.due || f.completedFrom || f.completedOn ? [{ workOrders: { some: jobWhere(jobStatus, f, deps.now()) } }] : [];
+    const where: Prisma.ProductionJobOrderWhereInput = { AND: [search, ...byJob, ...(f.stage === "started" ? [{ OR: [PJO_STAGE.in_progress, PJO_STAGE.to_finish] }] : f.stage ? [PJO_STAGE[f.stage]] : []), ...(f.floor ? [FLOOR_WHERE[f.floor]] : [])] };
+    const [total, rows, planned, inProgress, toFinish, completed] = await Promise.all([
       db.productionJobOrder.count({ where }),
       db.productionJobOrder.findMany({
         where,
@@ -202,7 +284,7 @@ export function orderRoutes(deps: Deps) {
           bom: { select: BOM_CODE },
           artworkRevision: { select: { revisionNo: true, labelDescription: true, file: true } },
           componentRevision: { select: { revisionNo: true } },
-          workOrders: { select: { quantity: true, status: true, _count: { select: { sessions: true } } } },
+          workOrders: { select: { quantity: true, status: true, requisitions: { where: { status: { notIn: ["CANCELLED"] } }, select: { wmsStatus: true } }, processes: { orderBy: { seq: "asc" }, select: { status: true, process: { select: { name: true } } } }, _count: { select: { sessions: true } } } },
           product: { select: { productCode: true, currentCardRevNo: true } },
           masterCardRevision: { select: { revisionNo: true } },
           sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
@@ -210,8 +292,10 @@ export function orderRoutes(deps: Deps) {
       }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.planned] } }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.in_progress] } }),
+      db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.to_finish] } }),
       db.productionJobOrder.count({ where: { AND: [search, PJO_STAGE.completed] } }),
     ]);
+    const progress = await pjoProgress(db, rows.map((p) => p.id), deps.now());
     res.json(
       ok(
         rows.map((p) => ({
@@ -235,10 +319,26 @@ export function orderRoutes(deps: Deps) {
           priority: p.priority,
           createdAt: p.createdAt,
           masterCard: masterCardView(p),
+          splitJobs: p.splitJobs,
+          salesOrderRef: p.salesOrderRef,
+          estimatedStart: p.estimatedStart,
+          estimatedEnd: p.estimatedEnd,
+          estimateNote: p.estimateNote,
+          /** Where the one job of the order stands (null when split or not released). */
+          job: jobOf(p),
+          /** The shopfloor side of an order that has started (null = not started). */
+          progress: progress.get(p.id) ?? null,
+          /** Material at the WMS: the worst of its MRS (null = none sent). */
+          material: worstMaterial(p.workOrders.flatMap((w) => w.requisitions)),
         })),
-        { ...pageMeta(f.page, f.pageSize, total), stages: { planned, in_progress: inProgress, completed } },
+        { ...pageMeta(f.page, f.pageSize, total), stages: { planned, in_progress: inProgress, to_finish: toFinish, completed } },
       ),
     );
+  });
+
+  /** Content of the printed Production Order. */
+  r.get("/production-job-orders/:id/sheet", requirePermission("planning.pjo.view"), async (req, res) => {
+    res.json(ok(await productionSheet(db, params(req, idParam).id)));
   });
 
   r.get("/production-job-orders/:id", requirePermission("planning.pjo.view"), async (req, res) => {
@@ -249,13 +349,15 @@ export function orderRoutes(deps: Deps) {
         bom: { select: { id: true, ...BOM_CODE, status: true, currentArtworkRevNo: true, currentComponentRevNo: true } },
         artworkRevision: { include: { file: true } },
         componentRevision: { include: { lines: { orderBy: { lineNo: "asc" }, include: { sonCode: { select: { sonCode: true } } } } } },
-        workOrders: { orderBy: { woNo: "asc" } },
+        workOrders: { orderBy: { woNo: "asc" }, include: { requisitions: { where: { status: { not: "CANCELLED" } }, orderBy: { mrsNo: "asc" }, select: { id: true, mrsNo: true, status: true, wmsStatus: true, lines: { select: { sonCodeId: true } } } } } },
         product: { select: { id: true, productCode: true, name: true, currentCardRevNo: true } },
-        masterCardRevision: { select: { revisionNo: true } },
+        masterCardRevision: { select: { revisionNo: true, routine: { select: { status: true, steps: { orderBy: { seq: "asc" }, select: { process: { select: { name: true } } } } } } } },
         sampleRound: { select: { roundNo: true, request: { select: { id: true, requestNo: true } } } },
+        salesOrderLine: { select: { salesOrder: { select: { id: true, soNo: true } } } },
       },
     });
     if (!p) throw errors.notFound("Production Job Order");
+    const routine = p.masterCardRevision?.routine;
     // For a product's Part Code, "newer" means a newer released Master Card.
     const linkedProduct = p.product ?? (await db.product.findUnique({ where: { bomId: p.bom.id }, select: { id: true, productCode: true, name: true, currentCardRevNo: true } }));
     res.json(
@@ -269,6 +371,8 @@ export function orderRoutes(deps: Deps) {
         productRef: p.productRef,
         salesOrderRef: p.salesOrderRef,
         customerPoRef: p.customerPoRef,
+        soItemRemark: p.soItemRemark,
+        orderType: p.orderType,
         wmsReceiptRef: p.wmsReceiptRef,
         orderQty: q(p.orderQty),
         uom: p.uom,
@@ -277,6 +381,20 @@ export function orderRoutes(deps: Deps) {
         remarks: p.remarks,
         releasedAt: p.releasedAt,
         createdAt: p.createdAt,
+        splitJobs: p.splitJobs,
+        salesOrder: p.salesOrderLine?.salesOrder ?? null,
+        /** Processes of the Master Card's routine; null = the planner chooses them at release. */
+        route: routine?.status === "ACTIVE" && routine.steps.length ? routine.steps.map((s) => s.process.name) : null,
+        /** Scheduler estimate (material not checked) and the applied plan once the order is in it. */
+        estimate: { start: p.estimatedStart, end: p.estimatedEnd, note: p.estimateNote, at: p.estimatedAt },
+        plan: await appliedDates(db, p.workOrders.map((w) => w.id)),
+        /** MRS of the order, and materials no MRS asks for (their need can't be worked out from the Master Card). */
+        material: {
+          /** Not in the plan until its material is ready. */
+          waiting: p.status === "RELEASED" && [...(await waitingForMaterial(db, p.workOrders.filter((w) => w.status === "RELEASED").map((w) => w.id))).values()][0]?.text || null,
+          mrs: p.workOrders.flatMap((w) => w.requisitions.map(({ lines: _, ...m }) => m)),
+          notRequested: p.status === "RELEASED" ? (p.componentRevision?.lines ?? []).filter((l) => !p.workOrders.some((w) => w.requisitions.some((m) => m.lines.some((x) => x.sonCodeId === l.sonCodeId)))).map((l) => l.materialCode) : [],
+        },
         bom: {
           ...p.bom,
           labelDescription: p.artworkRevision.labelDescription,
@@ -301,26 +419,40 @@ export function orderRoutes(deps: Deps) {
 
   r.post("/production-job-orders", requirePermission("planning.pjo.create"), async (req, res) => {
     const input = body(req, pjoSchema);
+    if (input.splitJobs && deps.config.NODE_ENV === "production") throw errors.validation([{ path: "splitJobs", message: "A Production Job Order is one job" }]);
     await checkUoms(db, [{ path: "uom", uom: input.uom }]);
     const pjo = await db.$transaction((tx) => svc.createPjo(tx, actor(req), input, deps.now()));
+    if (!pjo.splitJobs) await estimate();
     res.status(201).json(ok({ id: pjo.id, pjoNo: pjo.pjoNo }));
   });
   r.patch("/production-job-orders/:id", requirePermission("planning.pjo.create"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, pjoSchema.partial());
+    const input = changes(req, pjoSchema.partial());
     await checkUoms(db, [{ path: "uom", uom: input.uom }], { allowInactive: true });
-    await db.$transaction((tx) => svc.updatePjo(tx, actor(req), id, input));
+    const pjo = await db.$transaction((tx) => svc.updatePjo(tx, actor(req), id, input));
+    if (!pjo.splitJobs) await estimate();
+    res.json(ok({ saved: true }));
+  });
+  /** Work the estimated dates of the draft orders out again (machines, shifts or the queue changed). */
+  r.post("/production-job-orders/estimate", requirePermission("planning.pjo.create"), async (_req, res) => {
+    await refreshEstimates(db, deps.now());
     res.json(ok({ saved: true }));
   });
   r.post("/production-job-orders/:id/release", requirePermission("planning.pjo.release"), async (req, res) => {
     const { id } = params(req, idParam);
-    const pjo = await db.$transaction((tx) => svc.releasePjo(tx, actor(req), id, deps.now()));
+    const route = body(req, releaseSchema);
+    const pjo = await db.$transaction((tx) => svc.releasePjo(tx, actor(req), id, deps.now(), route));
+    await autoSchedule(deps, req);
+    if (!pjo.splitJobs) await estimate(id);
     res.json(ok({ status: pjo.status }));
   });
   r.post("/production-job-orders/:id/cancel", requirePermission("planning.pjo.release"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason } = body(req, reasonSchema);
-    const r = await db.$transaction((tx) => svc.cancelPjo(tx, actor(req), id, reason));
+    const r = await db.$transaction((tx) => svc.cancelPjo(tx, actor(req), id, reason, deps.now()), SHOPFLOOR_TX);
+    // Its stock may complete another order.
+    await autoSchedule(deps, req);
+    if (!r.pjo.splitJobs) await estimate();
     res.json(ok({ status: "CANCELLED", material: r.material }));
   });
 
@@ -328,16 +460,8 @@ export function orderRoutes(deps: Deps) {
   r.get("/work-orders", requireAnyPermission("planning.jo.view", "shopfloor.wip.view"), async (req, res) => {
     const f = query(req, listSchema);
     const woStatus = statusIn(f.status, WO_STATUSES);
-    const todayKey = dayKey(deps.now());
-    const dueWhere: Record<"overdue" | "today" | "week", Prisma.DateTimeNullableFilter> = {
-      overdue: { lt: dateColumn(todayKey) },
-      today: { equals: dateColumn(todayKey) },
-      week: { gte: dateColumn(todayKey), lt: dateColumn(addDays(todayKey, 7)) },
-    };
     const where: Prisma.WorkOrderWhereInput = {
-      ...(woStatus ? { status: { in: woStatus } } : {}),
-      ...(f.due ? { status: { in: (woStatus ?? ["PLANNED", "RELEASED", "IN_PROGRESS", "PARTIALLY_COMPLETED", "ON_HOLD"]).filter((s) => s !== "COMPLETED" && s !== "CANCELLED") }, pjo: { requiredDate: dueWhere[f.due] } } : {}),
-      ...(f.completedFrom ? { completedAt: { gte: dayRange(f.completedFrom).start } } : {}),
+      ...jobWhere(woStatus, f, deps.now()),
       ...(f.pjoId ? { pjoId: f.pjoId } : {}),
       ...(f.q ? { OR: [{ woNo: { contains: f.q } }, { pjo: { pjoNo: { contains: f.q } } }, { pjo: { bom: codeContains(f.q) } }, { pjo: { artworkRevision: { labelDescription: { contains: f.q } } } }] } : {}),
     };
@@ -387,7 +511,7 @@ export function orderRoutes(deps: Deps) {
 
   r.get("/work-orders/:id", requireAnyPermission("planning.jo.view", "shopfloor.wip.view", "shopfloor.handheld"), async (req, res) => {
     const { id } = params(req, idParam);
-    res.json(ok(await workOrderView(db, id)));
+    res.json(ok(await workOrderView(db, id, deps.now())));
   });
 
   /** The customer and their quality requirements (Customer Master), for the Job Order page, traveller and OQC. */
@@ -528,7 +652,7 @@ export function orderRoutes(deps: Deps) {
   });
   r.patch("/work-orders/:id", requirePermission("planning.jo.create"), async (req, res) => {
     const { id } = params(req, idParam);
-    const input = body(req, woSchema.omit({ pjoId: true }).partial());
+    const input = changes(req, woSchema.omit({ pjoId: true }).partial());
     await db.$transaction((tx) => svc.updateWorkOrder(tx, actor(req), id, input));
     res.json(ok({ saved: true }));
   });
@@ -547,6 +671,12 @@ export function orderRoutes(deps: Deps) {
   r.get("/hold-reasons", requirePermission("planning.jo.release"), async (_req, res) => {
     res.json(ok(await activeReasons(db, "HOLD")));
   });
+  r.post("/work-orders/:id/early-start", requirePermission("shopfloor.start.early"), async (req, res) => {
+    const { id } = params(req, idParam);
+    const { reason } = body(req, z.object({ reason: z.string().trim().min(1, "Give the reason for starting early").max(500) }));
+    await db.$transaction((tx) => svc.allowEarlyStart(tx, actor(req), id, reason, deps.now()));
+    res.json(ok({ allowed: true }));
+  });
   r.post("/work-orders/:id/hold", requirePermission("planning.jo.hold"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason, reasonCodeId } = body(req, reasonSchema.extend({ reasonCodeId: z.uuid().nullish() }));
@@ -557,12 +687,14 @@ export function orderRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const { reason } = body(req, reasonSchema);
     const wo = await db.$transaction((tx) => svc.holdWorkOrder(tx, actor(req), id, false, reason, deps.now()));
+    await autoSchedule(deps, req);
     res.json(ok({ status: wo.status }));
   });
   r.post("/work-orders/:id/cancel", requirePermission("planning.jo.release"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason } = body(req, reasonSchema);
-    const r = await db.$transaction((tx) => svc.cancelWorkOrder(tx, actor(req), id, reason));
+    const r = await db.$transaction((tx) => svc.cancelWorkOrder(tx, actor(req), id, reason, deps.now()), SHOPFLOOR_TX);
+    await autoSchedule(deps, req);
     res.json(ok({ status: "CANCELLED", material: r.material }));
   });
   r.post("/work-orders/:id/complete", requirePermission("planning.jo.complete"), async (req, res) => {

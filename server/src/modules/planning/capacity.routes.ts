@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Deps } from "../../deps";
 import { addDays, dateColumn, dateColumnKey, DAY_KEY, dayKey } from "../../lib/day";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, params, query } from "../../lib/http";
 import type { DbOrTx } from "../../lib/prisma";
 import { q } from "../../lib/qty";
 import { requirePermission } from "../../middleware/auth";
@@ -193,7 +193,7 @@ export function capacityRoutes(deps: Deps) {
   r.patch("/shifts/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, shiftSchema.omit({ code: true }).partial());
+    const input = changes(req, shiftSchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.shift.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Shift");

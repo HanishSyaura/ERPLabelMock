@@ -9,7 +9,11 @@ import { productionSnapshot } from "../bom/bom.service";
 import { cardSnapshot, sampleCardSnapshot } from "../bom/product.service";
 import { rejectHold } from "../shopfloor/reject-limit";
 import { recomputeMachine, resumedStatus } from "../shopfloor/state";
+import { releaseMrs } from "../wms/stock.service";
+import { autoMrs } from "./material.service";
+import { nextPjoNo } from "./order-no";
 import { checkReasonId } from "./reasons";
+import { startBlockers } from "./start-gate";
 
 /**
  * Production Job Order (customer order for one Part Code) -> Job Orders
@@ -72,7 +76,11 @@ export interface PjoInput {
   productRef?: string | null;
   salesOrderRef?: string | null;
   customerPoRef?: string | null;
+  soItemRemark?: string | null;
+  orderType?: string | null;
   remarks?: string | null;
+  /** Several Job Orders made by hand, as before 2026-12-23. New orders are one job. */
+  splitJobs?: boolean;
 }
 
 /**
@@ -90,12 +98,13 @@ export async function createSamplePjo(tx: Tx, a: Actor, cardId: string, input: O
 
 export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date, sampleCardId?: string) {
   const frozen = await freezeFor(tx, input.bomId, sampleCardId);
-  const pjoNo = await nextNumber(tx, "PJO", now);
+  const pjoNo = await nextPjoNo(tx, input.salesOrderRef, now);
   const pjo = await tx.productionJobOrder.create({
     data: {
       pjoNo,
       bomId: input.bomId,
       kind: sampleCardId ? "SAMPLE" : "PRODUCTION",
+      splitJobs: input.splitJobs ?? false,
       ...frozen.data,
       orderQty: D(input.orderQty),
       uom: input.uom,
@@ -105,6 +114,8 @@ export async function createPjo(tx: Tx, a: Actor, input: PjoInput, now: Date, sa
       productRef: input.productRef ?? null,
       salesOrderRef: input.salesOrderRef ?? null,
       customerPoRef: input.customerPoRef ?? null,
+      soItemRemark: input.soItemRemark ?? null,
+      orderType: input.orderType ?? null,
       remarks: input.remarks ?? null,
       createdById: a.user.id,
       updatedById: a.user.id,
@@ -121,6 +132,8 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   if (pjo.status !== "DRAFT") throw errors.rule("PJO_NOT_DRAFT", "Only draft Production Job Orders can be edited.");
   const data: Record<string, unknown> = {};
   if (input.bomId && input.bomId !== pjo.bomId) {
+    const so = await tx.salesOrderLine.findUnique({ where: { pjoId: id }, select: { salesOrder: { select: { soNo: true } } } });
+    if (so) throw errors.rule("PJO_FROM_SALES_ORDER", `The Part Code comes from sales order ${so.salesOrder.soNo} and can't be changed here.`);
     if (pjo.kind === "SAMPLE") throw errors.rule("SAMPLE_PJO", "A sample's order keeps the Master Card revision of its sample round.");
     if (await tx.workOrder.count({ where: { pjoId: id, status: { not: "CANCELLED" } } })) {
       throw errors.rule("PJO_HAS_JOB_ORDERS", "Cancel its Job Orders before changing the Part Code.");
@@ -133,7 +146,7 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
     if (D(input.orderQty).lessThan(allocated)) throw errors.rule("QTY_BELOW_ALLOCATED", `Job Orders already hold ${q(allocated)}. The order quantity can't be lower.`);
     data.orderQty = D(input.orderQty);
   }
-  for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "salesOrderRef", "customerPoRef", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
+  for (const k of ["uom", "requiredDate", "priority", "customerRef", "productRef", "salesOrderRef", "customerPoRef", "soItemRemark", "orderType", "remarks"] as const) if (input[k] !== undefined) data[k] = input[k];
   const updated = await tx.productionJobOrder.update({ where: { id }, data: { ...data, updatedById: a.user.id } });
   // Job Orders that still carry the order's old priority follow the change.
   if (input.priority && input.priority !== pjo.priority) {
@@ -143,8 +156,14 @@ export async function updatePjo(tx: Tx, a: Actor, id: string, input: Partial<Pjo
   return updated;
 }
 
-/** Release freezes the exact Part Code revisions current at this moment. */
-export async function releasePjo(tx: Tx, a: Actor, id: string, now: Date) {
+/**
+ * Release freezes the exact Part Code revisions current at this moment. The
+ * order is one job (user request 2026-12-23): its work order, with the PJO
+ * number and the full quantity, is made and released with it. `route` is only
+ * needed when the Master Card has no routine. Its MRS is made and requested from
+ * the WMS at the same time (a sample round makes its own).
+ */
+export async function releasePjo(tx: Tx, a: Actor, id: string, now: Date, route: RouteInput = {}) {
   const pjo = await lockPjo(tx, id);
   if (pjo.status !== "DRAFT") throw errors.rule("PJO_NOT_DRAFT", "Only draft Production Job Orders can be released.");
   const frozen = await freezeFor(tx, pjo.bomId, pjo.kind === "SAMPLE" ? pjo.masterCardRevisionId : null);
@@ -156,10 +175,20 @@ export async function releasePjo(tx: Tx, a: Actor, id: string, now: Date) {
     previous: { status: "DRAFT" },
     next: { status: "RELEASED", fatherCode: frozen.fatherCode, ...frozen.summary },
   });
+  if (!pjo.splitJobs) {
+    const wo = await createSingleJob(tx, a, updated, route, now);
+    if (pjo.kind !== "SAMPLE") await autoMrs(tx, a, wo.id, `Made at the release of ${pjo.pjoNo}`, now);
+  }
   return updated;
 }
 
-export async function cancelPjo(tx: Tx, a: Actor, id: string, reason: string | null) {
+/** The one work order of an order that is not split: same number, full quantity, released at once. */
+export async function createSingleJob(tx: Tx, a: Actor, pjo: ProductionJobOrder, input: RouteInput & { plannedDate?: Date | null; remarks?: string | null }, now: Date) {
+  const wo = await insertWorkOrder(tx, a, pjo, pjo.pjoNo, { ...input, quantity: q(pjo.orderQty) });
+  return releaseWorkOrder(tx, a, wo.id, now);
+}
+
+export async function cancelPjo(tx: Tx, a: Actor, id: string, reason: string | null, now: Date) {
   const pjo = await lockPjo(tx, id);
   if (pjo.status === "CANCELLED" || pjo.status === "CLOSED") throw errors.rule("PJO_CLOSED", "This Production Job Order is already closed.");
   const started = await tx.workOrder.count({ where: { pjoId: id, sessions: { some: {} } } });
@@ -170,7 +199,7 @@ export async function cancelPjo(tx: Tx, a: Actor, id: string, reason: string | n
   for (const w of wos) {
     await tx.workOrder.update({ where: { id: w.id }, data: { status: "CANCELLED", updatedById: a.user.id } });
     await audit(tx, a, "work_order", w.id, w.woNo, "JOB_ORDER_CANCELLED", { previous: { status: w.status }, next: { status: "CANCELLED" }, remarks: `${pjo.pjoNo} cancelled${reason ? `: ${reason}` : ""}` });
-    const m = await closeMrsOfCancelled(tx, a, w, reason);
+    const m = await closeMrsOfCancelled(tx, a, w, reason, now);
     material.cancelled.push(...m.cancelled);
     material.keptOpen.push(...m.keptOpen);
   }
@@ -185,10 +214,12 @@ export async function cancelPjo(tx: Tx, a: Actor, id: string, reason: string | n
  * with material out stays open so the unused material can still be returned,
  * rejected or scrapped against it.
  */
-async function closeMrsOfCancelled(tx: Tx, a: Actor, wo: { id: string; woNo: string }, reason: string | null) {
+async function closeMrsOfCancelled(tx: Tx, a: Actor, wo: { id: string; woNo: string }, reason: string | null, now: Date) {
   const list = await tx.materialRequisition.findMany({ where: { workOrderId: wo.id, status: { in: ["OPEN", "PARTIALLY_ISSUED", "ISSUED"] } }, select: { id: true, mrsNo: true, status: true, _count: { select: { transactions: true } } } });
   const out = { cancelled: [] as string[], keptOpen: [] as string[] };
   for (const m of list) {
+    // Nothing more is issued either way: the WMS gets its bookings back.
+    await releaseMrs(tx, a, m.id, `${wo.woNo} cancelled`, now);
     if (m._count.transactions) {
       out.keptOpen.push(m.mrsNo);
       continue;
@@ -205,8 +236,13 @@ async function allocatedQty(tx: Tx, pjoId: string) {
   return D(agg._sum.quantity);
 }
 
+export interface RouteInput {
+  routineId?: string | null;
+  processIds?: string[];
+}
+
 /** Route for a new Job Order: explicit processes, a routine, or the routine on the PJO's frozen Master Card. */
-async function resolveRoute(tx: Tx, pjo: Pick<ProductionJobOrder, "masterCardRevisionId">, input: { processIds?: string[]; routineId?: string | null }) {
+async function resolveRoute(tx: Tx, pjo: Pick<ProductionJobOrder, "masterCardRevisionId">, input: RouteInput) {
   let processIds = input.processIds;
   if (!processIds?.length && input.routineId) {
     const rt = await tx.routine.findUnique({ where: { id: input.routineId }, include: { steps: { orderBy: { seq: "asc" } } } });
@@ -244,13 +280,17 @@ export interface WoInput {
 export async function createWorkOrder(tx: Tx, a: Actor, input: WoInput, now: Date) {
   const pjo = await lockPjo(tx, input.pjoId);
   if (pjo.status !== "DRAFT" && pjo.status !== "RELEASED") throw errors.rule("PJO_CLOSED", "This Production Job Order is closed or cancelled.");
+  if (!pjo.splitJobs) throw errors.rule("PJO_NOT_SPLIT", `${pjo.pjoNo} is one job. It is not split into Job Orders.`);
   const allocated = await allocatedQty(tx, pjo.id);
   const remaining = D(pjo.orderQty).minus(allocated);
   if (D(input.quantity).greaterThan(remaining)) {
     throw errors.validation([{ path: "quantity", message: `Only ${q(remaining)} ${pjo.uom} of ${pjo.pjoNo} is not yet in a Job Order` }]);
   }
+  return insertWorkOrder(tx, a, pjo, await nextNumber(tx, "JO", now), input);
+}
+
+async function insertWorkOrder(tx: Tx, a: Actor, pjo: ProductionJobOrder, woNo: string, input: Omit<WoInput, "pjoId">) {
   const processIds = await resolveRoute(tx, pjo, input);
-  const woNo = await nextNumber(tx, "JO", now);
   const wo = await tx.workOrder.create({
     data: {
       woNo,
@@ -336,14 +376,25 @@ export async function holdWorkOrder(tx: Tx, a: Actor, id: string, hold: boolean,
   return updated;
 }
 
-export async function cancelWorkOrder(tx: Tx, a: Actor, id: string, reason: string | null) {
+export async function cancelWorkOrder(tx: Tx, a: Actor, id: string, reason: string | null, now: Date) {
   const wo = await lockWo(tx, id);
   if (wo.status === "CANCELLED" || wo.status === "COMPLETED") throw errors.rule("WO_CLOSED", "This Job Order is already closed.");
+  const pjo = await tx.productionJobOrder.findUniqueOrThrow({ where: { id: wo.pjoId }, select: { pjoNo: true, splitJobs: true } });
+  if (!pjo.splitJobs) throw errors.rule("PJO_NOT_SPLIT", `${pjo.pjoNo} is one job: cancel the Production Job Order itself.`);
   if (await tx.productionSession.count({ where: { workOrderId: id } })) throw errors.rule("WO_STARTED", "Production has started on this Job Order. Put it on hold instead.");
   const updated = await tx.workOrder.update({ where: { id }, data: { status: "CANCELLED", updatedById: a.user.id } });
-  const material = await closeMrsOfCancelled(tx, a, wo, reason);
+  const material = await closeMrsOfCancelled(tx, a, wo, reason, now);
   await audit(tx, a, "work_order", id, wo.woNo, "JOB_ORDER_CANCELLED", { previous: { status: wo.status }, next: { status: "CANCELLED", mrsCancelled: material.cancelled, mrsKeptOpen: material.keptOpen }, remarks: reason });
   return { wo: updated, material };
+}
+
+/** A supervisor lets a Job Order start before its planned day. It still needs its material. */
+export async function allowEarlyStart(tx: Tx, a: Actor, id: string, reason: string, now: Date) {
+  const wo = await lockWo(tx, id);
+  if (wo.status !== "RELEASED") throw errors.rule("WO_NOT_ACTIVE", "Only a released Job Order that has not started can be allowed to start early.");
+  if (!(await startBlockers(tx, wo, wo.processes, now)).some((b) => b.code === "NOT_PLANNED_YET")) throw errors.rule("NOT_NEEDED", `${wo.woNo} is not held back by its planned day.`);
+  await tx.workOrder.update({ where: { id }, data: { earlyStartAt: now, earlyStartById: a.user.id, earlyStartNote: reason, updatedById: a.user.id } });
+  await audit(tx, a, "work_order", id, wo.woNo, "EARLY_START_ALLOWED", { remarks: reason });
 }
 
 /** Explicit completion: every process completed and nothing running. Never automatic. */

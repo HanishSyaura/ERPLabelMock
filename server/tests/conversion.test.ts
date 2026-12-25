@@ -79,7 +79,7 @@ describe("conversion endpoints", () => {
       return id;
     };
     const jobOrder = async (forBom: string) => {
-      const pjo = (await admin.post("/planning/production-job-orders", { bomId: forBom, orderQty: 60_000, uom: "PCS" }).expect(201)).body.data.id;
+      const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId: forBom, orderQty: 60_000, uom: "PCS" }).expect(201)).body.data.id;
       return (await admin.post("/planning/work-orders", { pjoId: pjo, quantity: 60_000, processIds: [process] }).expect(201)).body.data.id as string;
     };
     return { admin, bom, bomId, productId, spec, card, jobOrder, stock };

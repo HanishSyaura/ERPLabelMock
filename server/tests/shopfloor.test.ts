@@ -49,7 +49,7 @@ async function setup(): Promise<World> {
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#f00" } }).png().toBuffer();
   const up = (await admin.upload("label.png", png).expect(201)).body.data.file.id;
   const bomId = (await admin.post("/boms", { customerCode: "A012", fileId: up, labelDescription: "Test Label" }).expect(201)).body.data.id;
-  const pjo = (await admin.post("/planning/production-job-orders", { bomId, orderQty: 5000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
+  const pjo = (await admin.post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: 5000, uom: "PCS", customerRef: "PO-77" }).expect(201)).body.data;
   await admin.post(`/planning/production-job-orders/${pjo.id}/release`).expect(200);
   const wo = (await admin.post("/planning/work-orders", { pjoId: pjo.id, quantity: 1000, processIds: [print, slit] }).expect(201)).body.data;
   await admin.post(`/planning/work-orders/${wo.id}/release`).expect(200);
@@ -376,7 +376,9 @@ describe("retry with changed figures and retry-safe writes (2026-12-24)", () => 
   });
 
   it("counts today by the working day, so a night shift keeps its count after midnight", async () => {
-    await w.admin.post("/planning/shifts", { code: "N", name: "Night", startTime: "20:00", endTime: "08:00", weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201);
+    // The working day is 24 hours from the earliest shift (`boardDays()`): 08:00 to 08:00 here.
+    for (const s of [{ code: "D", name: "Day", startTime: "08:00", endTime: "20:00" }, { code: "N", name: "Night", startTime: "20:00", endTime: "08:00" }])
+      await w.admin.post("/planning/shifts", { ...s, weekdays: [1, 2, 3, 4, 5, 6, 7], breaks: [] }).expect(201);
     const at = (day: number, hour: number) => t.clock.advance(new Date(2026, 10, day, hour).getTime() - t.clock.now().getTime());
     at(10, 22);
     w.op = await t.login("op1");

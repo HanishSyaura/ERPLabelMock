@@ -94,7 +94,7 @@ describe("Master Card to MRS", () => {
     };
     const release = (id: string, code = 200) => a.post(`/products/${productId}/cards/${id}/release`).expect(code);
     const order = async (qty: number, uom = "PCS") => {
-      const pjo = (await post("/planning/production-job-orders", { bomId, orderQty: qty, uom })).id;
+      const pjo = (await post("/planning/production-job-orders", { splitJobs: true, bomId, orderQty: qty, uom })).id;
       await a.post(`/planning/production-job-orders/${pjo}/release`).expect(200);
       return (await post("/planning/work-orders", { pjoId: pjo, quantity: qty })).id as string;
     };

@@ -5,7 +5,7 @@ import { fileUrl, thumbUrl, type FileInfo } from "@/modules/bom/api";
 import { groupQty, needParts } from "@/modules/bom/material-need";
 import type { ProductDetail } from "@/modules/bom/product-api";
 import { windingImage } from "@/modules/bom/winding-icon";
-import { jobCustomerLines, type JobCustomer, type PjoDetail, type WoView } from "@/modules/planning/api";
+import { jobCustomerLines, type JobCustomer, type ProductionSheet, type WoView } from "@/modules/planning/api";
 import type { MrsDetail } from "@/modules/planning/ops-api";
 import { DEFECT_CATEGORY_LABEL, DISPOSITION_LABEL, type InspectionDetail } from "@/modules/qc/api";
 import type { DocType } from "./config";
@@ -18,8 +18,19 @@ export type Block =
   | { kind: "fields"; items: { label: string; value: string; image?: string }[] }
   | { kind: "table"; caption?: string; rows: Record<string, string>[] }
   | { kind: "revision"; revisionNo: number | null; preparedBy: string; approvedBy: string }
+  /** "Label : value" lines in two columns; `rule` = a line to sign or write on. */
+  | { kind: "lines"; left: Line[]; right: Line[] }
+  | { kind: "winding"; position: number | null; note: string }
+  /** The route of one Job Order with its single barcode (null = a split order without Job Orders). */
+  | { kind: "route"; jobNo: string | null; steps: { seq: string; process: string; machine: string }[] }
   | { kind: "text"; text: string }
   | { kind: "image"; src: string | null; caption: string };
+export interface Line {
+  label: string;
+  value: string;
+  bold?: boolean;
+  rule?: boolean;
+}
 export interface DocData {
   docNo: string;
   docDate: string;
@@ -38,41 +49,65 @@ const art = (file: FileInfo | null | undefined, caption: string): Block => ({
 });
 const text = (v: string | null | undefined): Block | undefined => (v?.trim() ? { kind: "text", text: v } : undefined);
 
-export async function loadDocument(type: DocType, id: string): Promise<DocData> {
+/** The documents one record prints: a Production Job Order has a sheet per Job Order, everything else one. */
+export async function loadDocuments(type: DocType, id: string): Promise<DocData[]> {
+  if (type !== "PJO") return [await loadDocument(type, id)];
+  const p = await api.get<ProductionSheet>(`/planning/production-job-orders/${id}/sheet`);
+  return p.sheets.map((s) => productionOrder(p, s));
+}
+
+function productionOrder(p: ProductionSheet, s: ProductionSheet["sheets"][number]): DocData {
+  const line = (label: string, value: string | null | undefined, more: Partial<Line> = {}): Line => ({ label, value: value ?? "", ...more });
+  const qty = (v: string | number | null, unit = "") => (v == null ? "" : `${n(v)}${unit}`);
+  /** Dates as on the customer's sheet: 2026/12/23. */
+  const day = (v: string | null | undefined) => v?.slice(0, 10).replaceAll("-", "/");
+  const mm = (v: number) => `${v.toFixed(2)}MM`;
+  const form = p.form?.toLowerCase() ?? "";
+  const piece = form.includes("sheet") ? "SHEET" : "ROLL";
+  return {
+    docNo: p.pjoNo,
+    docDate: formatDate(p.createdAt),
+    barcode: s.woNo ?? undefined,
+    blocks: {
+      order: {
+        kind: "lines",
+        left: [line("To", p.customerName), line("Area", p.area)],
+        right: [
+          line("Prod No", p.pjoNo, { bold: true }),
+          line("SO No", p.salesOrderRef),
+          line("PO No", p.customerPoRef),
+          line("Production Date", day(s.productionDate)),
+          line("Delivery Date", day(p.requiredDate)),
+          line("Page No", "Page {page} of {pages}"),
+        ],
+      },
+      product: {
+        kind: "lines",
+        left: [
+          line("Part Code", p.partCode),
+          line("Part Description", p.description),
+          line("SO item remark", p.soItemRemark),
+          line("Measurement (H x W)", p.heightMm != null && p.widthMm != null ? `${mm(p.heightMm)}(H) X ${mm(p.widthMm)}(W)` : ""),
+          line("Col", p.colours),
+          line(`Pcs per ${piece === "SHEET" ? "sheet" : "roll/ sheet"}`, qty(p.pcsPerRoll, ` PCS / ${piece}`)),
+          line("Roll/Pcs per pack", qty(p.packQty, piece === "SHEET" ? " PCS / PACK" : " ROLL / PACK")),
+          line("Carton per Pallet", qty(p.cartonsPerPallet)),
+        ],
+        right: [line("Diecut Location", p.dieLocation), line("Plan QTY", qty(s.quantity, ` ${p.uom}`)), line("SO QTY", qty(p.soQty, ` ${p.soUom}`))],
+      },
+      direction: { kind: "winding", position: p.winding, note: p.printingDirection ?? "" },
+      artwork: { kind: "image", src: thumbUrl(p.artworkFileId), caption: p.partCode },
+      pickList: { kind: "table", rows: s.materials.map((m, i) => ({ no: String(i + 1), materialCode: m.materialCode, description: m.description, uom: m.uom, required: qty(m.required) })) },
+      // Steps are numbered in tens, as on the customer's sheet.
+      route: { kind: "route", jobNo: s.woNo, steps: s.steps.map((x) => ({ seq: String(x.seq * 10), process: x.process, machine: x.machines.join(", ") })) },
+      remarks: { kind: "text", text: [p.remarks, s.remarks].filter(Boolean).join("\n") },
+      signoff: { kind: "lines", left: [line("Prepared By", p.preparedBy, { bold: true, rule: true })], right: [line("Approved By", "", { bold: true, rule: true }), line("Type", p.orderType, { bold: true, rule: true })] },
+    },
+  };
+}
+
+async function loadDocument(type: Exclude<DocType, "PJO">, id: string): Promise<DocData> {
   switch (type) {
-    case "PJO": {
-      const p = await api.get<PjoDetail>(`/planning/production-job-orders/${id}`);
-      return {
-        docNo: p.pjoNo,
-        docDate: formatDate(p.releasedAt ?? p.createdAt),
-        barcode: p.pjoNo,
-        blocks: {
-          order: fields([
-            ["PJO No.", p.pjoNo],
-            ["Status", statusLabel("pjo", p.status)],
-            ["Customer ref.", t(p.customerRef)],
-            ["Product ref.", t(p.productRef)],
-            ["Order quantity", n(p.orderQty, p.uom)],
-            ["Allocated to Job Orders", n(p.allocatedQty, p.uom)],
-            ["Required date", formatDate(p.requiredDate)],
-            ["Priority", statusLabel("priority", p.priority)],
-            ["Master Card", p.masterCard ? `${p.masterCard.productCode} ${rev(p.masterCard.revisionNo)}` : "—"],
-            ["Released", formatDateTime(p.releasedAt)],
-          ]),
-          product: fields([
-            ["Part Code", p.bom.fatherCode],
-            ["Label description", p.bom.labelDescription],
-            ["Artwork", rev(p.bom.artworkRevision)],
-            ["BOM revision", rev(p.bom.componentRevision)],
-            ["Product", p.product ? `${p.product.productCode} – ${p.product.name}` : "—"],
-          ]),
-          artwork: art(p.bom.artworkFile, `${p.bom.fatherCode} · Artwork ${rev(p.bom.artworkRevision)}`),
-          components: { kind: "table", rows: p.bom.components.map((c) => ({ materialCode: c.materialCode, description: c.materialDescription, quantity: n(c.quantity), uom: t(c.uom) })) },
-          jobOrders: { kind: "table", rows: p.workOrders.map((w) => ({ woNo: w.woNo, status: statusLabel("wo", w.status), quantity: n(w.quantity, p.uom), plannedDate: formatDate(w.plannedDate), priority: statusLabel("priority", w.priority) })) },
-          remarks: text(p.remarks),
-        },
-      };
-    }
     case "JOB_ORDER": {
       const [w, c] = await Promise.all([api.get<WoView>(`/planning/work-orders/${id}`), api.get<JobCustomer>(`/planning/work-orders/${id}/customer`)]);
       const lines = jobCustomerLines(c);
@@ -180,7 +215,7 @@ export async function loadDocument(type: DocType, id: string): Promise<DocData> 
             ["Customer Part Code", s.customerPartCode ?? ""],
             ["End User", s.endUser ?? ""],
             ["Part Description", p.name],
-            ["Measurement (H x W)", s.labelHeightMm != null && s.labelWidthMm != null ? `${mm(s.labelHeightMm)} (H) x ${mm(s.labelWidthMm)} (W)` : ""],
+            ["Measurement (H x W)", s.labelHeightMm != null && s.labelHeightMm === s.labelWidthMm && c?.artwork.round ? `${mm(s.labelHeightMm)} diameter` : s.labelHeightMm != null && s.labelWidthMm != null ? `${mm(s.labelHeightMm)} (H) x ${mm(s.labelWidthMm)} (W)` : ""],
           ]),
           artwork: art(c?.artwork.file ?? p.artworkFile, `${p.fatherCode.fatherCode} · ${c?.artwork.labelDescription ?? p.fatherCode.labelDescription}`),
           productSpec: {
@@ -301,7 +336,14 @@ export function sampleDocument(type: DocType): DocData {
   const remarks: Block = { kind: "text", text: "Sample remarks text from the record." };
   switch (type) {
     case "PJO":
-      return { ...base, docNo: "PJO-SAMPLE", blocks: { order: f(["PJO No.", "Status", "Customer ref.", "Order quantity", "Required date", "Priority"]), product: f(["Part Code", "Label description", "Artwork", "BOM revision"]), artwork: img, components: { kind: "table", rows: rows(4, (i) => ({ materialCode: `MAT-${100 + i}`, description: "Sample material", quantity: "1", uom: "M2" })) }, jobOrders: { kind: "table", rows: rows(3, (i) => ({ woNo: `WO-00${i + 1}`, status: "Released", quantity: "10,000 PCS", plannedDate: base.docDate, priority: "Normal" })) }, remarks } };
+      return productionOrder(
+        {
+          pjoNo: "P26-16182-02", customerName: "Sample customer", area: "RAWANG", salesOrderRef: "SO2600016182", customerPoRef: "PO-000000", createdAt: new Date().toISOString(), requiredDate: new Date().toISOString(), uom: "PCS", soQty: "5000", soUom: "SET", soItemRemark: null, orderType: "SAMPLE",
+          remarks: "Sample remarks text from the record.", preparedBy: "Sample name", partCode: "X000-00000", description: "Sample label", artworkFileId: "", heightMm: 100, widthMm: 80, colours: "4 COL + VARNISH", pcsPerRoll: 2000, packQty: 2, form: "Roll", cartonsPerPallet: null, winding: 3, printingDirection: null, dieLocation: "F3",
+          sheets: [],
+        },
+        { woNo: "SAMPLE-0001", quantity: "10000", productionDate: new Date().toISOString(), remarks: null, steps: ["PRINTING", "DIECUT", "SLITTING"].map((process, i) => ({ seq: i + 1, process, machines: [`M-0${i + 1}`] })), materials: [{ materialCode: "MAT-100", description: "Sample material", uom: "ROLL", required: "7.1" }] },
+      );
     case "JOB_ORDER":
       return { ...base, docNo: "WO-SAMPLE", blocks: { job: f(["Job Order", "Status", "Quantity", "Planned date", "Production Job Order"]), product: f(["Part Code", "Label description", "Artwork"]), artwork: img, route: { kind: "table", rows: ["Printing", "Lamination", "Die cutting", "Slitting", "Packing"].map((p, i) => ({ seq: String(i + 1), process: p, machine: `M-0${i + 1}`, target: "10,000", good: "", reject: "", status: "Pending", operator: "", date: "" })) }, remarks } };
     case "MRS":

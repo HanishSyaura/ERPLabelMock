@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, query } from "../../lib/http";
+import { body, changes, idParam, ok, params, query } from "../../lib/http";
 import { requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
 import { diff, recordAudit } from "../audit/audit.service";
@@ -62,7 +62,7 @@ export function partTaxonomyRoutes(deps: Deps) {
   r.patch("/categories/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, categorySchema.omit({ code: true }).partial());
+    const input = changes(req, categorySchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.partCategory.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Part category");
@@ -130,7 +130,7 @@ export function partTaxonomyRoutes(deps: Deps) {
   r.patch("/groups/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, groupSchema.omit({ code: true }).partial());
+    const input = changes(req, groupSchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.partGroup.findUnique({ where: { id }, include: { _count: { select: { parts: true } } } });
       if (!before) throw errors.notFound("Part group");

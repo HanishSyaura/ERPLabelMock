@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Deps } from "../../deps";
 import type { Process } from "../../generated/prisma/client";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params, pctIn, query } from "../../lib/http";
+import { body, changes, idParam, ok, params, pctIn, query } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
@@ -81,9 +81,7 @@ export function planningMasterRoutes(deps: Deps) {
   r.patch("/processes/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const parsed = body(req, processSchema.omit({ code: true }).partial());
-    // Only what was sent: schema defaults would reset the sequence and description.
-    const input = Object.fromEntries(Object.entries(parsed).filter(([k]) => k in req.body)) as typeof parsed;
+    const input = changes(req, processSchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const found = await tx.process.findUnique({ where: { id } });
       if (!found) throw errors.notFound("Process");
@@ -145,7 +143,7 @@ export function planningMasterRoutes(deps: Deps) {
   r.patch("/machine-categories/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const { processIds, ...input } = body(req, categorySchema.omit({ code: true }).partial());
+    const { processIds, ...input } = changes(req, categorySchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.machineCategory.findUnique({ where: { id }, include: { processes: true } });
       if (!before) throw errors.notFound("Machine category");
@@ -263,7 +261,7 @@ export function planningMasterRoutes(deps: Deps) {
   r.patch("/machines/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const input = body(req, machineSchema.omit({ code: true }).partial());
+    const input = changes(req, machineSchema.omit({ code: true }).partial());
     const row = await db.$transaction(async (tx) => {
       const before = await tx.machine.findUnique({ where: { id } });
       if (!before) throw errors.notFound("Machine");
@@ -315,7 +313,7 @@ export function planningMasterRoutes(deps: Deps) {
   r.patch("/handheld-devices/:deviceId", requirePermission("shopfloor.device.manage"), async (req, res) => {
     const user = requireUser(req);
     const { deviceId } = params(req, z.object({ deviceId: z.string().min(8).max(80) }));
-    const input = body(req, z.object({ name: text(80).optional(), assignedMachineId: z.uuid().nullable().optional() }));
+    const input = changes(req, z.object({ name: text(80).optional(), assignedMachineId: z.uuid().nullable().optional() }));
     const row = await db.$transaction(async (tx) => {
       const before = await tx.handheldDevice.findUnique({ where: { id: deviceId } });
       if (!before) throw errors.notFound("Handheld device");

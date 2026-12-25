@@ -117,7 +117,7 @@ export function shopfloorRoutes(deps: Deps) {
     const cutBy = new Map((await openInterruptions(db, { woProcessId: { in: paused.map((p) => p.id) } })).map((i) => [i.woProcessId, i.urgentWoProcess.workOrder.woNo]));
     let current = null;
     if (session) {
-      const wo = await workOrderView(db, session.workOrderId);
+      const wo = await workOrderView(db, session.workOrderId, deps.now());
       const step = wo.processes.find((p) => p.id === session.woProcessId)!;
       const names = await userNames([session.operatorId]);
       current = {
@@ -207,7 +207,7 @@ export function shopfloorRoutes(deps: Deps) {
     const { machineId } = query(req, z.object({ machineId: z.uuid().optional() }));
     const wo = await db.workOrder.findUnique({ where: { woNo: woNo.toUpperCase() } });
     if (!wo) throw errors.notFound(`Job Order "${woNo}"`);
-    const view = await workOrderView(db, wo.id);
+    const view = await workOrderView(db, wo.id, deps.now());
     let eligibility = null;
     if (machineId) {
       const machine = await db.machine.findUnique({ where: { id: machineId } });

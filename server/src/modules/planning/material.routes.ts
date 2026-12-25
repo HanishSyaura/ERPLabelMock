@@ -1,3 +1,4 @@
+import { autoSchedule } from "./auto-schedule.service";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import type { MaterialTxnType, Prisma } from "../../generated/prisma/client";
@@ -8,11 +9,11 @@ import { body, idParam, ok, pageMeta, params, query } from "../../lib/http";
 import { isQtyInput, q } from "../../lib/qty";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { hasPermission, requireUser } from "../../middleware/context";
-import { idempotent } from "../shopfloor/session.service";
+import { idempotent, SHOPFLOOR_TX } from "../shopfloor/session.service";
+import { requestView } from "../wms/wms.routes";
 import { completePjo, completionCheck } from "./completion.service";
 import * as mat from "./material.service";
 import type { Actor } from "./orders.service";
-import { dailyView } from "./daily.service";
 import { BOM_CODE, codeContains, partCodeOf } from "../bom/art-no";
 
 const qty = z.union([z.number(), z.string()]).refine((v) => isQtyInput(v) && Number(v) > 0, "Enter a quantity greater than 0 (max 4 decimals)");
@@ -29,17 +30,11 @@ const txnId = z.string().trim().min(8).max(64);
 
 const MATERIAL_VIEW = ["planning.mrs.view", "planning.mrs.issue", "planning.mrs.additional", "shopfloor.mrs.return", "shopfloor.mrs.reject", "shopfloor.scrap.record"] as const;
 
-/** Daily Job Information and Production Order Complete Utility (mounted at /planning). */
+/** Production Order Complete Utility (mounted at /planning). */
 export function planningOpsRoutes(deps: Deps) {
   const r = Router();
   const { db } = deps;
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
-
-  // ----- Daily Job Information ----------------------------------------------
-  r.get("/daily", requirePermission("planning.daily.view"), async (req, res) => {
-    const f = query(req, z.object({ date: day.optional() }));
-    res.json(ok(await dailyView(db, f.date ?? dayKey(deps.now()), deps.now())));
-  });
 
   // ----- Production Order Complete Utility ------------------------------------
   r.get("/completion", requirePermission("planning.pjo.view"), async (req, res) => {
@@ -98,7 +93,8 @@ export function planningOpsRoutes(deps: Deps) {
     const { id } = params(req, idParam);
     const input = body(req, z.object({ note: text(500), override: z.boolean().default(false), wmsReceiptRef: text(60) }));
     const user = requireUser(req);
-    const result = await db.$transaction((tx) => completePjo(tx, actor(req), id, { ...input, canOverride: hasPermission(user, "planning.completion.override") }, deps.now()));
+    const result = await db.$transaction((tx) => completePjo(tx, actor(req), id, { ...input, canOverride: hasPermission(user, "planning.completion.override") }, deps.now()), SHOPFLOOR_TX);
+    await autoSchedule(deps, req);
     res.json(ok(result));
   });
 
@@ -111,12 +107,12 @@ export function materialMovementRoutes(deps: Deps) {
   const { db } = deps;
   const actor = (req: Request): Actor => ({ user: requireUser(req), ctx: req.ctx });
 
-  /** IQC lots of the line's part, to pick the lot of an issue from (issuable = passed or accepted). */
+  /** IQC lots of the line's part, to pick the lot of an issue from (issuable = passed or accepted); `booked` = lots the WMS booked, null when it doesn't handle the MRS. */
   r.get("/lines/:id/lots", requireAnyPermission(...MATERIAL_VIEW), async (req, res) => {
     const { id } = params(req, idParam);
-    const line = await db.mrsLine.findUnique({ where: { id }, select: { materialId: true, material: { select: { requireIqc: true } } } });
+    const line = await db.mrsLine.findUnique({ where: { id }, select: { materialId: true, material: { select: { requireIqc: true } }, mrs: { select: { wmsStatus: true } }, bookings: { orderBy: { lot: { receivedAt: "asc" } }, select: { qty: true, lot: { select: { lotRef: true } } } } } });
     if (!line) throw errors.notFound("MRS line");
-    res.json(ok({ requireIqc: line.material.requireIqc, lots: await mat.iqcLots(db, line.materialId) }));
+    res.json(ok({ requireIqc: line.material.requireIqc, lots: await mat.iqcLots(db, line.materialId), booked: line.mrs.wmsStatus ? line.bookings.map((b) => ({ lotRef: b.lot.lotRef, qty: q(b.qty) })) : null }));
   });
 
   r.get("/requisitions", requireAnyPermission(...MATERIAL_VIEW), async (req, res) => {
@@ -163,6 +159,7 @@ export function materialMovementRoutes(deps: Deps) {
           id: m.id,
           mrsNo: m.mrsNo,
           status: m.status,
+          wmsStatus: m.wmsStatus,
           workOrder: { id: m.workOrder.id, woNo: m.workOrder.woNo, status: m.workOrder.status },
           pjoNo: m.workOrder.pjo.pjoNo,
           fatherCode: partCodeOf(m.workOrder.pjo.bom),
@@ -202,6 +199,8 @@ export function materialMovementRoutes(deps: Deps) {
         id: m.id,
         mrsNo: m.mrsNo,
         status: m.status,
+        wmsStatus: m.wmsStatus,
+        wms: m.wmsStatus ? await requestView(db, id) : null,
         remarks: m.remarks,
         createdAt: m.createdAt,
         createdBy: nameOf.get(m.createdById) ?? null,
@@ -251,13 +250,21 @@ export function materialMovementRoutes(deps: Deps) {
       }),
     );
     const mrs = await db.$transaction((tx) => mat.createMrs(tx, actor(req), input, deps.now()));
+    await autoSchedule(deps, req);
     res.status(201).json(ok({ id: mrs.id, mrsNo: mrs.mrsNo }));
   });
   r.post("/requisitions/:id/cancel", requirePermission("planning.mrs.issue"), async (req, res) => {
     const { id } = params(req, idParam);
     const { reason } = body(req, z.object({ reason: text(500) }));
-    await db.$transaction((tx) => mat.cancelMrs(tx, actor(req), id, reason));
+    await db.$transaction((tx) => mat.cancelMrs(tx, actor(req), id, reason, deps.now()), SHOPFLOOR_TX);
+    await autoSchedule(deps, req);
     res.json(ok({ status: "CANCELLED" }));
+  });
+  r.post("/requisitions/:id/send-to-wms", requirePermission("planning.mrs.issue"), async (req, res) => {
+    const { id } = params(req, idParam);
+    await db.$transaction((tx) => mat.requestFromWms(tx, actor(req), id, deps.now()));
+    await autoSchedule(deps, req);
+    res.json(ok({ wmsStatus: "REQUESTED" }));
   });
 
   const movement = (type: MaterialTxnType, permission: string) =>
@@ -278,6 +285,7 @@ export function materialMovementRoutes(deps: Deps) {
       );
       const a = actor(req);
       const result = await idempotent(db, a, input.clientTxnId, `MATERIAL_${type}`, (tx) => mat.recordMovement(tx, a, type, id, input, deps.now()));
+      if (type === "RETURN") await autoSchedule(deps, req);
       res.status(result.replayed ? 200 : 201).json(ok(result));
     });
   movement("ISSUE", "planning.mrs.issue");

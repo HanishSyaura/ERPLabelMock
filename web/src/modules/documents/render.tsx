@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Barcode } from "@/components/barcode";
 import { cn, formatDateTime } from "@/lib/utils";
 import { docTypeDef, pageMm, type DocLayout, type DocType, type SectionDef } from "./config";
-import type { Block, DocData } from "./data";
+import type { Block, DocData, Line } from "./data";
+import { windingImage } from "@/modules/bom/winding-icon";
 import type { Letterhead } from "./api";
 
 /**
@@ -25,7 +26,6 @@ interface Props {
   printedAt?: Date;
   /** Display zoom of the pages (measurement and print / PDF are unaffected). */
   zoom?: number;
-  pagesRef?: Ref<HTMLDivElement>;
 }
 type Item = { kind: "section"; key: string; rows?: [number, number]; cont?: boolean } | { kind: "notes" } | { kind: "signatures" };
 
@@ -112,7 +112,7 @@ export function DocumentPages(props: Props) {
   return (
     <>
       {/* Off-screen measurement copy at the real content width. */}
-      <div ref={measureRef} aria-hidden className={cn("doc-paper", `doc-accent-${layout.page.accent}`)} style={{ position: "absolute", left: -100_000, top: 0, width: contentW, fontSize: `${layout.page.fontSizePt}pt`, visibility: "hidden" }}>
+      <div ref={measureRef} aria-hidden className={cn("doc-paper", def.sheet && "doc-sheet", `doc-accent-${layout.page.accent}`)} style={{ position: "absolute", left: -100_000, top: 0, width: contentW, fontSize: `${layout.page.fontSizePt}pt`, visibility: "hidden" }}>
         <div data-m="header-first" className="flow-root">
           <Header {...props} first onPicture={onPicture} />
         </div>
@@ -124,7 +124,7 @@ export function DocumentPages(props: Props) {
         </div>
         {sections.map(({ s, def: d, block }) => (
           <div key={s.key} data-m={`sec-${s.key}`} className="flow-root">
-            <Section title={s.title || (d.untitled ? "" : d.label)} def={d} columns={s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />
+            <Section sheet={def.sheet} title={s.title || (d.untitled ? "" : d.label)} def={d} columns={s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />
           </div>
         ))}
         <div data-m="notes" className="flow-root">
@@ -134,11 +134,11 @@ export function DocumentPages(props: Props) {
           <Signatures layout={layout} />
         </div>
       </div>
-      <div ref={props.pagesRef} className="flex flex-col items-center gap-4" style={{ zoom: props.zoom ?? 1 }}>
+      <div className="flex flex-col items-center gap-4" style={{ zoom: props.zoom ?? 1 }}>
       {(pages ?? [[]]).map((items, i) => (
         <div
           key={i}
-          className={cn("doc-paper doc-page", `doc-accent-${layout.page.accent}`)}
+          className={cn("doc-paper doc-page", def.sheet && "doc-sheet", `doc-accent-${layout.page.accent}`)}
           style={{ width: w * MM, height: h * MM, padding: pad, fontSize: `${layout.page.fontSizePt}pt` }}
           data-doc-page
         >
@@ -151,7 +151,7 @@ export function DocumentPages(props: Props) {
                 const x = sections.find((y) => y.s.key === it.key);
                 if (!x) return null;
                 const block = it.rows && x.block.kind === "table" ? { ...x.block, rows: x.block.rows.slice(it.rows[0], it.rows[1]) } : x.block;
-                return <Section key={k} title={`${x.s.title || (x.def.untitled ? "" : x.def.label)}${it.cont ? " (continued)" : ""}`} def={x.def} columns={x.s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />;
+                return <Section key={k} sheet={def.sheet} page={i + 1} pages={total} title={`${x.s.title || (x.def.untitled ? "" : x.def.label)}${it.cont ? " (continued)" : ""}`} def={x.def} columns={x.s.columns} block={block} landscape={layout.page.orientation === "landscape"} density={layout.page.density} />;
               })}
             </div>
             <Footer {...props} page={i + 1} pages={total} />
@@ -163,7 +163,7 @@ export function DocumentPages(props: Props) {
   );
 }
 
-function Header({ layout, letterhead, data, first, onPicture }: Props & { first: boolean; onPicture?: () => void }) {
+function Header({ type, layout, letterhead, data, first, onPicture }: Props & { first: boolean; onPicture?: () => void }) {
   const hd = layout.header;
   if (!first && hd.repeat === "first")
     return (
@@ -190,6 +190,7 @@ function Header({ layout, letterhead, data, first, onPicture }: Props & { first:
       {company}
     </div>
   );
+  const sheet = docTypeDef(type).sheet;
   const number = (hd.showDocNo || hd.showDocDate) && (
     <p className="text-[0.95em]">
       {hd.showDocNo && (
@@ -206,7 +207,7 @@ function Header({ layout, letterhead, data, first, onPicture }: Props & { first:
     </p>
   );
   // The picture has the logo, name and address in it (smaller on a compact page, so a Master Card stays on one sheet): only the title and the number go under it.
-  if (picture)
+  if (picture && !sheet)
     return (
       <div className={cn("mb-[4mm]", hd.divider && "doc-accent-border border-b-2 pb-[2mm]")}>
         <img src={picture} alt={letterhead?.companyName ?? ""} onLoad={onPicture} className={cn("block w-full object-contain object-left", layout.page.density === "compact" ? "mb-[2mm] max-h-[23mm]" : "mb-[3mm] max-h-[34mm]")} />
@@ -226,11 +227,11 @@ function Header({ layout, letterhead, data, first, onPicture }: Props & { first:
       </div>
     );
   const title = (
-    <div className={cn("shrink-0", hd.logoAlign === "right" ? "text-left" : "text-right")}>
+    <div className={cn("shrink-0", sheet ? "text-center" : hd.logoAlign === "right" ? "text-left" : "text-right")}>
       <p className="doc-accent-text text-[1.6em] leading-tight font-bold">{hd.title}</p>
       {hd.subtitle && <p className="doc-muted text-[0.9em]">{hd.subtitle}</p>}
       {(hd.showDocNo || hd.showDocDate) && (
-        <table className={cn("mt-[1mm] text-[0.9em]", hd.logoAlign === "right" ? "mr-auto" : "ml-auto")}>
+        <table className={cn("mt-[1mm] text-[0.9em]", sheet ? "mx-auto" : hd.logoAlign === "right" ? "mr-auto" : "ml-auto")}>
           <tbody>
             {hd.showDocNo && (
               <tr>
@@ -248,12 +249,20 @@ function Header({ layout, letterhead, data, first, onPicture }: Props & { first:
         </table>
       )}
       {hd.showBarcode && data.barcode && (
-        <div className={cn("doc-barcode mt-[1mm] h-[13mm] w-[48mm]", hd.logoAlign === "right" ? "mr-auto" : "ml-auto")}>
+        <div className={cn("doc-barcode mt-[1mm] h-[13mm] w-[48mm]", sheet ? "mx-auto" : hd.logoAlign === "right" ? "mr-auto" : "ml-auto")}>
           <Barcode value={data.barcode} scale={2} height={8} />
         </div>
       )}
     </div>
   );
+  if (sheet)
+    return (
+      <div className={cn("mb-[2mm]", hd.divider && "doc-accent-border border-b-2 pb-[3mm]")}>
+        {picture ? <img src={picture} alt={letterhead?.companyName ?? ""} onLoad={onPicture} className="block max-h-[34mm] w-full object-contain object-left" /> : brand}
+        <div className="mt-[2mm]">{title}</div>
+        {hd.extraText && <p className="mt-[2mm] text-[0.9em] whitespace-pre-line">{hd.extraText}</p>}
+      </div>
+    );
   return (
     <div className={cn("mb-[4mm]", hd.divider && "doc-accent-border border-b-2 pb-[3mm]")}>
       <div className="flex items-start justify-between gap-[5mm]">
@@ -287,6 +296,7 @@ function fill(tpl: string, p: Props & { page: number; pages: number }) {
 function Footer(p: Props & { page: number; pages: number }) {
   const f = p.layout.footer;
   const right = [fill(f.right, p), f.showPageNumbers ? `Page ${p.page} of ${p.pages}` : ""].filter(Boolean).join("  ·  ");
+  if (!f.left && !f.center && !right && !f.divider) return null;
   return (
     <div className={cn("doc-muted mt-[3mm] grid grid-cols-3 gap-[3mm] pt-[1.5mm] text-[0.8em]", f.divider && "border-t")}>
       <span className="truncate">{fill(f.left, p)}</span>
@@ -296,7 +306,14 @@ function Footer(p: Props & { page: number; pages: number }) {
   );
 }
 
-function SectionTitle({ children }: { children: ReactNode }) {
+function SectionTitle({ children, plain }: { children: ReactNode; plain?: "ruled" | "underlined" | false }) {
+  if (plain)
+    return (
+      <p data-m="title" className={cn("mb-[1.5mm]", plain === "ruled" ? "doc-rule border-b pb-[1mm]" : "font-bold uppercase underline")}>
+        {children}
+        {plain === "ruled" && " :"}
+      </p>
+    );
   return (
     <p data-m="title" className="doc-accent-text mb-[1.5mm] text-[0.95em] font-bold tracking-wide uppercase">
       {children}
@@ -304,11 +321,12 @@ function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
-function Section({ title, def, columns, block, landscape, density }: { title: string; def: SectionDef; columns?: string[]; block: Block; landscape: boolean; density: "compact" | "comfortable" }) {
-  const cell = density === "compact" ? "px-[1.5mm] py-[0.8mm]" : "px-[2mm] py-[1.4mm]";
+function Section({ title, def, columns, block, landscape, density, sheet, page = 1, pages = 1 }: { sheet?: boolean; page?: number; pages?: number; title: string; def: SectionDef; columns?: string[]; block: Block; landscape: boolean; density: "compact" | "comfortable" }) {
+  // The customer's sheet is kept on one page where it can be.
+  const cell = sheet ? "px-[1.5mm] py-[0.4mm]" : density === "compact" ? "px-[1.5mm] py-[0.8mm]" : "px-[2mm] py-[1.4mm]";
   return (
-    <div className="pb-[4mm]">
-      {title && <SectionTitle>{title}</SectionTitle>}
+    <div className={sheet ? "pb-[2.5mm]" : "pb-[4mm]"}>
+      {title && <SectionTitle plain={def.plain && (block.kind === "text" ? "ruled" : "underlined")}>{title}</SectionTitle>}
       {block.kind === "fields" && (
         <div className={cn("doc-grid grid border-t border-l", landscape ? "grid-cols-3" : "grid-cols-2")}>
           {block.items.map((it) => (
@@ -320,7 +338,15 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
           ))}
         </div>
       )}
-      {block.kind === "text" && <p className="whitespace-pre-line">{block.text}</p>}
+      {block.kind === "lines" && (
+        <div className="grid grid-cols-[1.75fr_1fr] gap-[6mm]">
+          <Lines lines={block.left} page={page} pages={pages} labelWidth="34mm" />
+          <Lines lines={block.right} page={page} pages={pages} labelWidth="27mm" />
+        </div>
+      )}
+      {block.kind === "winding" && <Winding position={block.position} note={block.note} />}
+      {block.kind === "route" && <Route block={block} />}
+      {block.kind === "text" && <p className="whitespace-pre-wrap">{block.text}</p>}
       {block.kind === "image" && (
         <figure className="flex flex-col items-center">
           <div className="doc-grid flex h-[55mm] w-full items-center justify-center border">
@@ -332,6 +358,86 @@ function Section({ title, def, columns, block, landscape, density }: { title: st
       {block.kind === "revision" && <Revision block={block} cell={cell} />}
       {block.kind === "table" && block.caption && <p className="mb-[1mm] font-medium">{block.caption}</p>}
       {block.kind === "table" && <Table def={def} columns={columns} rows={block.rows} cell={cell} />}
+    </div>
+  );
+}
+
+function Lines({ lines, page, pages, labelWidth }: { lines: Line[]; page: number; pages: number; labelWidth: string }) {
+  return (
+    <div className="min-w-0 space-y-[0.7mm]">
+      {lines.map((l) => (
+        <div key={l.label} className={cn("flex", l.bold && "font-semibold", l.rule && "items-end pt-[2.5mm]")}>
+          <span className="shrink-0" style={{ width: labelWidth }}>
+            {l.label}
+          </span>
+          <span className="w-[3mm] shrink-0">:</span>
+          <span className={cn("min-w-0 flex-1 break-words whitespace-pre-line", l.rule && "doc-rule min-h-[1.5em] border-b")}>{l.value.replace("{page}", String(page)).replace("{pages}", String(pages))}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** All eight roll directions, the one of the Master Card circled: 1–4 front, 5–8 back. */
+function Winding({ position, note }: { position: number | null; note: string }) {
+  return (
+    <div>
+      <div className="flex">
+        <span className="shrink-0" style={{ width: "34mm" }}>
+          Printing Direction
+        </span>
+        <span className="w-[3mm] shrink-0">:</span>
+        <span className="min-w-0 flex-1">Front{note && ` (${note})`}</span>
+        <span className="w-[50%] shrink-0 pl-[2mm]">Back</span>
+      </div>
+      <div className="mt-[1mm] grid grid-cols-8">
+        {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
+          <div key={p} className="flex justify-center">
+            <div className="relative flex h-[33mm] w-full flex-col items-center justify-center">
+              <img src={windingImage(p)} alt="" className="h-[25mm] w-auto max-w-full object-contain" />
+              <span className="font-semibold">{p}</span>
+              {p === position && <span className="doc-rule absolute inset-0 rounded-[8mm] border-2" />}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One barcode for the whole Job Order, then its processes; no Check In / Check Out boxes (user request 2026-12-24). */
+function Route({ block }: { block: Extract<Block, { kind: "route" }> }) {
+  if (!block.jobNo) return <p className="doc-muted">No Job Order yet: the barcode prints once it is made.</p>;
+  const head = (
+    <div className="grid grid-cols-[13mm_1.35fr_1fr] font-semibold">
+      <span>Seq No</span>
+      <span>Process</span>
+      <span>Machine</span>
+    </div>
+  );
+  return (
+    <div>
+      <div className="mb-[3mm] flex items-center gap-[5mm]">
+        <div className="doc-barcode doc-barcode-left h-[13mm] w-[70mm]">
+          <Barcode value={block.jobNo} scale={3} height={11} text={false} />
+        </div>
+        <p>
+          Job No&nbsp;&nbsp;: <span className="font-semibold">{block.jobNo}</span>
+        </p>
+      </div>
+      <div className="doc-rule grid grid-cols-2 gap-x-[8mm] border-y py-[1mm]">
+        {head}
+        {block.steps.length > 1 ? head : <span />}
+      </div>
+      <div className="grid grid-cols-2 gap-x-[8mm] gap-y-[3mm] pt-[1.5mm]">
+        {block.steps.map((s) => (
+          <div key={s.seq} className="grid grid-cols-[13mm_1.35fr_1fr]">
+            <span>{s.seq}</span>
+            <span className="min-w-0 pr-[2mm] break-words uppercase">{s.process}</span>
+            <span className="min-w-0 break-words">{s.machine}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -375,7 +481,7 @@ function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string
   const weight = (k: string, blank?: boolean) => (NARROW.has(k) ? 0.45 : WIDE.has(k) ? 2.6 : blank ? 1.6 : 1.15);
   const total = cols.reduce((a, c) => a + weight(c.key, c.blank), 0);
   return (
-    <table className="doc-table w-full table-fixed border-collapse">
+    <table className={cn("w-full table-fixed border-collapse", def.plain ? "doc-table-plain" : "doc-table")}>
       <colgroup>
         {cols.map((c) => (
           <col key={c.key} style={{ width: `${(weight(c.key, c.blank) / total) * 100}%` }} />
@@ -384,7 +490,7 @@ function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string
       <thead>
         <tr>
           {cols.map((c) => (
-            <th key={c.key} className={cn("border text-left font-semibold", cell, c.align === "right" && "text-right", c.align === "center" && "text-center")}>
+            <th key={c.key} className={cn(def.plain ? "border-y" : "border", "text-left font-semibold", cell, c.align === "right" && "text-right", c.align === "center" && "text-center")}>
               {c.label}
             </th>
           ))}
@@ -393,7 +499,7 @@ function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string
       <tbody>
         {!rows.length && (
           <tr>
-            <td colSpan={cols.length} className={cn("doc-muted border text-center", cell)}>
+            <td colSpan={cols.length} className={cn("doc-muted text-center", !def.plain && "border", cell)}>
               None
             </td>
           </tr>
@@ -401,7 +507,7 @@ function Table({ def, columns, rows, cell }: { def: SectionDef; columns?: string
         {rows.map((r, i) => (
           <tr key={i}>
             {cols.map((c) => (
-              <td key={c.key} className={cn("border align-top break-words whitespace-pre-line", cell, c.blank && "h-[8mm]", c.align === "right" && "text-right tabular-nums", c.align === "center" && "text-center")}>
+              <td key={c.key} className={cn("align-top break-words whitespace-pre-line", !def.plain && "border", cell, c.blank && "h-[8mm]", c.align === "right" && "text-right tabular-nums", c.align === "center" && "text-center")}>
                 {r[c.key] ?? ""}
               </td>
             ))}

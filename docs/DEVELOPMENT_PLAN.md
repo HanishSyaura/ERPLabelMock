@@ -266,7 +266,8 @@ revision + one BOM (component) revision + routing + tooling references.
 - **Module merges** (2026-11-23, user approved): (1) Production Routine Master retired — the routine is set only on the Master Card; a new Job Order with no route given uses the routine on its PJO's frozen Master Card (Parent Codes without a product pick a routine or processes). The `production_routines` table is kept, unused. (2) Orders are completed from the Production Job Order detail page (Completion card: checks, override, note); the Production Order Complete Utility menu opens the In Progress orders, and its check page stays at `/planning/production-order-complete-utility/:id`. (3) BOM page: one Parent Code list with the owning product and Master Card status (filter with / without product, search by product or customer); the Products tab is gone. (4) MRS Additional Issued, MRS Return, MRS Reject and Scrap Bad Material are tabs of one Material Movement register (shared search and date range, plus "All movements").
 - **Master Data module** (2026-11-23, user request): Material (moved from the BOM page tab), Process, Machine Category, Machine (+ handheld devices), Routine Master, Production Routine Master, Reason Code (new page; replaces the Reasons tab on MRS Additional Issued / MRS Reject / Scrap Bad Material) and Defect Master (Phase 5) are grouped under one menu. TBS menu names unchanged; old URLs redirect.
 - **Pre-Plan**: removed on 2026-11-23 at the user's request. Jobs go straight from the Production Job Order to Daily Job Information. The `schedule_entries` table stays in the database (unused) so no history is lost.
-- **Daily Job Information**: Job Orders pulled straight from released Production Job Orders, in three sections. Planned: Job Order of a released PJO with no production session yet (planned date, late / today flag, material readiness). In Progress: has a session and is not completed (current step and machine, steps done, output recorded on the selected day, running / paused / on hold). Completed: Job Orders confirmed complete on the selected day (finished vs ordered). The Production Job Order list uses the same three sections: Planned = draft, or released with no production yet; In Progress = released with production started; Completed = closed or cancelled.
+- **Daily Job Information removed** (2026-12-24, user request): it repeated the tabs of the Production Job Order list. In Progress now shows the current step and machine, steps done, output today per step and running / paused / on hold; the new tab To finish holds orders whose job is done but that are not closed; To finish and Completed filter by the day the job was completed. The permission `planning.daily.view` is retired; every standard role that had it also has `planning.pjo.view`.
+- **Daily Job Information** (superseded 2026-12-24): Job Orders pulled straight from released Production Job Orders, in three sections. Planned: Job Order of a released PJO with no production session yet (planned date, late / today flag, material readiness). In Progress: has a session and is not completed (current step and machine, steps done, output recorded on the selected day, running / paused / on hold). Completed: Job Orders confirmed complete on the selected day (finished vs ordered). The Production Job Order list uses the same three sections: Planned = draft, or released with no production yet; In Progress = released with production started; Completed = closed or cancelled.
 - **Material Requisition Sheet** (`material_requisitions` + `mrs_lines`): per Job Order; lines only from the BOM revision frozen on its released PJO; the planner enters the requested quantity (BOM quantity basis not confirmed). Statuses Open → Partly issued → Issued, Closed (by order completion), Cancelled (only before any movement, reason required).
 - **Material movements** (`material_transactions`, append-only triggers, own number per type: ISS, MAI, MRR, MRJ, SCR): issue limited to the requested quantity; **MRS Additional Issued** only after the request is fully issued, reason required; **MRS Return**, **MRS Reject** (reason) and **Scrap Bad Material** (reason, optional machine and process of that Job Order) never exceed what is still out on the line. Issue refused while the Job Order is on hold. Every movement carries a client transaction id: a retried scan returns the stored result instead of counting twice. Running totals on the MRS line are updated in the same transaction.
 - **Reason codes** (`reason_codes`, per movement type, code immutable, deactivate only): maintained on the Reasons tab of each register; none are shipped (new permission `planning.reason.manage`).
@@ -578,6 +579,91 @@ ink, NCR / CAPA and deviation. Each step is the real page, dialog or handheld fo
 record carries the journey (sample request, NCR, deviation) the step shown follows the record.
 The manual maintenance journey is now "Take a machine out of use".
 
+## One Production Job Order, no split (PLANNED 2026-12-23, not built)
+
+User request: a Production Job Order (PJO) will later be created from a sales order, is
+delivered as one order and is no longer split into Job Orders. It is scheduled
+automatically; the planner steps in only for a cut queue or an urgent order. The user asked
+for this plan first. Until a phase below is built, the present flow (PJO split into Job
+Orders, every schedule applied by a person) stays in force.
+
+**Flow**
+1. A confirmed sales order line with one delivery date gives one PJO. Three delivery dates
+   give three PJOs.
+2. The system checks that it is ready: released Master Card with an active routine;
+   quantity, unit and required date given; for every step an active machine that can do
+   the process, with a speed that can be used for the order's unit.
+3. Ready: the PJO is released (this freezes the Master Card revision, as now), its MRS is
+   made from the calculated need, and it is scheduled.
+4. Not ready: it is on a "Needs action" list with the cause and the next action. Today a PJO
+   can't be created at all for a product without a released Master Card, so that case waits
+   on the sales order line and the PJO is made once the card is released.
+5. Shopfloor, QC, material and delivery all use the PJO number and its one barcode.
+
+**What the planner enters:** nothing for a normal order.
+
+| Information | Comes from |
+|---|---|
+| Part Code, quantity, unit, required date, customer, sales order and PO no. | Sales order (keyed in on the PJO until Sales exists) |
+| Route, materials, die, colours | Released Master Card |
+| Machine, planned start and end | Auto schedule |
+| Material quantity | `cardRequirement()`, through the MRS |
+| Urgent / cut queue, with the reason | Planner, only when needed |
+| Hold, "don't start before", partial transfer, split over machines, extra quantity | Planner or supervisor, only when needed |
+
+Kept up to date as master data, because the plan is only as good as these: machine speed and
+setup time, Shift Calendar, QC and packing hours.
+
+**Scheduling rules**
+- A new, changed or cancelled PJO causes a new calculation.
+- The result is applied by itself only when it makes no other order late (or later than it
+  already was). Otherwise it stays a draft, with the impact, for the planner to decide, and
+  is shown in the notification pane. `compareJobs()` works out this impact for a cut queue today.
+- Running steps never move. Steps about to start need a frozen window: the default is 0 hours
+  today, so an automatic plan could move work that is already prepared. Hours to be set by the factory.
+- A cut queue is always a person's decision, with a reason, as now.
+- Auto schedule doesn't look at material today. A "don't start before" date is therefore
+  added; the present planned date of a Job Order is not used by the scheduler.
+- Orders for the same label each count their own setup. Grouping them is a later improvement.
+
+**Changes and exceptions**
+- Sales order changed before production starts: the PJO follows and is scheduled again. This
+  is a new rule, as only a draft PJO can be edited today; the MRS must follow too, and
+  material already issued needs the planner.
+- Changed after the start: the planner approves or refuses it. A started order is completed
+  short with a note, never cancelled (present rule).
+- Output short: extra quantity on the same PJO, but only for steps not yet completed (present
+  rule). When a step is already completed, or the PJO is closed, a new PJO makes the balance.
+- Large orders: no split of the order; split over machines and partial transfer per step stay.
+
+**How it is built:** the `work_orders` table stays, because sessions, output, MRS, QC, rolls,
+schedule and samples refer to it. Each PJO gets exactly one row, made by the system for the
+full quantity and carrying the PJO number; users see only the PJO. Orders already split
+finish the old way with their own numbers and labels. No production history is rewritten.
+
+**Phases**
+1. *One PJO to the floor:* the one internal row, one page, one number on the handheld, traveller, labels, MRS, QC
+   and reports; release, hold, cancel and completion in one place; samples the same way.
+2. *Automatic planning:* readiness check, Needs action list, release, MRS, schedule with the
+   apply rule above, "don't start before".
+3. *From the sales order:* only when a Sales module is built. Sales is outside the present
+   scope ("Coming soon"); PJOs are keyed in until then.
+
+**Assumptions (change if wrong)**
+- One PJO = one Part Code, one quantity, one delivery date.
+- The PJO priority starts as Normal; Sales does not set Urgent.
+- The MRS is made automatically, but the store still issues the material.
+- Completion stays a person's confirmation, never automatic.
+- Automatic actions are audited as done by the system, with the event that caused them.
+
+**To be confirmed by the user**
+- Before phase 2: how many hours before its start is a step frozen?
+- Before phase 3: is the PJO quantity the sales order quantity, or less the finished stock
+  (which only the WMS knows)?
+- Before phase 3: what % over or under the ordered quantity does a customer accept, and is it
+  one figure or per customer?
+- Before phase 3: who approves a sales order change after production has started?
+
 ## Handheld redesign delivered (2026-12-24, user request "match the web, improve what you can")
 
 - **Logic:** a retry with changed figures is refused instead of answered with the first result
@@ -606,6 +692,8 @@ separate many-to-many link. Product Master / Master Card is built (see below).
 
 **A. Production Job Order vs Job Order** – **answered 2026-11-20**: the Job
 Order is the Work Order, a child of the Production Job Order.
+*To change (user request 2026-12-23, not built):* one PJO without a split, see
+"One Production Job Order, no split".
 
 **B. WIP identification** – the handheld brief makes the Job Order the
 production reference and WIP barcodes optional. Still open: whether any

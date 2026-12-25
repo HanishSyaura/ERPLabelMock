@@ -22,9 +22,10 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
+import { ArrangeDialog, Board, FigureCards, standardLayout, useLayout, type Figure, type Section } from "@/components/dashboard";
 import { ErrorState, Paged } from "@/components/common";
 import { StatusBadge, statusLabel } from "@/components/status";
-import { Badge, Button, Card, Checkbox, Dialog, Select, Spinner } from "@/components/ui";
+import { Badge, Button, Card, Select, Spinner } from "@/components/ui";
 import { GUIDED_FLOWS } from "@/config/flows";
 import { FLOW_GROUPS, SYSTEM_FLOWS } from "@/config/user-flows";
 import { FlowCard } from "@/pages/flows-page";
@@ -41,8 +42,8 @@ import { useAuth } from "@/stores/auth";
  * page with its own sections. Each user orders and hides the sections
  * (Arrange; kept in this browser per user). Module navigation stays in the sidebar.
  */
-type Period = "today" | "7d" | "30d";
-interface Dash {
+export type Period = "today" | "7d" | "30d";
+export interface Dash {
   generatedAt: string;
   period: { key: Period; from: string; to: string; days: number };
   kpis: Partial<Record<"activeOrders" | "releasedWorkOrders" | "inProgress" | "completed" | "overdue" | "pendingMrs" | "activeWip" | "pendingQc", number>>;
@@ -138,7 +139,7 @@ export function DashboardPage() {
   const processes = useProcesses("ACTIVE");
   const showProcess = can("planning.master.view") && (processes.data?.length ?? 0) > 0;
   const d = dash.data;
-  const [layout, setLayout] = useLayout(session?.user.id);
+  const [layout, setLayout] = useLayout("whiteboard-layout", session?.user.id, SECTIONS);
   const [arranging, setArranging] = useState(false);
   // Sections this user may view and that have something in them, in the user's order.
   const rendered = d ? SECTIONS.map((def) => ({ def, node: def.render({ d, period, filtered: !!processId }) })).filter((x) => x.node !== null) : [];
@@ -192,9 +193,9 @@ export function DashboardPage() {
           <Spinner className="size-7" />
         </div>
       ) : (
-        <Board sections={shown} />
+        <Board sections={shown} empty="Nothing on your whiteboard. Use Arrange to show sections, or ask for view access to more modules." />
       )}
-      <ArrangeDialog open={arranging} onClose={() => setArranging(false)} available={available} layout={layout} onChange={setLayout} />
+      <ArrangeDialog title="Arrange your whiteboard" standard={standardLayout(SECTIONS)} open={arranging} onClose={() => setArranging(false)} available={available} layout={layout} onChange={setLayout} />
     </div>
   );
 }
@@ -209,20 +210,14 @@ interface SectionCtx {
   period: Period;
   filtered: boolean;
 }
-interface SectionDef {
+interface SectionDef extends Section {
   id: SectionId;
-  title: string;
-  /** What it shows, in the Arrange list. */
-  about: string;
-  /** Half: two side by side on a wide screen. */
-  half?: boolean;
-  /** Off until the user turns it on (keeps the first view short). */
-  offByDefault?: boolean;
   /** Null = the user may not view it (the server sent nothing) or there is nothing in it. */
   render: (c: SectionCtx) => ReactNode | null;
 }
 
-const SECTIONS: SectionDef[] = [
+/** Also offered on the Home page (modules/dashboards/sources.tsx). */
+export const SECTIONS: SectionDef[] = [
   { id: "mine", title: "Your running work", about: "Jobs you are running now", render: ({ d }) => (d.mine?.length ? <MyWork rows={d.mine} /> : null) },
   { id: "kpis", title: "Key figures", about: "Orders, Job Orders, overdue, MRS, QC lots", render: ({ d, period }) => (Object.keys(d.kpis).length ? <Kpis d={d} period={period} /> : null) },
   { id: "schedule", title: "Production schedule", about: "Job Orders by required date", render: ({ d }) => (d.jobs ? <Schedule rows={d.jobs.schedule} jobs={d.jobs} /> : null) },
@@ -236,167 +231,24 @@ const SECTIONS: SectionDef[] = [
   { id: "journeys", title: "User journeys", about: "Shortcuts to the step-by-step journeys", offByDefault: true, render: () => <FlowShortcuts /> },
 ];
 
-interface Layout {
-  order: SectionId[];
-  hidden: SectionId[];
-}
-const DEFAULT_LAYOUT: Layout = { order: SECTIONS.map((x) => x.id), hidden: SECTIONS.filter((x) => x.offByDefault).map((x) => x.id) };
-const layoutKey = (userId: string | undefined) => `whiteboard-layout:${userId ?? "anon"}`;
-
-/** The user's order and hidden sections; a section added later joins at its default place. */
-function readLayout(userId: string | undefined): Layout {
-  try {
-    const raw = JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "null") as Partial<Layout> | null;
-    if (!raw || !Array.isArray(raw.order)) return DEFAULT_LAYOUT;
-    const known = new Set<string>(SECTIONS.map((x) => x.id));
-    const order = raw.order.filter((id): id is SectionId => known.has(id));
-    for (const def of SECTIONS) if (!order.includes(def.id)) order.splice(DEFAULT_LAYOUT.order.indexOf(def.id), 0, def.id);
-    const hidden = (Array.isArray(raw.hidden) ? raw.hidden : []).filter((id): id is SectionId => known.has(id));
-    for (const def of SECTIONS) if (def.offByDefault && !raw.order.includes(def.id)) hidden.push(def.id);
-    return { order, hidden };
-  } catch {
-    return DEFAULT_LAYOUT;
-  }
-}
-
-function useLayout(userId: string | undefined) {
-  const [layout, setState] = useState<Layout>(() => readLayout(userId));
-  useEffect(() => setState(readLayout(userId)), [userId]);
-  const setLayout = (next: Layout) => {
-    setState(next);
-    localStorage.setItem(layoutKey(userId), JSON.stringify(next));
-  };
-  return [layout, setLayout] as const;
-}
-
-interface Shown {
-  def: SectionDef;
-  node: ReactNode;
-}
-
-/**
- * Full-width sections across; a run of half-width ones packs into two columns
- * (each column fills down, so a short section never leaves a hole beside a tall one).
- */
-function Board({ sections }: { sections: Shown[] }) {
-  if (!sections.length)
-    return (
-      <Card>
-        <p className="py-6 text-center text-sm text-muted">Nothing on your whiteboard. Use Arrange to show sections, or ask for view access to more modules.</p>
-      </Card>
-    );
-  const runs: Shown[][] = [];
-  for (const x of sections) {
-    const last = runs.at(-1);
-    if (x.def.half && last?.[0]?.def.half) last.push(x);
-    else runs.push([x]);
-  }
-  return (
-    <div className="space-y-4">
-      {runs.map((run) =>
-        run[0]!.def.half && run.length > 1 ? (
-          <div key={run[0]!.def.id} className="gap-4 lg:columns-2">
-            {run.map(({ def, node }) => (
-              <div key={def.id} className="mb-4 min-w-0 break-inside-avoid last:mb-0">
-                {node}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div key={run[0]!.def.id} className="min-w-0">
-            {run[0]!.node}
-          </div>
-        ),
-      )}
-    </div>
-  );
-}
-
-function ArrangeDialog({ open, onClose, available, layout, onChange }: { open: boolean; onClose: () => void; available: SectionDef[]; layout: Layout; onChange: (l: Layout) => void }) {
-  const ids = new Set(available.map((x) => x.id));
-  const list = layout.order.filter((id) => ids.has(id)).map((id) => available.find((x) => x.id === id)!);
-  const move = (id: SectionId, by: -1 | 1) => {
-    // Move past the next section the user can see (others keep their place).
-    const visible = layout.order.filter((x) => ids.has(x));
-    const at = visible.indexOf(id);
-    const other = visible[at + by];
-    if (!other) return;
-    const order = [...layout.order];
-    const i = order.indexOf(id);
-    const j = order.indexOf(other);
-    [order[i], order[j]] = [order[j]!, order[i]!];
-    onChange({ ...layout, order });
-  };
-  const toggle = (id: SectionId, show: boolean) => onChange({ ...layout, hidden: show ? layout.hidden.filter((x) => x !== id) : [...layout.hidden, id] });
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Arrange your whiteboard"
-      description="Order and show the sections you need. Only sections you may view are listed. Kept in this browser for your account."
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => onChange(DEFAULT_LAYOUT)}>
-            Back to the standard layout
-          </Button>
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
-        </>
-      }
-    >
-      <ol className="space-y-1.5">
-        {list.map((def, i) => {
-          const shown = !layout.hidden.includes(def.id);
-          return (
-            <li key={def.id} className={cn("flex items-center gap-2 rounded-md edge px-3 py-2", shown ? "bg-surface" : "bg-neutral-soft")}>
-              <div className="min-w-0 flex-1">
-                <Checkbox label={def.title} description={`${def.about}${def.half ? " · half width" : ""}`} checked={shown} onChange={(e) => toggle(def.id, e.target.checked)} />
-              </div>
-              <Button size="sm" variant="ghost" aria-label={`Move ${def.title} up`} disabled={i === 0} onClick={() => move(def.id, -1)} icon={<ArrowUp className="size-4" />} />
-              <Button size="sm" variant="ghost" aria-label={`Move ${def.title} down`} disabled={i === list.length - 1} onClick={() => move(def.id, 1)} icon={<ArrowDown className="size-4" />} />
-            </li>
-          );
-        })}
-      </ol>
-    </Dialog>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // KPIs
 // ---------------------------------------------------------------------------
 
-const TONE = { danger: "text-danger", warning: "text-warning", success: "text-success", primary: "text-primary" } as const;
 function Kpis({ d, period }: { d: Dash; period: Period }) {
   const k = d.kpis;
   const qcPath = d.quality?.lots.some((l) => l.type === "IQC") ? "/qc/iqc-check-in-out?view=open" : "/qc/oqc-check-in-out?view=open";
-  const cards: { show: boolean; icon: LucideIcon; label: string; value: number; hint: string; to: string; tone?: keyof typeof TONE }[] = [
+  const cards: (Figure & { show: boolean })[] = [
     { show: k.activeOrders !== undefined, icon: Package, label: "Active production orders", value: k.activeOrders ?? 0, hint: `${d.orders?.byStatus.DRAFT ?? 0} draft`, to: "/planning/production-job-order?status=RELEASED" },
-    { show: k.releasedWorkOrders !== undefined, icon: PlayCircle, label: "Job Orders ready", value: k.releasedWorkOrders ?? 0, hint: "Released, not started", to: "/planning/job-order?status=RELEASED" },
-    { show: k.inProgress !== undefined, icon: Cog, label: "Job Orders in progress", value: k.inProgress ?? 0, hint: `${d.jobs?.byStatus.ON_HOLD ?? 0} on hold`, to: "/planning/job-order?status=IN_PROGRESS,PARTIALLY_COMPLETED", tone: "primary" },
-    { show: k.completed !== undefined, icon: CheckCircle2, label: `Completed ${PERIOD_LABEL[period].toLowerCase()}`, value: k.completed ?? 0, hint: "Job Orders confirmed complete", to: `/planning/job-order?status=COMPLETED&completedFrom=${localDay(d.period.from)}`, tone: "success" },
-    { show: k.overdue !== undefined, icon: CalendarClock, label: "Overdue Job Orders", value: k.overdue ?? 0, hint: `${d.jobs?.dueToday ?? 0} due today, ${d.jobs?.dueWeek ?? 0} this week`, to: "/planning/job-order?due=overdue", tone: k.overdue ? "danger" : "success" },
+    { show: k.releasedWorkOrders !== undefined, icon: PlayCircle, label: "Orders ready", value: k.releasedWorkOrders ?? 0, hint: "Released, not started", to: "/planning/production-job-order?jobStatus=RELEASED" },
+    { show: k.inProgress !== undefined, icon: Cog, label: "Orders in progress", value: k.inProgress ?? 0, hint: `${d.jobs?.byStatus.ON_HOLD ?? 0} on hold`, to: "/planning/production-job-order?jobStatus=IN_PROGRESS,PARTIALLY_COMPLETED", tone: "primary" },
+    { show: k.completed !== undefined, icon: CheckCircle2, label: `Completed ${PERIOD_LABEL[period].toLowerCase()}`, value: k.completed ?? 0, hint: "Orders confirmed complete", to: `/planning/production-job-order?jobStatus=COMPLETED&completedFrom=${localDay(d.period.from)}`, tone: "success" },
+    { show: k.overdue !== undefined, icon: CalendarClock, label: "Overdue orders", value: k.overdue ?? 0, hint: `${d.jobs?.dueToday ?? 0} due today, ${d.jobs?.dueWeek ?? 0} this week`, to: "/planning/production-job-order?due=overdue", tone: k.overdue ? "danger" : "success" },
     { show: k.pendingMrs !== undefined, icon: Truck, label: "MRS waiting for material", value: k.pendingMrs ?? 0, hint: `${d.material?.partiallyIssued ?? 0} partly issued`, to: "/planning/material-requisition-sheet?status=OPEN,PARTIALLY_ISSUED&activeJob=1", tone: k.pendingMrs ? "warning" : undefined },
     { show: k.activeWip !== undefined, icon: Layers, label: "Steps being worked on", value: k.activeWip ?? 0, hint: d.wip ? `${d.wip.running} running, ${d.wip.waiting} waiting` : "", to: "/shopfloor/machine-output-control?tab=history&status=RUNNING" },
     { show: k.pendingQc !== undefined, icon: ClipboardCheck, label: "QC lots pending", value: k.pendingQc ?? 0, hint: `${d.quality?.lots.reduce((a, l) => a + l.onHold, 0) ?? 0} on hold`, to: qcPath, tone: d.quality?.lots.some((l) => l.onHold) ? "warning" : undefined },
   ];
-  const shown = cards.filter((c) => c.show);
-  if (!shown.length) return null;
-  return (
-    <section className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4" aria-label="Key figures">
-      {shown.map((c) => (
-        <Link key={c.label} to={c.to} className={cn("min-w-0 rounded-md edge press px-3 py-2.5 transition-[translate,box-shadow] duration-100 sm:px-4 sm:py-3", c.value > 0 && c.tone === "danger" ? "bg-danger-fill text-on-fill" : c.value > 0 && c.tone === "warning" ? "bg-warning-fill text-on-fill" : "bg-surface")} title={`Open: ${c.label}`}>
-          <p className="flex items-start gap-1.5 text-sm leading-tight font-medium">
-            <c.icon className="size-4 shrink-0" />
-            <span className="min-w-0">{c.label}</span>
-          </p>
-          <p className="mt-1 text-3xl font-bold tabular-nums">{fmt(c.value)}</p>
-          <p className={cn("text-xs", !(c.value > 0 && (c.tone === "danger" || c.tone === "warning")) && "text-muted")}>{c.hint}</p>
-        </Link>
-      ))}
-    </section>
-  );
+  return <FigureCards figures={cards.filter((c) => c.show)} />;
 }
 
 function MyWork({ rows }: { rows: NonNullable<Dash["mine"]> }) {
@@ -462,7 +314,7 @@ function ProductionProgress({ jobs, orders, period }: { jobs: NonNullable<Dash["
           })
         )}
         <div>
-          <p className="mb-1.5 text-xs font-semibold text-muted">Open Job Orders by status</p>
+          <p className="mb-1.5 text-xs font-semibold text-muted">Open orders by status</p>
           {total === 0 ? (
             <p className="text-sm text-muted">None open.</p>
           ) : (
@@ -474,7 +326,7 @@ function ProductionProgress({ jobs, orders, period }: { jobs: NonNullable<Dash["
               </div>
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-xs">
                 {open.map(([s, n]) => (
-                  <Link key={s} to={`/planning/job-order?status=${s}`} className="flex items-center gap-1.5 hover:text-primary">
+                  <Link key={s} to={`/planning/production-job-order?jobStatus=${s}`} className="flex items-center gap-1.5 hover:text-primary">
                     <span className={cn("size-3 rounded-sm border border-edge", WO_BAR[s])} />
                     {statusLabel("wo", s)} <span className="font-semibold tabular-nums">{n}</span>
                   </Link>
@@ -551,13 +403,13 @@ function Schedule({ rows, jobs }: { rows: ScheduleRow[]; jobs: NonNullable<Dash[
         </span>
       }
       actions={
-        <Link to="/planning/job-order" className="text-sm text-primary hover:underline">
-          All Job Orders
+        <Link to="/planning/production-job-order" className="text-sm text-primary hover:underline">
+          All Production Job Orders
         </Link>
       }
     >
       {!rows.length ? (
-        <p className="py-3 text-sm text-muted">No open Job Orders.</p>
+        <p className="py-3 text-sm text-muted">No open orders.</p>
       ) : (
         <Paged key={`${sort.key}${sort.dir}`} rows={sorted}>
         {(shown) => (

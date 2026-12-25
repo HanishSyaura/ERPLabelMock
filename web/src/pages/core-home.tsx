@@ -1,15 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, CheckCircle2, History } from "lucide-react";
 import { Link } from "react-router";
-import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/common";
+import { EmptyState } from "@/components/common";
 import { useVisibleModules } from "@/components/module-switcher";
 import { Card } from "@/components/ui";
-import { AREAS, CORE_HOME, type NavPage } from "@/config/navigation";
-import { api } from "@/lib/api";
+import { AREAS, type NavPage } from "@/config/navigation";
 import { formatDateTime, formatQty, humanize } from "@/lib/utils";
 
 /** GET /master-data/overview; `page` is the id of a menu page. */
-interface Overview {
+export interface Overview {
   masters: { page: string; active: number; inactive: number | null }[];
   attention: { key: string; page: string; title: string; reason: string; action: string; count: number; records: { id: string | null; label: string }[] }[];
   changes: { id: string; page: string; action: string; recordRef: string | null; entityId: string | null; occurredAt: string; userName: string | null }[];
@@ -19,33 +17,14 @@ const HAS_DETAIL = ["product-master", "colour-standard-master"];
 /** Audit words of the old names ("PART_CREATED") in the words used on screen. */
 const actionText = (action: string) => humanize(action.replace(/^PART_/, "PRODUCT_").replace(/^UOM_/, "UNIT_"));
 
-/** First page of Core: how much master data there is, what is missing and what changed last. */
-export function CoreHomePage() {
-  const overview = useQuery({ queryKey: ["master-data", "overview"], queryFn: () => api.get<Overview>("/master-data/overview"), staleTime: 0 });
-  const pages = new Map(useVisibleModules().flatMap((m) => m.pages.map((p) => [p.id, p] as const)));
-  const d = overview.data;
-
-  return (
-    <>
-      <PageHeader title={CORE_HOME.label} description="All master data: how much there is, what is missing and what changed last." />
-      {overview.isPending ? <LoadingState /> : !d ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> : (
-        <div className="space-y-4">
-          <Counts masters={d.masters} pages={pages} />
-          <div className="grid items-start gap-4 xl:grid-cols-2">
-            <NeedsAction items={d.attention} pages={pages} />
-            <Changes rows={d.changes} pages={pages} />
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
+/** The sections of the Core Dashboard (modules/dashboards/sources.tsx). */
 type Pages = Map<string, NavPage>;
+const usePages = (): Pages => new Map(useVisibleModules().flatMap((m) => m.pages.map((p) => [p.id, p] as const)));
 const recordPath = (page: NavPage, id: string | null) => (id && HAS_DETAIL.includes(page.id) ? `${page.path}/${id}` : page.path);
 
 /** One card per group of the Core sidebar. */
-function Counts({ masters, pages }: { masters: Overview["masters"]; pages: Pages }) {
+export function CoreCounts({ masters }: { masters: Overview["masters"] }) {
+  const pages = usePages();
   const sections = (AREAS.find((a) => a.id === "core")!.sections ?? []).map((s) => ({
     ...s,
     rows: s.pages.flatMap((id) => {
@@ -75,7 +54,8 @@ function Counts({ masters, pages }: { masters: Overview["masters"]; pages: Pages
   );
 }
 
-function NeedsAction({ items, pages }: { items: Overview["attention"]; pages: Pages }) {
+export function CoreNeedsAction({ items }: { items: Overview["attention"] }) {
+  const pages = usePages();
   return (
     <Card title="Needs action">
       {!items.length ? (
@@ -114,7 +94,8 @@ function NeedsAction({ items, pages }: { items: Overview["attention"]; pages: Pa
   );
 }
 
-function Changes({ rows, pages }: { rows: Overview["changes"]; pages: Pages }) {
+export function CoreChanges({ rows }: { rows: Overview["changes"] }) {
+  const pages = usePages();
   return (
     <Card title="Latest changes">
       {!rows.length ? <EmptyState title="No changes yet" description="Master data that somebody adds or changes is listed here." /> : (

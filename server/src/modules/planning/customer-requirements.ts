@@ -10,7 +10,7 @@ import { dec } from "../masterdata/fields";
 export async function customerRequirements(db: DbOrTx, workOrderId: string) {
   const wo = await db.workOrder.findUnique({
     where: { id: workOrderId },
-    select: { pjo: { select: { customerRef: true, product: { select: { customerName: true, productCode: true } }, masterCardRevision: { select: { spec: true, revisionNo: true } } } } },
+    select: { pjo: { select: { customerRef: true, product: { select: { customerName: true, productCode: true } }, masterCardRevision: { select: { spec: true, revisionNo: true, artworkRevision: { select: { labelRound: true } } } } } } },
   });
   if (!wo) return null;
   const spec = (wo.pjo.masterCardRevision?.spec ?? {}) as LabelSpec;
@@ -22,7 +22,7 @@ export async function customerRequirements(db: DbOrTx, workOrderId: string) {
         productCode: wo.pjo.product?.productCode ?? null,
         revisionNo: wo.pjo.masterCardRevision.revisionNo,
         customerPartCode: spec.customerPartCode ?? null,
-        size: spec.labelWidthMm && spec.labelHeightMm ? `${spec.labelWidthMm} × ${spec.labelHeightMm} mm` : null,
+        size: spec.labelWidthMm && spec.labelHeightMm && wo.pjo.masterCardRevision.artworkRevision.labelRound && spec.labelWidthMm === spec.labelHeightMm ? `${spec.labelWidthMm} mm diameter` : spec.labelWidthMm && spec.labelHeightMm ? `${spec.labelWidthMm} × ${spec.labelHeightMm} mm` : null,
         shape: spec.shape ?? null,
         across: spec.across ?? die?.across ?? null,
         die: die ? { code: die.code, repeatMm: dec(die.repeatMm), across: die.across, around: die.around } : (spec.dieRef ?? null) ? { code: spec.dieRef!, repeatMm: null, across: null, around: null } : null,

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { Deps } from "../../deps";
 import { errors } from "../../lib/errors";
-import { body, idParam, ok, params } from "../../lib/http";
+import { body, changes, idParam, ok, params } from "../../lib/http";
 import type { Tx } from "../../lib/prisma";
 import { requireAnyPermission, requirePermission } from "../../middleware/auth";
 import { requireUser } from "../../middleware/context";
@@ -75,7 +75,7 @@ export function routineRoutes(deps: Deps) {
   r.patch("/routines/:id", MANAGE, async (req, res) => {
     const user = requireUser(req);
     const { id } = params(req, idParam);
-    const { processIds, ...input } = body(req, routineSchema.omit({ code: true }).partial().extend({ status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
+    const { processIds, ...input } = changes(req, routineSchema.omit({ code: true }).partial().extend({ status: z.enum(["ACTIVE", "INACTIVE"]).optional() }));
     const row = await db.$transaction(async (tx) => {
       const before = await tx.routine.findUnique({ where: { id }, include: { steps: { orderBy: { seq: "asc" } } } });
       if (!before) throw errors.notFound("Routine");

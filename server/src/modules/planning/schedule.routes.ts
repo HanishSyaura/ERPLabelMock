@@ -8,7 +8,7 @@ import { requireUser } from "../../middleware/context";
 import { cancelInterruption, interruptionsForBoard } from "../shopfloor/cut-queue.service";
 import { SHOPFLOOR_TX } from "../shopfloor/session.service";
 import { deliveryCheck } from "./delivery.service";
-import { applyRun, boardDowntime, boardDays, boardSessions, createRun, currentRun, discardRun, liveForecast, runView, urgentOptions } from "./schedule.service";
+import { applyRun, boardDowntime, boardDays, boardSessions, createRun, currentRun, discardRun, liveForecast, machineJobs, runView } from "./schedule.service";
 
 /**
  * Production schedule (Planning › Machine Schedule).
@@ -20,11 +20,6 @@ const runOptions = z.object({
   frozenHours: z.number().min(0).max(72).default(0),
   finishHours: z.number().min(0).max(240).optional(),
 });
-
-const cutChoice = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("PAUSE"), machineId: z.uuid() }),
-  z.object({ action: z.literal("MOVE"), machineId: z.uuid(), resumeMachineId: z.uuid() }),
-]);
 
 export function scheduleRoutes(deps: Deps) {
   const r = Router();
@@ -64,6 +59,12 @@ export function scheduleRoutes(deps: Deps) {
     res.json(ok(await deliveryCheck(db, deps.now())));
   });
 
+  /** Every Job Order step assigned to a machine, on any day. */
+  r.get("/schedule/machines/:id/jobs", VIEW, async (req, res) => {
+    const { id } = params(req, idParam);
+    res.json(ok(await machineJobs(db, deps.now(), id)));
+  });
+
   r.get("/schedule/runs", VIEW, async (_req, res) => {
     const rows = await db.scheduleRun.findMany({ orderBy: { createdAt: "desc" }, take: 30, select: { id: true, runNo: true, kind: true, status: true, createdAt: true, decidedAt: true, reason: true, urgentWorkOrderId: true } });
     res.json(ok(rows));
@@ -82,14 +83,7 @@ export function scheduleRoutes(deps: Deps) {
     res.status(201).json(ok(await runView(db, run.id)));
   });
 
-  /** Ways to cut the queue when the machine is busy: wait, pause the running job, or move it. Saves nothing. */
-  r.post("/schedule/urgent/options", requirePermission("planning.schedule.urgent"), async (req, res) => {
-    const user = requireUser(req);
-    const input = body(req, runOptions.extend({ workOrderId: z.uuid({ message: "Choose a Job Order" }) }));
-    res.json(ok(await urgentOptions(db, deps.now(), input, input.workOrderId, user.permissions.has("shopfloor.machine.change.approve"))));
-  });
-
-  /** Cancel a cut queue that stops a running job, before the stopped job continues. */
+  /** Cancel a cut queue that stops a running job (made before 2026-12-24), before the stopped job continues. */
   r.post("/schedule/interruptions/:id/cancel", requirePermission("planning.schedule.urgent"), async (req, res) => {
     const { id } = params(req, idParam);
     res.json(ok(await db.$transaction((tx) => cancelInterruption(tx, req.ctx, id, deps.now()), SHOPFLOOR_TX)));
@@ -98,8 +92,8 @@ export function scheduleRoutes(deps: Deps) {
   /** Urgent insert: a draft with this Job Order at the front of the queue, and its impact. */
   r.post("/schedule/urgent", requirePermission("planning.schedule.urgent"), async (req, res) => {
     const user = requireUser(req);
-    const input = body(req, runOptions.extend({ workOrderId: z.uuid({ message: "Choose a Job Order" }), reason: z.string().trim().min(3, "Enter the reason").max(500), cut: cutChoice.nullish() }));
-    const run = await db.$transaction((tx) => createRun(tx, req.ctx, user, deps.now(), input, { workOrderId: input.workOrderId, reason: input.reason, cut: input.cut }), { timeout: 30_000 });
+    const input = body(req, runOptions.extend({ workOrderId: z.uuid({ message: "Choose a Job Order" }), reason: z.string().trim().min(3, "Enter the reason").max(500) }));
+    const run = await db.$transaction((tx) => createRun(tx, req.ctx, user, deps.now(), input, { workOrderId: input.workOrderId, reason: input.reason }), { timeout: 30_000 });
     res.status(201).json(ok(await runView(db, run.id)));
   });
 

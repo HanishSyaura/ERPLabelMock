@@ -2,8 +2,8 @@ import { Link, useNavigate } from "react-router";
 import { ErrorState, LoadingState } from "@/components/common";
 import { Badge, Button, Card } from "@/components/ui";
 import type { SystemFlow } from "@/config/user-flows";
-import { DailyJobsTab } from "@/modules/planning/daily-page";
 import { NewPjoJourneyPage } from "@/modules/planning/new-pjo-journey";
+import { PjoListPage } from "@/modules/planning/order-pages";
 import { useScheduleBoard, useScheduleRun } from "@/modules/planning/schedule-api";
 import { AutoDialog, ReviewDialog, RunStrip, UnscheduledList, UrgentDialog } from "@/modules/planning/schedule-page";
 import { EmbeddedStep, FlowEnd, FlowShell, InlineStep, StepNav, StepResult, useFlowParams, type Carry } from "./shell";
@@ -81,13 +81,14 @@ function RunDecided({ flow, carry, status, runNo, onAgain, againLabel = "Calcula
 
 export function PlannerFlow({ flow }: { flow: SystemFlow }) {
   const p = useFlowParams();
-  const step = p.get("step") || "order";
+  const asked = p.get("step") || "order";
+  const step = asked === "daily" ? "follow" : asked; // its name until 2026-12-24
   const runId = p.get("run");
   const go = (s: string, extra: Record<string, string | null> = {}) => p.set({ step: s, ...extra });
   const run = useScheduleRun(runId || null);
   if (step === "end")
     return (
-      <FlowShell flow={flow} current="daily" finished onSelect={(s) => go(s)} locked={(s) => s === "review" && !runId}>
+      <FlowShell flow={flow} current="follow" finished onSelect={(s) => go(s)} locked={(s) => s === "review" && !runId}>
         <FlowEnd flow={flow} title="Planning finished" actions={<Button onClick={() => p.set({ step: null, run: null })}>Plan another order</Button>}>
           {run.data?.status === "APPLIED" ? `${run.data.runNo} is applied. ` : "No new schedule was applied in this flow. "}
           The store issues the material, then operators Check In on the machines.
@@ -109,11 +110,11 @@ export function PlannerFlow({ flow }: { flow: SystemFlow }) {
           <AutoDialog onClose={() => go("order")} onDone={(id) => go("review", { run: id })} />
         </InlineStep>
       )}
-      {step === "review" && runId && <ReviewRunStep runId={runId} onDecided={() => go("daily")} />}
-      {step === "daily" && (
+      {step === "review" && runId && <ReviewRunStep runId={runId} onDecided={() => go("follow")} />}
+      {step === "follow" && (
         <>
           <EmbeddedStep>
-            <DailyJobsTab />
+            <PjoListPage />
           </EmbeddedStep>
           <StepNav onBack={() => go(runId ? "review" : "schedule")} onNext={() => go("end")} nextLabel="Finish" />
         </>
