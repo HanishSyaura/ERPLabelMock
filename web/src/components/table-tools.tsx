@@ -17,7 +17,7 @@ export function Filter({ label, children }: { label: string; active: boolean; ch
   );
 }
 
-/** Typed filter: searches shortly after the last key. */
+/** Text of a filter, sent when typing pauses. `whole`: digits only. */
 export function FilterText({ label, value, onChange, whole }: { label: string; value: string; onChange: (v: string) => void; whole?: boolean }) {
   const [text, setText] = useState(value);
   const change = useRef(onChange);

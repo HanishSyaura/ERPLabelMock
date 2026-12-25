@@ -136,6 +136,7 @@ Codes are immutable; rows are deactivated, never deleted. Text already stored on
 | `reason_codes` | Reasons per movement type (additional issue, reject, scrap); code immutable |
 | `material_requisitions` | MRS per Job Order: number, status, closed when the PJO is completed |
 | `mrs_lines` | MRS line from the frozen BOM revision: material snapshot, requested quantity and running totals (issued, additional, returned, rejected, scrapped). `calc_net_qty` / `calc_setup_qty` / `calc_running_qty` = need of the whole Job Order from the frozen Master Card when the MRS was raised (null = not calculated) |
+| `epc_tags` | EPC: label ID of one received unit (`epc_no` = Material Code + `serial_no`, unique per material), quantity on it and `remaining_qty` not issued, lot, supplier, WMS receipt no. (keyed in). Voided, never deleted (trigger). Movements name it in `material_transactions.epc_id` |
 | `material_transactions` | Append-only movements: issue, additional issue, return, reject, scrap (lot ref, reason, machine / process for scrap) |
 | `production_job_orders` + | `closed_at`, `closed_by`, `closure_note`, `closure_override` (Production Order Complete Utility) |
 

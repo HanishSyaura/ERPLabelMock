@@ -740,6 +740,19 @@ repeat)? *Design:* unit of measure per transaction line, no single global unit.
 - **TBS reference material:** any screenshots, user manual or report samples of
   the current TBS Manufacturing screens, so names and field order can match.
 
+## EPC (2026-12-24, user request)
+
+Core › EPC gives every unit the WMS received its own label ID with a running
+number per product, printed as a QR code or barcode and scanned at material issue.
+
+Assumptions, to be confirmed by the user:
+- The number is `<Material Code>-<running number>` (e.g. PPWG80-330-000001), not a
+  GS1 / SGTIN code: that needs the factory's GS1 company prefix. No RFID encoding.
+- The WMS is not connected: the store keys in its receipt (product, quantity per
+  unit, number of units, lot, receipt no.).
+- Scanning is offered, not required: material without an EPC label can still be issued.
+- One unit can be issued in parts; what is left stays on its EPC.
+
 ## Assumptions made in Phase 1
 
 - Single company, single site, no multi-tenancy.

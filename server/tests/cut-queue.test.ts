@@ -136,3 +136,51 @@ describe("a stop asked for before running jobs were left alone", () => {
     await start(fx1, a);
   });
 });
+
+describe("moved to another machine by the cut queue (user request 2026-12-24)", () => {
+  const move = async (api: Api, wo: Wo, machineId: string) => {
+    const step = await t.db.workOrderProcess.findFirstOrThrow({ where: { workOrderId: wo.id } });
+    return api.post("/planning/schedule/urgent", { workOrderId: wo.id, reason: "FX-01 is too busy", move: { woProcessId: step.id, machineId } });
+  };
+  const assigned = async (wo: Wo) => (await t.db.workOrderProcess.findFirstOrThrow({ where: { workOrderId: wo.id } })).assignedMachineId;
+
+  it("runs first on the chosen machine, although another one is free, and stays there", async () => {
+    await secondFlexo();
+    const [a, c, b] = [await newWo(60_000), await newWo(5_000), await newWo(20_000)];
+    await start(fx1, a);
+    await planner.post(`/planning/schedule/runs/${(await auto()).id}/apply`).expect(200);
+    const run = (await (await move(admin, b, fx1)).body).data;
+    expect(order(run, fx1)[1]).toBe(b.woNo);
+    expect(run.summary.move).toMatchObject({ machineId: fx1, machineCode: "FX-01" });
+    // A draft changes nothing yet.
+    expect(await assigned(b)).toBeNull();
+    // Whoever applies it approves the machine change.
+    await planner.post(`/planning/schedule/runs/${run.id}/apply`).expect(403);
+    await admin.post(`/planning/schedule/runs/${run.id}/apply`).expect(200);
+    expect(await assigned(b)).toBe(fx1);
+    expect(await t.db.machineChange.findFirstOrThrow({ where: { workOrderId: b.id } })).toMatchObject({ status: "APPROVED", toMachineId: fx1, reason: `${run.runNo}: FX-01 is too busy` });
+    // Later plans keep it, FX-02 being free or not.
+    expect(order(await auto(), fx1)).toContain(b.woNo);
+    expect((await tryIn(fx2, b).expect(422)).body.code).toBe("ASSIGNED_ELSEWHERE");
+    expect(c.woNo).toBeTruthy();
+  });
+
+  it("only to a machine that can take it, and never a running job", async () => {
+    await secondFlexo();
+    const other = (await admin.post("/planning/machines", { code: "FX-03", name: "No speed", categoryId: flexo }).expect(201)).body.data.id;
+    const [a, b] = [await newWo(50_000), await newWo(20_000)];
+    await start(fx1, a);
+    await planner.post(`/planning/schedule/runs/${(await auto()).id}/apply`).expect(200);
+    const board = (await planner.get("/planning/schedule").expect(200)).body.data.run.operations as (Op & { moveTo: string[] })[];
+    expect(board.find((o) => o.woNo === b.woNo)!.moveTo.sort()).toEqual([fx1, fx2].sort());
+    expect(board.find((o) => o.woNo === a.woNo)!.moveTo).toEqual([]);
+    expect((await move(planner, b, fx1)).status).toBe(403);
+    expect((await move(admin, b, other)).body.code).toBe("MACHINE_NOT_POSSIBLE");
+    expect((await move(admin, a, fx2)).body.code).toBe("SESSION_RUNNING");
+    // It started somewhere between the preview and Apply.
+    const run = (await move(admin, b, fx1)).body.data;
+    await start(fx2, b);
+    expect((await admin.post(`/planning/schedule/runs/${run.id}/apply`).expect(422)).body.code).toBe("SESSION_RUNNING");
+    expect((await t.db.scheduleRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe("DRAFT");
+  });
+});

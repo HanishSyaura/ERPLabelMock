@@ -543,6 +543,12 @@ export function dashboardRoutes(deps: Deps) {
           .findMany({ where: { rollNo: { contains: term } }, take, orderBy: { rollNo: "desc" } })
           .then((rows) => void hits.push(...rows.map((x) => ({ type: "Roll", label: x.rollNo, detail: humanize(x.status).toLowerCase(), path: `/shopfloor/roll-tracking?roll=${x.id}` })))),
       );
+    if (can("planning.epc.view"))
+      jobs.push(
+        db.epcTag
+          .findMany({ where: { epcNo: { contains: term } }, take, orderBy: { epcNo: "desc" } })
+          .then((rows) => void hits.push(...rows.map((x) => ({ type: "EPC", label: x.epcNo, detail: humanize(x.status).toLowerCase(), path: `/master-data/epc?epc=${x.id}` })))),
+      );
     if (can("planning.ink.view"))
       jobs.push(
         db.inkBatch

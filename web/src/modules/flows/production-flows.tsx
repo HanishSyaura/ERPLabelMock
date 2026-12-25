@@ -41,7 +41,7 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
   // The same scan as on the handheld: its material is issued before the first Check In.
-  const [issue, setIssue] = useState<{ lineId: string; lot: string } | null>(null);
+  const [issue, setIssue] = useState<{ lineId: string; lot: string; epcNo?: string } | null>(null);
   const job = useQuery({
     queryKey: ["hh", "wo", pick?.woNo, d.machine.id],
     queryFn: () => api.get<{ material: JobMaterialLine[]; eligibility: { issueFirst: boolean; blockers: { message: string }[] } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(pick!.woNo)}?machineId=${d.machine.id}`),
@@ -65,6 +65,7 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
         key={issueLine.lineId}
         line={issueLine}
         startLot={issue.lot}
+        epcNo={issue.epcNo}
         onBack={() => setIssue(null)}
         onSaved={(text, warnings) => {
           setIssue(null);
@@ -78,7 +79,7 @@ function CheckInStep({ d, onDone }: { d: Dashboard; onDone: () => void }) {
     return (
       <Card title={`Material of ${pick.woNo}`}>
         <p className="mb-3 text-sm">{job.data.eligibility.blockers[0]?.message}</p>
-        <JobMaterialList lines={job.data.material} onPick={(lineId, lot) => setIssue({ lineId, lot })} />
+        <JobMaterialList lines={job.data.material} onPick={(lineId, lot, epcNo) => setIssue({ lineId, lot, epcNo })} />
         <StepNav onBack={() => setPick(null)} />
       </Card>
     );

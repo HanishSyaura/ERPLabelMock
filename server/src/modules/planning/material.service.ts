@@ -6,6 +6,7 @@ import { D, maxQ, q, ZERO } from "../../lib/qty";
 import { recordAudit } from "../audit/audit.service";
 import { cardRequirement } from "../bom/product.service";
 import { moveStock, releaseMrs, sendToWms } from "../wms/stock.service";
+import { applyEpc, epcForMovement } from "./epc.service";
 import type { Actor } from "./orders.service";
 
 /**
@@ -23,6 +24,7 @@ import type { Actor } from "./orders.service";
  *   Additional Issue with a reason, allowed once the request is fully issued.
  * - Return, reject and scrap can't exceed what is still out on the line
  *   (issued + additional - returned - rejected - scrapped).
+ * - A scanned EPC names the unit that moved and gives its lot (epc.service.ts).
  */
 
 const TXN_SEQUENCE: Record<MaterialTxnType, string> = { ISSUE: "ISS", ADDITIONAL_ISSUE: "MAI", RETURN: "MRR", REJECT: "MRJ", SCRAP: "SCR" };
@@ -228,6 +230,8 @@ export async function cancelMrs(tx: Tx, a: Actor, id: string, reason: string | n
 export interface MovementInput {
   qty: string | number;
   lotRef?: string | null;
+  /** EPC of the unit, scanned. An EPC scanned into the lot field counts too. */
+  epcNo?: string | null;
   /** WMS issue / return document no., keyed in. */
   wmsRef?: string | null;
   reasonCodeId?: string | null;
@@ -248,6 +252,9 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
   const wo = mrs.workOrder;
   if (mrs.status === "CLOSED" || mrs.status === "CANCELLED") throw errors.rule("MRS_CLOSED", `${mrs.mrsNo} is ${mrs.status.toLowerCase()}. No more material can move on it.`);
   const { remainingToIssue, onHand } = lineBalances(line);
+  const epc = await epcForMovement(tx, type, line, input);
+  // The lot of a scanned unit is the one the WMS stock and IQC are asked about.
+  let lotRef = epc ? (epc.lotRef ?? epc.typedLot) : input.lotRef?.trim() || null;
 
   if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") {
     if (wo.status === "ON_HOLD") throw errors.rule("WO_ON_HOLD", `${wo.woNo} is on hold: ${wo.holdReason ?? "no reason given"}. Release the hold before issuing.`);
@@ -286,7 +293,6 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
   }
 
   const warnings: string[] = [];
-  let lotRef = input.lotRef?.trim() || null;
   const viaWms = mrs.wmsStatus && (type === "ISSUE" || type === "ADDITIONAL_ISSUE" || type === "RETURN");
   if (viaWms) lotRef = await moveStock(tx, a, mrs.mrsNo, line, type, qty, lotRef, now);
   if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") {
@@ -307,6 +313,7 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
       qty,
       uom: line.uom,
       lotRef,
+      epcId: epc?.id ?? null,
       wmsRef: input.wmsRef ?? null,
       reasonCodeId: reason?.id ?? null,
       machineId: type === "SCRAP" ? (input.machineId ?? null) : null,
@@ -318,12 +325,15 @@ export async function recordMovement(tx: Tx, a: Actor, type: MaterialTxnType, li
   });
   const field: Record<MaterialTxnType, keyof Prisma.MrsLineUpdateInput> = { ISSUE: "issuedQty", ADDITIONAL_ISSUE: "additionalQty", RETURN: "returnedQty", REJECT: "rejectedQty", SCRAP: "scrappedQty" };
   const updated = await tx.mrsLine.update({ where: { id: line.id }, data: { [field[type]]: { increment: qty } } });
+  if (epc) await applyEpc(tx, type, epc, qty);
+  else if (type === "RETURN" && (await tx.materialTransaction.count({ where: { mrsLineId: line.id, epcId: { not: null }, type: { in: ["ISSUE", "ADDITIONAL_ISSUE"] } } })))
+    warnings.push("This material was issued by EPC. Scan the EPC when returning it, or that unit stays issued.");
   if (type === "ISSUE" || type === "ADDITIONAL_ISSUE") await recomputeMrsStatus(tx, mrs.id, a.user.id);
   await audit(tx, a, `MATERIAL_${type}`, "material_requisition", mrs.id, `${mrs.mrsNo} / ${txnNo}`, {
-    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef, wmsRef: input.wmsRef ?? null, reason: reason?.code ?? null, process: processName },
+    next: { woNo: wo.woNo, material: line.materialCode, qty: q(qty), uom: line.uom, lotRef, epcNo: epc?.epcNo ?? null, wmsRef: input.wmsRef ?? null, reason: reason?.code ?? null, process: processName },
     remarks: input.remarks ?? null,
   });
-  return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated), warnings };
+  return { txnNo: txn.txnNo, type, mrsNo: mrs.mrsNo, line: lineView(updated), epcNo: epc?.epcNo ?? null, warnings };
 }
 
 const RELEASED_LOT: QcStatus[] = ["PASSED", "ACCEPTED"];

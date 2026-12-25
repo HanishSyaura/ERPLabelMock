@@ -6,11 +6,12 @@ import { useLabelTemplates } from "@/modules/qc/api";
 import { DEFAULT_OPTIONS, SCAN_FIELD, type LabelType } from "./config";
 import { LabelPaper, printLabels } from "./label-paper";
 
-/** Print the label of a machine, Job Order or roll with a label template (System › Templates › Labels). */
-export function RecordLabelDialog({ type, title, values, onClose }: { type: Exclude<LabelType, "SHIPPING">; title: string; values: Record<string, string | null>; onClose: () => void }) {
+/** Print the label of a machine, Job Order, roll or EPC (several at once: one label per page) with a label template (System › Templates › Labels). */
+export function RecordLabelDialog({ type, title, values, onClose }: { type: Exclude<LabelType, "SHIPPING">; title: string; values: Record<string, string | null> | Record<string, string | null>[]; onClose: () => void }) {
   const templates = useLabelTemplates({ status: "ACTIVE", type });
   const [id, setId] = useState("");
   const area = useRef<HTMLDivElement>(null);
+  const labels = Array.isArray(values) ? values : [values];
   const t = templates.data?.find((x) => x.id === id) ?? templates.data?.[0];
   return (
     <Dialog
@@ -49,8 +50,11 @@ export function RecordLabelDialog({ type, title, values, onClose }: { type: Excl
               )}
             </Field>
           )}
-          <div ref={area} className="flex justify-center overflow-x-auto rounded-lg bg-surface-2 p-3">
-            <LabelPaper label={{ type, widthMm: t.widthMm, heightMm: t.heightMm, fields: t.fields, values, barcode: t.barcode, barcodeValue: values[SCAN_FIELD[type]!] ?? "", options: t.options ?? DEFAULT_OPTIONS }} />
+          <div ref={area} className="flex max-h-[60vh] flex-col items-center gap-3 overflow-auto rounded-lg bg-surface-2 p-3">
+            {labels.map((v) => {
+              const code = v[SCAN_FIELD[type]!] ?? "";
+              return <LabelPaper key={code} label={{ type, widthMm: t.widthMm, heightMm: t.heightMm, fields: t.fields, values: v, barcode: t.barcode, barcodeValue: code, options: t.options ?? DEFAULT_OPTIONS }} />;
+            })}
           </div>
         </div>
       )}

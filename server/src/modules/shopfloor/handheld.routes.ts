@@ -59,6 +59,12 @@ export function handheldRoutes(deps: Deps) {
       return void res.json(ok({ kind: "roll", id: roll.id, code: roll.rollNo }));
     }
 
+    const epc = await db.epcTag.findUnique({ where: { epcNo: code }, select: { id: true, epcNo: true } });
+    if (epc) {
+      allow(may(...MATERIAL), "EPC");
+      return void res.json(ok({ kind: "epc", id: epc.id, code: epc.epcNo }));
+    }
+
     const insp = await db.qcInspection.findUnique({ where: { inspNo: code }, select: { id: true, inspNo: true, type: true } });
     if (insp) {
       const type = insp.type.toLowerCase();

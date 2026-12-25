@@ -109,7 +109,7 @@ function ScheduleBoard() {
         <>
           <RunStrip run={run} />
           <DeliveryCheck onOpen={setWip} />
-          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} onCut={onCut} />
+          <Timeline board={board.data!} onOpen={setWip} onMachine={setMachineId} onCut={onCut} canMove={can("shopfloor.machine.change.approve")} />
           {run && run.summary.unscheduled.length > 0 && <UnscheduledList run={run} />}
         </>
       )}
@@ -262,7 +262,7 @@ export function AutoDialog({ onClose, onDone }: { onClose: () => void; onDone: (
   );
 }
 
-/** `drop` = the Job Order was chosen by dragging its bar, so only the reason is asked (nothing frozen: it goes first). */
+/** `drop` = the Job Order (and with `fromCode` its new machine) was chosen by dragging its bar, so only the reason is asked (nothing frozen: it goes first). */
 export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onClose: () => void; onDone: (id: string) => void; drop?: CutDrop; horizonDays?: number }) {
   const [search, setSearch] = useState("");
   const [form, setForm] = useState({ workOrderId: drop?.workOrderId ?? "", reason: "", horizonDays: String(horizonDays), frozenHours: "0" });
@@ -273,7 +273,7 @@ export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onCl
   });
   const { field, handle } = useFormError();
   const base = { workOrderId: form.workOrderId, horizonDays: Number(form.horizonDays), frozenHours: Number(form.frozenHours) };
-  const run = usePlanningMutation(() => api.post<ScheduleRun>("/planning/schedule/urgent", { ...base, reason: form.reason }));
+  const run = usePlanningMutation(() => api.post<ScheduleRun>("/planning/schedule/urgent", { ...base, reason: form.reason, ...(drop?.fromCode && { move: { woProcessId: drop.woProcessId, machineId: drop.machineId } }) }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     run.mutate(undefined, { onSuccess: (r) => onDone(r.id), onError: handle });
@@ -283,7 +283,7 @@ export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onCl
       open
       size="lg"
       onClose={onClose}
-      title={drop ? `Put ${drop.woNo} first?` : "Urgent insert"}
+      title={!drop ? "Urgent insert" : drop.fromCode ? `Move ${drop.woNo} to ${drop.machineCode} and put it first?` : `Put ${drop.woNo} first?`}
       description="Puts one Job Order right after the job running now and replans everything after it. A running job is never stopped. You see which Job Orders move and which become late before applying; applying also sets the Job Order to Urgent."
       footer={
         <>
@@ -297,7 +297,8 @@ export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onCl
       <form id="urgent-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
         {drop ? (
           <p className="text-sm sm:col-span-2">
-            <b>{drop.woNo}</b>, {drop.process} on {drop.machineCode}. All its open steps are planned first.
+            <b>{drop.woNo}</b>, {drop.process} {drop.fromCode ? `from ${drop.fromCode} to ${drop.machineCode}` : `on ${drop.machineCode}`}. All its open steps are planned first.
+            {drop.fromCode && ` ${drop.process} then stays on ${drop.machineCode}: Auto schedule does not move it. Only Change Machine does.`}
             {field("workOrderId") && <span className="mt-1 block text-danger">{field("workOrderId")}</span>}
           </p>
         ) : (
@@ -330,12 +331,15 @@ export function UrgentDialog({ onClose, onDone, drop, horizonDays = 14 }: { onCl
 
 /** Where the dropped step really goes: the scheduler takes the machine that finishes it earliest, and its earlier steps come first. */
 function DropResult({ run, drop }: { run: ScheduleRun; drop: CutDrop }) {
-  const op = run.operations.filter((o) => o.woProcessId === drop.woProcessId).sort((a, b) => a.plannedStart.localeCompare(b.plannedStart))[0];
+  const ops = run.operations.filter((o) => o.woProcessId === drop.woProcessId).sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
+  // A step split over two machines: the one it was dropped on.
+  const op = ops.find((o) => o.machineId === drop.machineId) ?? ops[0];
   if (!op) return <p className="rounded-md bg-warning-soft p-3 text-sm">{drop.process} of {drop.woNo} can't be planned. See the reason under "Not planned".</p>;
   const elsewhere = op.machineId !== drop.machineId;
   return (
     <p className={cn("rounded-md p-3 text-sm", elsewhere ? "bg-warning-soft" : "bg-info-soft")}>
       {drop.process} of <b>{drop.woNo}</b> starts {formatDateTime(op.plannedStart)} on <b>{op.machineCode}</b> and ends {formatDateTime(op.plannedEnd)}.
+      {drop.fromCode && !elsewhere && ` It moves from ${drop.fromCode} and stays on ${op.machineCode}.`}
       {elsewhere && ` You dropped it on ${drop.machineCode}, but it finishes earlier on ${op.machineCode}.`}
     </p>
   );
@@ -349,7 +353,7 @@ export function ReviewDialog({ id, onClose, drop }: { id: string; onClose: () =>
   const apply = usePlanningMutation(() => api.post(`/planning/schedule/runs/${id}/apply`));
   const discard = usePlanningMutation(() => api.post(`/planning/schedule/runs/${id}/discard`));
   const r = run.data;
-  const mayDecide = r && (r.kind === "URGENT_INSERT" ? can("planning.schedule.urgent") : can("planning.schedule.manage"));
+  const mayDecide = r && (r.kind === "URGENT_INSERT" ? can("planning.schedule.urgent") && (!r.summary.move || can("shopfloor.machine.change.approve")) : can("planning.schedule.manage"));
   const s = r?.summary;
   const discardDraft = () => discard.mutate(undefined, { onSuccess: () => (toast.success(`${r!.runNo} discarded.`), onClose()), onError: toast.error });
   const leave = () => {
@@ -386,6 +390,7 @@ export function ReviewDialog({ id, onClose, drop }: { id: string; onClose: () =>
         <div className="space-y-4">
           {r!.status !== "DRAFT" && <Badge tone="neutral">This run is {r!.status.toLowerCase()}</Badge>}
           {drop && <DropResult run={r!} drop={drop} />}
+          {!drop && s!.move && <p className="rounded-md bg-info-soft p-3 text-sm">{s!.move.process} of the urgent Job Order moves to <b>{s!.move.machineCode}</b> and stays there.</p>}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {(
               [

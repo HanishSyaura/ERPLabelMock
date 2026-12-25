@@ -346,13 +346,14 @@ export function HandheldWorkOrder() {
         key={issuing.lineId}
         line={issuing}
         startLot={steps.params.get("lot") ?? ""}
-        onBack={() => steps.back("issue", "lot")}
+        epcNo={steps.params.get("epc")}
+        onBack={() => steps.back("issue", "lot", "epc")}
         onSaved={(text, warnings) => {
           allowLeave();
           setIssued({ text, warnings });
           void qc.invalidateQueries({ queryKey: ["hh"] });
           void qc.invalidateQueries({ queryKey: ["planning"] });
-          steps.back("issue", "lot");
+          steps.back("issue", "lot", "epc");
         }}
       />
     );
@@ -418,7 +419,7 @@ export function HandheldWorkOrder() {
             </>
           )}
           {issued && <Alert tone={issued.warnings.length ? "warning" : "success"}>{[issued.text, ...issued.warnings].join(" ")}</Alert>}
-          {(e.canStart || e.issueFirst) && <JobMaterialList lines={wo.material} onPick={(lineId, lot) => (setIssued(null), steps.open({ issue: lineId, lot: lot || null }))} />}
+          {(e.canStart || e.issueFirst) && <JobMaterialList lines={wo.material} onPick={(lineId, lot, epc) => (setIssued(null), steps.open({ issue: lineId, lot: lot || null, epc: epc ?? null }))} />}
           <Section title="Route">
             <ol className="divide-y divide-line overflow-hidden rounded-box border border-edge bg-base-100">
               {wo.processes.map((p) => (

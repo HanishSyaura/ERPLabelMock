@@ -249,6 +249,11 @@ Run typecheck, test and build before declaring work done.
   (`config/navigation.ts`): Core (all master data), MES (everything of production, one colour), Configuration
   (System), and Purchase, Sales, WMS shown as "Coming soon" only – don't build them. The sidebar lists the menu
   of the area on screen. `/` stays the Production Whiteboard, in the MES colour like every page with the MES menu. New menu module = add its id to an area.
+- **EPC (2026-12-24, user request):** Core › EPC (`/master-data/epc`, `planning/epc.service.ts`, table `epc_tags`): one label ID per unit the WMS received
+  (roll, tin, box), `<Material Code>-<6 digit running number per product>`, made by keying in the receipt (the demo WMS does not make them). Scanned at issue, additional
+  issue, return, reject and scrap through `epcForMovement()` inside `recordMovement()`: it gives the line, quantity and lot (IQC rules stay; an MRS the demo WMS handles moves that lot in `moveStock()`), an issue takes from the
+  unit, a return gives it back, one with nothing left is refused. Optional: a movement without an EPC still works; an EPC scanned into the lot field counts.
+  It follows single units only: never add units up to a stock figure. Label type EPC in Label Templates. `server/tests/epc.test.ts`.
 - **Core Dashboard (2026-12-23, user request; Core home until 2026-12-24):** `/master-data` (sections in `pages/core-home.tsx`, first page of Core): records per master, needs
   action, latest changes, all from `GET /master-data/overview` (`masterdata/overview.routes.ts`), only for masters the user may
   view. Needs action lists only what an existing rule stops or limits (rule named in the code), never an empty optional entry. Latest
@@ -272,10 +277,12 @@ Run typecheck, test and build before declaring work done.
   `GET /planning/schedule` returns `sessions`, `windows` and `shifts` for it.
   The page has no table of the planned steps (2026-12-24, user request; the timeline shows them),
   only "Not planned"; the review of a draft plan keeps its table.
-- **Cut queue by drag and drop (2026-12-24, user request):** on the timeline a planned bar can be dropped in one place only, the front of
-  its own machine's queue, right after the job running now (`useQueueDrag`, `onCut`). It is Urgent insert with the Job Order already
+- **Cut queue by drag and drop (2026-12-24, user request):** on the timeline a planned bar can be dropped only at the front of
+  a machine's queue, right after the job running now (`useQueueDrag`, `onCut`). It is Urgent insert with the Job Order already
   chosen: `UrgentDialog drop` asks the reason, `ReviewDialog drop` shows impact and decision; leaving discards the draft. Never the
-  middle of the queue, never another machine row: the scheduler still picks the machine. Touch and keyboard use Urgent insert.
+  middle of the queue. On its own machine the scheduler still picks the machine. Dropped on **another machine** the dragged step goes there and
+  stays (`move` of `POST /planning/schedule/urgent`): machines from `moveTargets()` (Master Card category, working, with a speed), user also needs
+  `shopfloor.machine.change.approve`; kept in the draft's summary, and applying it makes a normal machine change. Touch and keyboard use Urgent insert.
   The list of a machine (`MachineJobsDialog`, any day) has the same with a handle per job: drag it to the top, or press it.
   Drag logic for both: `queue-drag.tsx`.
 - **Production time (2026-12-08, user request):** no production in a break,
@@ -500,7 +507,7 @@ Run typecheck, test and build before declaring work done.
 - **Material before Check In (2026-12-24, user decision):** the first Check In of a Job Order is refused (`ISSUE_MATERIAL_FIRST`, `issueFirstBlocker()` in
   `session.service.ts`) until every material on its MRS has something issued; a part of the quantity is enough, the rest is a warning. Not for a sample, a started
   job or a split order without an MRS; it never takes the job off the machine's list or the schedule. The material is scanned on the handheld Job Order screen and in the
-  production journey (`handheld/job-material.tsx`: lot or Material Code), saved by the normal issue route. Operators, supervisors and the store have `shopfloor.material.issue`;
+  production journey (`handheld/job-material.tsx`: EPC, lot or Material Code), saved by the normal issue route. Operators, supervisors and the store have `shopfloor.material.issue`;
   making or cancelling an MRS stays `planning.mrs.issue`.
 - **Same rules for desktop and handheld:** one backend service per action;
   handheld screens are separate mobile-first UI over the same API.

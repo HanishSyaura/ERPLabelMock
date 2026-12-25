@@ -12,13 +12,14 @@ import { toolState } from "./print-tools.routes";
  * view. An item under "attention" always follows a rule that exists elsewhere
  * (named next to it); an optional entry that is empty is never listed.
  */
-type Permission = "bom.view" | "planning.master.view" | "shopfloor.routine.view" | "qc.defect.view" | "qc.iqc.view" | "planning.mrs.view" | "qc.colour.view";
+type Permission = "bom.view" | "planning.master.view" | "shopfloor.routine.view" | "qc.defect.view" | "qc.iqc.view" | "planning.mrs.view" | "planning.epc.view" | "qc.colour.view";
 /** The permission of each master's page and the audit entities it shows (keys = page ids in the web menu). */
 const MASTERS: { page: string; permission: Permission; entities: string[] }[] = [
   { page: "product-master", permission: "bom.view", entities: ["material"] },
   { page: "part-group-master", permission: "bom.view", entities: ["part_group"] },
   { page: "part-category-master", permission: "bom.view", entities: ["part_category"] },
   { page: "unit-of-measure", permission: "bom.view", entities: ["uom"] },
+  { page: "epc", permission: "planning.epc.view", entities: ["epc_tag"] },
   { page: "print-tool-master", permission: "planning.master.view", entities: ["print_tool"] },
   { page: "process", permission: "planning.master.view", entities: ["process"] },
   { page: "routine-master", permission: "shopfloor.routine.view", entities: ["routine"] },
@@ -94,6 +95,11 @@ export function masterOverviewRoutes(deps: Deps) {
       case "part-group-master": return byStatus((status) => db.partGroup.count({ where: { status } }));
       case "part-category-master": return byStatus((status) => db.partCategory.count({ where: { status } }));
       case "unit-of-measure": return byStatus((status) => db.unitOfMeasure.count({ where: { status } }));
+      case "epc": {
+        // Labels in use and void ones: a count of labels, not of stock.
+        const [active, inactive] = await Promise.all([db.epcTag.count({ where: { status: { not: "VOID" } } }), db.epcTag.count({ where: { status: "VOID" } })]);
+        return { active, inactive };
+      }
       case "print-tool-master": return byStatus((status) => db.printTool.count({ where: { status } }));
       case "process": return byStatus((status) => db.process.count({ where: { status } }));
       case "routine-master": return byStatus((status) => db.routine.count({ where: { status } }));

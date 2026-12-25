@@ -199,3 +199,28 @@ describe("permissions", () => {
     expect((await store.get("/dashboard/notifications").expect(200)).body.data.some((n: { type: string }) => n.type === "Material requested")).toBe(true);
   });
 });
+
+describe("Issue by EPC from the WMS stock", () => {
+  it("takes the lot of the scanned unit from the stock, refuses one that is not booked and gives a return back to both", async () => {
+    const { mrsId } = await order(await label());
+    await stock(pp, "L1", 60).expect(201);
+    await check(mrsId);
+    await stock(pp, "L2", 100).expect(201);
+    await stock(pp, "L3", 100).expect(201);
+    const unit = async (lotRef: string, qty: number) => (await store.post("/epc", { materialId: pp, qty, count: 1, lotRef, clientTxnId: randomUUID() }).expect(201)).body.data.units[0].epcNo as string;
+    const [a, b, c] = [await unit("L1", 60), await unit("L2", 50), await unit("L3", 50)];
+    const lineId = (await request(mrsId)).lines[0].lineId;
+    // Booked: 60 of L1, 20 of L2. The lot comes from the unit, nobody types it.
+    const r = (await move("issue", lineId, { qty: 60, epcNo: a }).expect(201)).body.data;
+    expect(r.warnings).toEqual([]);
+    expect(await t.db.materialTransaction.findFirstOrThrow({ where: { txnNo: r.txnNo } })).toMatchObject({ lotRef: "L1" });
+    expect(Number((await lot("L1")).onHandQty)).toBe(0);
+    expect((await move("issue", lineId, { qty: 20, epcNo: c }).expect(422)).body.issues[0]).toMatchObject({ path: "lotRef", message: expect.stringContaining("not booked") });
+    // Refused by the WMS: nothing left the unit either.
+    expect((await store.get(`/epc/scan/${c}`).expect(200)).body.data).toMatchObject({ remaining: "50", status: "AVAILABLE" });
+    await move("issue", lineId, { qty: 20, epcNo: b }).expect(201);
+    await move("return", lineId, { qty: 5, epcNo: b }).expect(201);
+    expect((await store.get(`/epc/scan/${b}`).expect(200)).body.data).toMatchObject({ remaining: "35" });
+    expect(Number((await lot("L2")).onHandQty)).toBe(85);
+  });
+});

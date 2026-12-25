@@ -58,6 +58,7 @@ const TABLES = [
   "defect_codes",
   "shopfloor_transactions",
   "material_transactions",
+  "epc_tags",
   "demo_bookings",
   "demo_stock_lots",
   "purchase_request_lines",
