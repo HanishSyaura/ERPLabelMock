@@ -14,6 +14,7 @@ import { ReasonCodeSelect } from "@/modules/planning/reason-select";
 import { rejectNotice } from "@/modules/shopfloor/reject";
 import { useShopfloorReference } from "@/modules/shopfloor/waste";
 import { BreakdownForm, CheckOutForm, MachineTiles, OutputForm, RunHere, StopForm, StopNotice, type AltMachine } from "./forms";
+import { IssueJobMaterial, JobMaterialList, type JobMaterialLine } from "./job-material";
 import { InkIssueForm, InspectForm, JobTools, RollsForm } from "./handheld-floor";
 import { ScreenTitle } from "./handheld-home";
 import { ScanBox } from "./scan-box";
@@ -265,7 +266,7 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
   const list = useQuery({
     queryKey: ["hh", "eligible", machineId],
     queryFn: () =>
-      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null; moved: boolean }[]>(
+      api.get<{ id: string; woNo: string; priority: string; fatherCode: string; labelDescription: string; process: string; available: string; outstanding: string; uom: string; plan: { seq: number; plannedStart: string } | null; moved: boolean; issueFirst: boolean }[]>(
         `/shopfloor/machines/${machineId}/eligible-work-orders`,
       ),
   });
@@ -286,6 +287,7 @@ export function EligibleList({ machineId, onPick }: { machineId: string; onPick:
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {w.woNo}
               {w.plan ? <Badge tone={w === firstPlanned ? "primary" : "neutral"}>{w === firstPlanned ? "Do this next" : `Plan ${w.plan.seq}`}</Badge> : w.moved ? <Badge tone="info">Moved here</Badge> : firstPlanned && <Badge tone="warning">Not planned here</Badge>}
+              {w.issueFirst && <Badge tone="warning">Material not issued</Badge>}
               <StatusBadge kind="priority" value={w.priority} />
             </span>
           }
@@ -322,18 +324,38 @@ export function HandheldWorkOrder() {
   const qc = useQueryClient();
   const scan = useQuery({
     queryKey: ["hh", "wo", woNo, machineId],
-    queryFn: () => api.get<WoView & { eligibility: { canStart: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; warnings?: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
+    queryFn: () => api.get<WoView & { material: JobMaterialLine[]; eligibility: { canStart: boolean; issueFirst: boolean; woProcessId: string | null; process: string | null; blockers: Blocker[]; warnings?: Blocker[]; change: { woProcessId: string; process: string } | null } }>(`/shopfloor/work-orders/by-number/${encodeURIComponent(woNo)}?machineId=${machineId}`),
     retry: false,
   });
   const tx = useTransaction();
   const [result, setResult] = useState<{ title: string; lines: string[]; notice?: Notice } | null>(null);
   const [early, setEarly] = useState(false);
+  const steps = useSteps();
+  const [issued, setIssued] = useState<{ text: string; warnings: string[] } | null>(null);
 
   if (result) return <ResultPanel ok {...result} onDone={() => (void qc.invalidateQueries({ queryKey: ["hh"] }), navigate(`/hh/m/${machineId}`, { replace: true }))} />;
   if (!scan.data) return scan.error ? <ErrorPanel message={(scan.error as Error).message} onRetry={() => navigate(`/hh/m/${machineId}`, { replace: true })} retryLabel="Back to machine" /> : <Loading />;
   const wo = scan.data;
   const e = wo.eligibility;
   const step = wo.processes.find((p) => p.id === e.woProcessId) ?? wo.processes.find((p) => p.seq === wo.currentSeq) ?? null;
+
+  const issuing = wo.material.find((l) => l.lineId === steps.params.get("issue"));
+  if (issuing)
+    return (
+      <IssueJobMaterial
+        key={issuing.lineId}
+        line={issuing}
+        startLot={steps.params.get("lot") ?? ""}
+        onBack={() => steps.back("issue", "lot")}
+        onSaved={(text, warnings) => {
+          allowLeave();
+          setIssued({ text, warnings });
+          void qc.invalidateQueries({ queryKey: ["hh"] });
+          void qc.invalidateQueries({ queryKey: ["planning"] });
+          steps.back("issue", "lot");
+        }}
+      />
+    );
 
   const checkIn = () =>
     tx.run("/shopfloor/check-in", { machineId, workOrderId: wo.id }, (r: { sessionNo: string; process: string; available: string; warnings?: string[] }) =>
@@ -395,6 +417,8 @@ export function HandheldWorkOrder() {
               )}
             </>
           )}
+          {issued && <Alert tone={issued.warnings.length ? "warning" : "success"}>{[issued.text, ...issued.warnings].join(" ")}</Alert>}
+          {(e.canStart || e.issueFirst) && <JobMaterialList lines={wo.material} onPick={(lineId, lot) => (setIssued(null), steps.open({ issue: lineId, lot: lot || null }))} />}
           <Section title="Route">
             <ol className="divide-y divide-line overflow-hidden rounded-box border border-edge bg-base-100">
               {wo.processes.map((p) => (
